@@ -1,27 +1,814 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { ArrowRight, ArrowUpRight, Check } from 'lucide-react';
-import { PageIntro } from './page-intro';
-import { Brand, DetailCTA, Location } from './layout';
-import { Modal } from './portal-ui';
-import { media } from '@/lib/autowas';
-import { businessServices, contactSchema, formErrors, frequencies, giftSchema, googleMapsUrl, googleReviewUrl, quoteSchema } from '@/lib/commercial';
-import { euros } from '@/lib/booking';
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Gift as GiftIcon,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Star,
+} from "lucide-react";
+import { PageIntro } from "./page-intro";
+import { Brand, ContactList, CtaBand, OpeningHours, SectionHeading, Visit } from "./layout";
+import { media } from "@/lib/autowas";
+import {
+  businessServiceDetails,
+  businessServices,
+  contactSchema,
+  formErrors,
+  frequencies,
+  giftSchema,
+  quoteSchema,
+} from "@/lib/commercial";
+import { euros } from "@/lib/booking";
+import {
+  business,
+  links,
+  mailtoUrl,
+  messageBody,
+  whatsappUrl,
+  type MessageField,
+} from "@/lib/site";
 
-function ErrorText({value}:{value:string|undefined}) { return value ? <span className="field-error">{value}</span> : null; }
-export function Reviews({city}:{city?:string}) {return <section className="review-section"><div className="container"><div><span className="eyebrow">ERVARINGEN OP GOOGLE</span><h2>Echte ervaringen.<br/>Eerlijk getoond.</h2><p>{city ? `Er zijn nog geen geverifieerde ervaringen over detailing in ${city} beschikbaar op deze pagina.` : 'Bekijk de ervaringen van klanten rechtstreeks op Google.'}</p></div><div className="review-placeholder"><span className="eyebrow">JOUW ERVARING TELT</span><h3>Hoe was jouw bezoek?</h3><p>Beoordelingen worden hier nog niet ingeladen. Via de knop lees je ervaringen en kun je jouw eigen review schrijven.</p><a className="button outline-dark" href={googleReviewUrl} target="_blank" rel="noreferrer">Schrijf een Google-review <ArrowUpRight size={17}/></a><small>Deze knop opent de Google-pagina van Autowascenter. Kies daar ‘Een review schrijven’.</small></div></div></section>}
+function FieldError({ id, value }: { id: string; value: string | undefined }) {
+  return value ? (
+    <span className="aw-error" id={id}>
+      {value}
+    </span>
+  ) : null;
+}
+
+/** Props for an input that is described by its error message when invalid. */
+function invalid(errors: Record<string, string>, name: string) {
+  return errors[name] ? { "aria-invalid": true as const, "aria-describedby": `${name}-error` } : {};
+}
+
+/**
+ * Shown after a form validates. There is no backend yet, so the website sends nothing itself: the
+ * visitor opens the filled-in message in their own e-mail program or WhatsApp and sends it there.
+ */
+function Handoff({
+  subject,
+  fields,
+  intro,
+}: {
+  subject: string;
+  fields: readonly MessageField[];
+  intro: string;
+}) {
+  const body = messageBody(intro, fields);
+  return (
+    <div className="aw-handoff" role="status">
+      <strong>Je gegevens zijn volledig.</strong>
+      <p>
+        Online verzenden via de website is nog niet actief. Verstuur je bericht met één klik via je
+        eigen e-mailprogramma of WhatsApp; je tekst staat al klaar. Er is nog niets verzonden.
+      </p>
+      <div className="aw-actions">
+        <a className="aw-btn aw-btn--primary" href={mailtoUrl(subject, body)}>
+          <Mail size={17} aria-hidden="true" /> Verstuur via e-mail
+        </a>
+        <a
+          className="aw-btn aw-btn--outline"
+          href={whatsappUrl(`${subject}\n\n${body}`)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <MessageCircle size={17} aria-hidden="true" /> Verstuur via WhatsApp
+        </a>
+      </div>
+    </div>
+  );
+}
+
+export function Reviews() {
+  return (
+    <section className="aw-section aw-reviews" aria-labelledby="reviews-title">
+      <div className="aw-container aw-reviews__grid">
+        <div>
+          <span className="aw-label">Google Reviews</span>
+          <h2 className="aw-h2" id="reviews-title">
+            Lees wat klanten over ons schrijven.
+          </h2>
+          <p className="aw-text">
+            We tonen hier geen geselecteerde citaten of zelfgekozen scores. Alle beoordelingen van
+            Autowascenter lees je rechtstreeks en ongefilterd op Google.
+          </p>
+        </div>
+        <div className="aw-reviews__panel">
+          <Star size={28} aria-hidden="true" />
+          <h3>Jouw ervaring telt.</h3>
+          <p>
+            Was je tevreden over je wasbeurt of behandeling? Een review op Google helpt andere
+            autobezitters in de regio bij hun keuze.
+          </p>
+          <div className="aw-actions">
+            <a
+              className="aw-btn aw-btn--primary"
+              href={links.reviews}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Bekijk de reviews op Google <ArrowUpRight size={17} aria-hidden="true" />
+            </a>
+          </div>
+          <small>
+            Opent Autowascenter op Google Maps. Daar kun je ook zelf een review schrijven.
+          </small>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export function Companies() {
- const [errors,setErrors]=useState<Record<string,string>>({}); const [done,setDone]=useState(false);
- function submit(e:FormEvent<HTMLFormElement>) {e.preventDefault(); const f=new FormData(e.currentTarget); const result=quoteSchema.safeParse({...Object.fromEntries(f),services:f.getAll('services')}); if(!result.success){setErrors(formErrors(result.error));setDone(false);return;}setErrors({});setDone(true);}
- return <><PageIntro label="AUTOWASCENTER VOOR BEDRIJVEN" title="Een verzorgde vloot. Een sterke indruk." text="Van de dagelijkse bedrijfswagen tot de occasion in je showroom: een verzorging afgestemd op jouw voertuigen, planning en budget." image={media.hero}/><div className="service-strip"><div className="container"><span><Check size={18}/>Vaste afspraken over prijs en frequentie</span><span>Carwash in onze vestiging</span><span>Exclusieve detailing op afspraak</span></div></div><section className="section"><div className="container"><div className="section-heading"><div><span className="eyebrow">EEN PARTNER VOOR JOUW WAGENPARK</span><h2>Goed voor je wagens.<br/>Sterk voor je zaak.</h2></div><a href="#offerte" className="button">Vraag je offerte aan <ArrowUpRight size={17}/></a></div><div className="treatment-grid">{businessServices.map((title,i)=><article key={title}><span>0{i+1}</span><h3>{title}</h3><p>{['Bespreek een vaste prijs per wagen voor je vlootwas. Zo weet je vooraf waar je aan toe bent; de wasbeurten gebeuren in onze vestiging.','Stem de maandelijkse verzorging af op het gebruik van je wagenpark. Frequentie, inhoud en tarief bepalen we samen.','Een verzorgd interieur en exterieur voor dagelijks gebruik, een nieuwe bestuurder of de overdracht van een leasewagen.','Geef je occasion een verzorgde presentatie voor bezichtiging en verkoop. We stemmen de detailing af op de staat van het voertuig.'][i]}</p></article>)}</div><p className="example-note">Bedrijfstarieven en abonnementsvoorwaarden op offerte; geen onbevestigde prijzen of besparingsbeloften.</p></div></section><section className="section commercial-form-section" id="offerte"><div className="container split-content"><div><span className="eyebrow">VERTEL ONS OVER JE VLOOT</span><h2>Jouw wagens.<br/>Onze aanpak.</h2><p>Vul je wensen in en bekijk hoe een offerteaanvraag eruitziet. Dit is een demonstratie: er wordt niets verzonden of bewaard.</p><p>Wil je een echte offerte? Bel ons of stuur een WhatsApp-bericht.</p><a className="contact-large" href="tel:+32484461166">0484 46 11 66 <ArrowUpRight/></a><a className="text-link" href="https://wa.me/32470564063" target="_blank" rel="noreferrer">Bespreek je vloot via WhatsApp <ArrowUpRight size={17}/></a></div><form className="form-panel" onSubmit={submit} onChange={()=>setDone(false)} noValidate><h3>Offerteaanvraag · demo</h3><div className="form-row"><label>Bedrijfsnaam<input name="company" required maxLength={100} aria-invalid={!!errors['company']}/><ErrorText value={errors['company']}/></label><label>Contactpersoon<input name="contact" required maxLength={100} aria-invalid={!!errors['contact']}/><ErrorText value={errors['contact']}/></label></div><div className="form-row"><label>E-mail<input type="email" name="email" required maxLength={255} aria-invalid={!!errors['email']}/><ErrorText value={errors['email']}/></label><label>Telefoon<input type="tel" name="phone" required maxLength={30} aria-invalid={!!errors['phone']}/><ErrorText value={errors['phone']}/></label></div><div className="form-row"><label>Aantal voertuigen<input type="number" name="count" min={1} max={100000} step={1} required aria-invalid={!!errors['count']}/><ErrorText value={errors['count']}/></label><label>Type voertuigen<input name="vehicle" placeholder="Bijvoorbeeld bestelwagens en personenwagens" maxLength={100} required aria-invalid={!!errors['vehicle']}/><ErrorText value={errors['vehicle']}/></label></div><fieldset><legend>Gewenste dienstverlening</legend>{businessServices.map(s=><label className="commercial-check" key={s}><input type="checkbox" name="services" value={s}/>{s}</label>)}<ErrorText value={errors['services']}/></fieldset><label>Frequentie<select name="frequency">{frequencies.map(f=><option key={f}>{f}</option>)}</select></label><label>Extra informatie<textarea name="information" rows={4} maxLength={2000}/><ErrorText value={errors['information']}/></label><button className="button" type="submit">Bekijk offerteaanvraag · demo <ArrowRight size={17}/></button>{done&&<p role="status" className="demo-notice">Je voorbeeldaanvraag is volledig ingevuld. Niets is verzonden of opgeslagen. Neem rechtstreeks contact op voor een echte offerte.</p>}</form></div></section><Location/></>;
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [fields, setFields] = useState<MessageField[] | null>(null);
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const result = quoteSchema.safeParse({
+      ...Object.fromEntries(form),
+      services: form.getAll("services"),
+    });
+    if (!result.success) {
+      setErrors(formErrors(result.error));
+      setFields(null);
+      return;
+    }
+    const q = result.data;
+    setErrors({});
+    setFields([
+      ["Bedrijf", q.company],
+      ["Contactpersoon", q.contact],
+      ["E-mail", q.email],
+      ["Telefoon", q.phone],
+      ["Aantal voertuigen", String(q.count)],
+      ["Type voertuigen", q.vehicle],
+      ["Gewenste dienstverlening", q.services.join(", ")],
+      ["Frequentie", q.frequency],
+      ["Extra informatie", q.information],
+    ]);
+  }
+  return (
+    <>
+      <PageIntro
+        label="Autowascenter voor bedrijven"
+        title="Een verzorgd wagenpark. Een sterke indruk."
+        text="Van bedrijfswagens die elke dag de baan op gaan tot occasions in je showroom: een vaste aanpak en een offerte op maat van jouw voertuigen."
+        image={media.hero}
+        crumbs={[{ label: "Bedrijven" }]}
+      >
+        <a href="#offerte" className="aw-btn aw-btn--primary">
+          Vraag een offerte aan <ArrowRight size={17} aria-hidden="true" />
+        </a>
+        <a href={links.tel} className="aw-btn aw-btn--ghost">
+          <Phone size={17} aria-hidden="true" /> {business.phone.display}
+        </a>
+      </PageIntro>
+      <section className="aw-section" aria-labelledby="business-services">
+        <div className="aw-container">
+          <SectionHeading
+            label="Diensten voor bedrijven"
+            title="Wat we voor je wagenpark doen."
+            id="business-services"
+          >
+            <p>
+              Prijs, frequentie en inhoud leggen we samen vast in een offerte op maat. Zo weet je
+              vooraf exact waar je aan toe bent.
+            </p>
+          </SectionHeading>
+          <ol className="aw-features">
+            {businessServices.map((title, i) => (
+              <li key={title}>
+                <span>0{i + 1}</span>
+                <h3>{title}</h3>
+                <p>{businessServiceDetails[i]}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+      <section className="aw-section aw-section--tint">
+        <div className="aw-container aw-split">
+          <img src={media.wash} alt="" loading="lazy" width={1536} height={1024} />
+          <div>
+            <span className="aw-label">Zo werken we samen</span>
+            <h2 className="aw-h2">Eén aanspreekpunt. Vaste afspraken.</h2>
+            <ol className="aw-steps">
+              <li>
+                <strong>Vertel ons over je vloot</strong>
+                <span>Aantal en type voertuigen, de gewenste verzorging en hoe vaak.</span>
+              </li>
+              <li>
+                <strong>Je ontvangt een offerte op maat</strong>
+                <span>Met een vaste prijs per wagen of een maandelijkse formule.</span>
+              </li>
+              <li>
+                <strong>Wij houden je wagens verzorgd</strong>
+                <span>Carwash in onze vestiging, detailing in het detailcenter of op locatie.</span>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+      <section className="aw-section" id="offerte" aria-labelledby="quote-title">
+        <div className="aw-container aw-form-layout">
+          <div>
+            <span className="aw-label">Offerte op maat</span>
+            <h2 className="aw-h2" id="quote-title">
+              Vraag je offerte aan.
+            </h2>
+            <p className="aw-text">
+              Vul je gegevens in. Liever eerst even overleggen? Bel of stuur ons een bericht.
+            </p>
+            <ContactList />
+          </div>
+          <form
+            className="aw-form"
+            onSubmit={submit}
+            onChange={() => setFields(null)}
+            noValidate
+            aria-labelledby="quote-title"
+          >
+            <div className="aw-form__row">
+              <label className="aw-field">
+                <span>Bedrijfsnaam</span>
+                <input
+                  name="company"
+                  autoComplete="organization"
+                  required
+                  maxLength={100}
+                  {...invalid(errors, "company")}
+                />
+                <FieldError id="company-error" value={errors["company"]} />
+              </label>
+              <label className="aw-field">
+                <span>Contactpersoon</span>
+                <input
+                  name="contact"
+                  autoComplete="name"
+                  required
+                  maxLength={100}
+                  {...invalid(errors, "contact")}
+                />
+                <FieldError id="contact-error" value={errors["contact"]} />
+              </label>
+            </div>
+            <div className="aw-form__row">
+              <label className="aw-field">
+                <span>E-mail</span>
+                <input
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  required
+                  maxLength={255}
+                  {...invalid(errors, "email")}
+                />
+                <FieldError id="email-error" value={errors["email"]} />
+              </label>
+              <label className="aw-field">
+                <span>Telefoon</span>
+                <input
+                  type="tel"
+                  name="phone"
+                  autoComplete="tel"
+                  required
+                  maxLength={30}
+                  {...invalid(errors, "phone")}
+                />
+                <FieldError id="phone-error" value={errors["phone"]} />
+              </label>
+            </div>
+            <div className="aw-form__row">
+              <label className="aw-field">
+                <span>Aantal voertuigen</span>
+                <input
+                  type="number"
+                  name="count"
+                  min={1}
+                  max={100000}
+                  step={1}
+                  inputMode="numeric"
+                  required
+                  {...invalid(errors, "count")}
+                />
+                <FieldError id="count-error" value={errors["count"]} />
+              </label>
+              <label className="aw-field">
+                <span>Type voertuigen</span>
+                <input
+                  name="vehicle"
+                  placeholder="Bv. bestelwagens en personenwagens"
+                  maxLength={100}
+                  required
+                  {...invalid(errors, "vehicle")}
+                />
+                <FieldError id="vehicle-error" value={errors["vehicle"]} />
+              </label>
+            </div>
+            <fieldset className="aw-fieldset" {...invalid(errors, "services")}>
+              <legend>Gewenste dienstverlening</legend>
+              {businessServices.map((s) => (
+                <label className="aw-check" key={s}>
+                  <input type="checkbox" name="services" value={s} />
+                  <span>{s}</span>
+                </label>
+              ))}
+              <FieldError id="services-error" value={errors["services"]} />
+            </fieldset>
+            <label className="aw-field">
+              <span>Frequentie</span>
+              <select name="frequency" defaultValue={frequencies[0]}>
+                {frequencies.map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+            </label>
+            <label className="aw-field">
+              <span>
+                Extra informatie <em>optioneel</em>
+              </span>
+              <textarea
+                name="information"
+                rows={4}
+                maxLength={2000}
+                {...invalid(errors, "information")}
+              />
+              <FieldError id="information-error" value={errors["information"]} />
+            </label>
+            <button className="aw-btn aw-btn--primary" type="submit">
+              Offerteaanvraag controleren <ArrowRight size={17} aria-hidden="true" />
+            </button>
+            {fields && (
+              <Handoff
+                subject="Offerteaanvraag bedrijven"
+                intro="Beste Autowascenter, graag ontvang ik een offerte voor ons wagenpark."
+                fields={fields}
+              />
+            )}
+          </form>
+        </div>
+      </section>
+      <Visit />
+    </>
+  );
 }
+
+const giftAmounts = [25, 50, 75, 100, 150] as const;
 
 export function Gift() {
- const [amount,setAmount]=useState('50');const [custom,setCustom]=useState(false);const [recipient,setRecipient]=useState('');const [sender,setSender]=useState('');const [email,setEmail]=useState('');const [message,setMessage]=useState('');const [errors,setErrors]=useState<Record<string,string>>({});const [open,setOpen]=useState(false);
- const number=Number(amount.replace(',','.'));const shown=Number.isFinite(number)&&number>0?euros(number):'Kies je bedrag';
- function submit(e:FormEvent){e.preventDefault();const result=giftSchema.safeParse({amount:amount.replace(',','.'),recipient,sender,email,message});if(!result.success){setErrors(formErrors(result.error));return;}setErrors({});setOpen(true);}
- return <><PageIntro label="DE AUTOWASCENTER CADEAUBON" title="Een cadeau. Vol glans." text="Voor een verjaardag, een bedankje of zomaar. Maak jouw geschenk persoonlijk en bekijk meteen hoe het eruitziet."/><section className="section"><div className="container gift-config"><div className="gift-preview"><span className="eyebrow">JOUW DIGITALE CADEAUBON · VOORBEELD</span><article className="gift-card personalized-gift" aria-label="Voorbeeld van jouw cadeaubon"><Brand/><h2>Een schitterend<br/>gevoel cadeau.</h2><div className="gift-value"><span>VOOR {recipient||'de ontvanger'}</span><strong>{shown}</strong></div><p className="gift-message">{message||'Jouw persoonlijke boodschap verschijnt hier.'}</p><div className="gift-signature"><span>VAN {sender||'de schenker'}</span><span>DEMO · NIET INWISSELBAAR</span></div></article><p className="example-note">Visuele demonstratie. Geen geldige code, geen bestelling en geen verzending.</p></div><form className="form-panel" onSubmit={submit} noValidate><span className="eyebrow">EEN CADEAU MET AANDACHT</span><h2>Maak het persoonlijk.</h2><fieldset><legend>Kies een voorbeeldbedrag</legend><div className="gift-amounts">{['25','50','100','150'].map(a=><button type="button" aria-pressed={!custom&&amount===a} className={!custom&&amount===a?'selected':''} key={a} onClick={()=>{setCustom(false);setAmount(a)}}>{euros(Number(a))}</button>)}<button type="button" aria-pressed={custom} className={custom?'selected':''} onClick={()=>{setCustom(true);setAmount('')}}>Eigen bedrag</button></div></fieldset>{custom&&<label>Eigen bedrag (€)<input type="text" inputMode="decimal" value={amount} maxLength={12} onChange={e=>setAmount(e.target.value)} aria-invalid={!!errors['amount']}/></label>}<ErrorText value={errors['amount']}/><div className="form-row"><label>Naam ontvanger<input value={recipient} onChange={e=>setRecipient(e.target.value)} maxLength={100} required aria-invalid={!!errors['recipient']}/><ErrorText value={errors['recipient']}/></label><label>Naam schenker<input value={sender} onChange={e=>setSender(e.target.value)} maxLength={100} required aria-invalid={!!errors['sender']}/><ErrorText value={errors['sender']}/></label></div><label>E-mail ontvanger<input type="email" value={email} onChange={e=>setEmail(e.target.value)} maxLength={255} required aria-invalid={!!errors['email']}/><ErrorText value={errors['email']}/></label><label>Persoonlijke boodschap<textarea value={message} onChange={e=>setMessage(e.target.value)} rows={3} maxLength={500}/><ErrorText value={errors['message']}/></label><p>Alle bedragen zijn voorbeelden. Online betaling en automatische verzending volgen later.</p><button type="submit" className="button">Koop cadeaubon · demo <ArrowRight size={17}/></button><a href="tel:+32484461166" className="gift-real-link text-link">Vraag naar een echte cadeaubon <ArrowUpRight size={17}/></a></form></div></section>{open&&<Modal title="Jouw voorbeeldcadeaubon" description="Dit is geen bestelling. Er wordt niets betaald, gegenereerd of verzonden." onClose={()=>setOpen(false)}><dl className="appointment-details">{[['Bedrag',shown],['Ontvanger',recipient],['Schenker',sender],['E-mail ontvanger',email],['Boodschap',message||'Geen boodschap']].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><p className="demo-notice">Aankoop en verzending zijn nog niet aangesloten. Contacteer Autowascenter voor een echte cadeaubon.</p></Modal>}</>;
+  const [amount, setAmount] = useState("50");
+  const [custom, setCustom] = useState(false);
+  const [recipient, setRecipient] = useState("");
+  const [sender, setSender] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState<string>();
+  const [ready, setReady] = useState<MessageField[] | null>(null);
+  const value = Number(amount.replace(",", "."));
+  const shown = Number.isFinite(value) && value > 0 ? euros(value) : "€ …";
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const result = giftSchema.shape.amount.safeParse(amount.replace(",", "."));
+    if (!result.success) {
+      setError(result.error.issues[0]?.message ?? "Kies een geldig bedrag.");
+      setReady(null);
+      return;
+    }
+    setError(undefined);
+    setReady([
+      ["Bedrag", euros(result.data)],
+      ["Voor", recipient],
+      ["Van", sender],
+      ["Boodschap", message],
+    ]);
+  }
+  const resetReady = (fn: () => void) => () => {
+    fn();
+    setReady(null);
+  };
+
+  return (
+    <>
+      <PageIntro
+        label="Cadeaubon"
+        title="Geef glans cadeau."
+        text="Een cadeaubon van Autowascenter is een geschenk voor iedereen die van zijn wagen houdt. Voor een verjaardag, een bedankje of zomaar."
+        crumbs={[{ label: "Cadeaubon" }]}
+      >
+        <a href="#samenstellen" className="aw-btn aw-btn--primary">
+          Stel je cadeaubon samen <ArrowRight size={17} aria-hidden="true" />
+        </a>
+      </PageIntro>
+      <section className="aw-section">
+        <div className="aw-container">
+          <ol className="aw-features aw-features--three">
+            <li>
+              <span>01</span>
+              <h3>Kies een bedrag</h3>
+              <p>Een vast bedrag of een eigen bedrag dat past bij de gelegenheid.</p>
+            </li>
+            <li>
+              <span>02</span>
+              <h3>Maak het persoonlijk</h3>
+              <p>
+                Voeg de naam van de ontvanger en een korte boodschap toe en bekijk meteen het
+                resultaat.
+              </p>
+            </li>
+            <li>
+              <span>03</span>
+              <h3>Vraag je bon aan</h3>
+              <p>
+                Je stuurt je aanvraag via e-mail of WhatsApp. Betaling en levering spreken we
+                persoonlijk met je af.
+              </p>
+            </li>
+          </ol>
+        </div>
+      </section>
+      <section
+        className="aw-section aw-section--tint"
+        id="samenstellen"
+        aria-labelledby="gift-title"
+      >
+        <div className="aw-container aw-gift">
+          <div className="aw-gift__preview">
+            <article
+              className="aw-giftcard"
+              aria-label={`Voorbeeld van een cadeaubon van ${shown}`}
+            >
+              <div className="aw-giftcard__top">
+                <Brand />
+                <GiftIcon size={26} aria-hidden="true" />
+              </div>
+              <span className="aw-giftcard__label">Cadeaubon</span>
+              <strong className="aw-giftcard__value">{shown}</strong>
+              <p className="aw-giftcard__message">
+                {message || "Jouw persoonlijke boodschap verschijnt hier."}
+              </p>
+              <div className="aw-giftcard__names">
+                <span>Voor {recipient || "…"}</span>
+                <span>Van {sender || "…"}</span>
+              </div>
+            </article>
+            <p className="aw-note">Voorbeeldweergave. Dit is nog geen geldige cadeaubon.</p>
+          </div>
+          <form className="aw-form" onSubmit={submit} noValidate aria-labelledby="gift-title">
+            <span className="aw-label">Jouw cadeaubon</span>
+            <h2 className="aw-h3" id="gift-title">
+              Stel je cadeaubon samen.
+            </h2>
+            <fieldset className="aw-fieldset">
+              <legend>Bedrag</legend>
+              <div className="aw-amounts">
+                {giftAmounts.map((a) => (
+                  <button
+                    type="button"
+                    key={a}
+                    aria-pressed={!custom && amount === String(a)}
+                    onClick={resetReady(() => {
+                      setCustom(false);
+                      setAmount(String(a));
+                    })}
+                  >
+                    {euros(a)}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-pressed={custom}
+                  onClick={resetReady(() => {
+                    setCustom(true);
+                    setAmount("");
+                  })}
+                >
+                  Eigen bedrag
+                </button>
+              </div>
+            </fieldset>
+            {custom && (
+              <label className="aw-field">
+                <span>Eigen bedrag in euro</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={amount}
+                  maxLength={12}
+                  onChange={(e) => {
+                    setAmount(e.target.value);
+                    setReady(null);
+                  }}
+                  {...(error ? { "aria-invalid": true, "aria-describedby": "amount-error" } : {})}
+                />
+              </label>
+            )}
+            <FieldError id="amount-error" value={error} />
+            <div className="aw-form__row">
+              <label className="aw-field">
+                <span>
+                  Voor <em>optioneel</em>
+                </span>
+                <input
+                  value={recipient}
+                  onChange={(e) => resetReady(() => setRecipient(e.target.value))()}
+                  maxLength={100}
+                />
+              </label>
+              <label className="aw-field">
+                <span>
+                  Van <em>optioneel</em>
+                </span>
+                <input
+                  value={sender}
+                  onChange={(e) => resetReady(() => setSender(e.target.value))()}
+                  maxLength={100}
+                />
+              </label>
+            </div>
+            <label className="aw-field">
+              <span>
+                Persoonlijke boodschap <em>optioneel</em>
+              </span>
+              <textarea
+                value={message}
+                onChange={(e) => resetReady(() => setMessage(e.target.value))()}
+                rows={3}
+                maxLength={300}
+              />
+            </label>
+            <button type="submit" className="aw-btn aw-btn--primary">
+              Cadeaubon aanvragen <ArrowRight size={17} aria-hidden="true" />
+            </button>
+            <p className="aw-note">
+              Online betalen is nog niet mogelijk. Je aanvraag gaat via e-mail of WhatsApp; wij
+              nemen contact op voor betaling en levering.
+            </p>
+            {ready && (
+              <Handoff
+                subject="Aanvraag cadeaubon"
+                intro="Beste Autowascenter, ik wil graag een cadeaubon aanvragen."
+                fields={ready}
+              />
+            )}
+          </form>
+        </div>
+      </section>
+      <CtaBand
+        label="Liever persoonlijk?"
+        title="Kom langs of bel ons voor je cadeaubon."
+        text={`Bel ${business.phone.display} of spring binnen aan de ${business.street} in ${business.city}.`}
+        actions={
+          <>
+            <a href={links.tel} className="aw-btn aw-btn--light">
+              <Phone size={18} aria-hidden="true" /> {business.phone.display}
+            </a>
+            <a href={links.maps} target="_blank" rel="noreferrer" className="aw-btn aw-btn--ghost">
+              <MapPin size={18} aria-hidden="true" /> Plan je route
+            </a>
+          </>
+        }
+      />
+    </>
+  );
 }
 
-export function Contact(){const [errors,setErrors]=useState<Record<string,string>>({});const [done,setDone]=useState(false);function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();const result=contactSchema.safeParse(Object.fromEntries(new FormData(e.currentTarget)));if(!result.success){setErrors(formErrors(result.error));setDone(false);return;}setErrors({});setDone(true);}return <><PageIntro label="CONTACT & LOCATIE" title="We horen graag van je." text="Een vraag over carwash, detailing of je bedrijfswagens? Neem rechtstreeks contact op of ontdek het voorbeeldformulier."/><section className="section"><div className="container contact-grid"><div><span className="eyebrow">PERSOONLIJK CONTACT</span><h2>Een goed gesprek.<br/>Een heldere aanpak.</h2><p>Carwash? Kom zonder afspraak naar de vestiging.<br/>Detailing? We plannen graag een behandeling.</p><a href="tel:+32484461166" className="contact-large">0484 46 11 66 <ArrowUpRight/></a><a className="button" href="https://wa.me/32470564063" target="_blank" rel="noreferrer">WhatsApp: 0470 56 40 63 <ArrowUpRight size={17}/></a><a className="text-link" href="https://www.instagram.com/autowascenter/" target="_blank" rel="noreferrer">Instagram: @autowascenter <ArrowUpRight size={17}/></a></div><div className="contact-address"><span className="eyebrow">AUTOWASCENTER</span><h3>Raapstraat 34<br/>9100 Sint-Niklaas</h3><div className="hours-row"><span>Maandag — zaterdag<strong>09:00 — 19:00</strong></span><span>Zondag<strong>09:00 — 18:00</strong></span></div><a className="button outline-dark" href={googleMapsUrl} target="_blank" rel="noreferrer">Plan je route <ArrowUpRight size={17}/></a><p>BTW BE 1012.380.981</p></div></div><div className="container contact-map"><iframe title="Autowascenter op Google Maps" src="https://maps.google.com/maps?q=Raapstraat%2034%2C%209100%20Sint-Niklaas&output=embed" loading="lazy" referrerPolicy="no-referrer-when-downgrade"/><a href={googleMapsUrl} target="_blank" rel="noreferrer" className="text-link">Open de kaart in Google Maps <ArrowUpRight size={17}/></a></div></section><section className="section commercial-form-section"><div className="container split-content"><div><span className="eyebrow">JOUW VRAAG</span><h2>Waarmee kunnen<br/>we je helpen?</h2><p>Dit contactformulier is een demonstratie. Je bericht wordt niet verzonden of opgeslagen. Gebruik telefoon of WhatsApp om ons echt te bereiken.</p></div><form className="form-panel" onSubmit={submit} onChange={()=>setDone(false)} noValidate><h3>Contactformulier · demo</h3><div className="form-row"><label>Naam<input name="name" required maxLength={100} aria-invalid={!!errors['name']}/><ErrorText value={errors['name']}/></label><label>E-mail<input name="email" type="email" required maxLength={255} aria-invalid={!!errors['email']}/><ErrorText value={errors['email']}/></label></div><label>Telefoon (optioneel)<input name="phone" type="tel" maxLength={30} aria-invalid={!!errors['phone']}/><ErrorText value={errors['phone']}/></label><label>Onderwerp<input name="subject" required maxLength={100} aria-invalid={!!errors['subject']}/><ErrorText value={errors['subject']}/></label><label>Bericht<textarea name="message" required maxLength={2000} rows={5} aria-invalid={!!errors['message']}/><ErrorText value={errors['message']}/></label><button className="button" type="submit">Bekijk bericht · demo <ArrowRight size={17}/></button>{done&&<p role="status" className="demo-notice">Je voorbeeldbericht is volledig ingevuld. Het is niet verzonden of opgeslagen. Bel of WhatsApp voor een echt antwoord.</p>}</form></div></section><DetailCTA/></>}
+/** Loads the Google Maps iframe only after a click, so no third-party request happens before consent. */
+function MapEmbed() {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="aw-map">
+      {shown ? (
+        <iframe
+          title="Autowascenter op Google Maps"
+          src={links.mapsEmbed}
+          loading="lazy"
+          referrerPolicy="no-referrer-when-downgrade"
+        />
+      ) : (
+        <div className="aw-map__placeholder">
+          <MapPin size={30} aria-hidden="true" />
+          <p>
+            {business.street}, {business.postcode} {business.city}
+          </p>
+          <div className="aw-actions">
+            <button type="button" className="aw-btn aw-btn--primary" onClick={() => setShown(true)}>
+              Kaart tonen
+            </button>
+            <a
+              href={links.maps}
+              target="_blank"
+              rel="noreferrer"
+              className="aw-btn aw-btn--outline"
+            >
+              Open in Google Maps <ArrowUpRight size={16} aria-hidden="true" />
+            </a>
+          </div>
+          <small>
+            De kaart wordt pas geladen als je erop klikt; Google kan dan gegevens verwerken.
+          </small>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ContactCard({
+  icon,
+  title,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="aw-contactcard">
+      {icon}
+      <h3>{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+export function Contact() {
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [fields, setFields] = useState<MessageField[] | null>(null);
+  const [subject, setSubject] = useState("Vraag via de website");
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const result = contactSchema.safeParse(Object.fromEntries(new FormData(e.currentTarget)));
+    if (!result.success) {
+      setErrors(formErrors(result.error));
+      setFields(null);
+      return;
+    }
+    const c = result.data;
+    setErrors({});
+    setSubject(c.subject);
+    setFields([
+      ["Naam", c.name],
+      ["E-mail", c.email],
+      ["Telefoon", c.phone],
+      ["Bericht", c.message],
+    ]);
+  }
+  return (
+    <>
+      <PageIntro
+        label="Contact & route"
+        title="We helpen je graag verder."
+        text="Een vraag over de carwash, een detailingbehandeling of je bedrijfswagens? Bel, stuur een WhatsApp of mail. Of kom gewoon langs."
+        crumbs={[{ label: "Contact" }]}
+      />
+      <section className="aw-section" aria-label="Contactgegevens">
+        <div className="aw-container">
+          <div className="aw-contactcards">
+            <ContactCard icon={<Phone size={24} aria-hidden="true" />} title="Bellen">
+              <a href={links.tel} className="aw-big-link">
+                {business.phone.display}
+              </a>
+              <p>Tijdens de openingsuren.</p>
+            </ContactCard>
+            <ContactCard icon={<MessageCircle size={24} aria-hidden="true" />} title="WhatsApp">
+              <a href={links.whatsapp} target="_blank" rel="noreferrer" className="aw-big-link">
+                {business.whatsapp.display}
+              </a>
+              <p>Stuur gerust foto’s van je wagen mee.</p>
+            </ContactCard>
+            <ContactCard icon={<Mail size={24} aria-hidden="true" />} title="E-mail">
+              <a href={links.mail} className="aw-big-link">
+                {business.email}
+              </a>
+              <p>Voor offertes en uitgebreide vragen.</p>
+            </ContactCard>
+            <ContactCard icon={<MapPin size={24} aria-hidden="true" />} title="Adres">
+              <a href={links.maps} target="_blank" rel="noreferrer" className="aw-big-link">
+                {business.street}
+              </a>
+              <p>
+                {business.postcode} {business.city}, {business.country}
+              </p>
+            </ContactCard>
+          </div>
+          <div className="aw-contact-layout">
+            <MapEmbed />
+            <div className="aw-contact-side">
+              <h2 className="aw-h3">Openingsuren</h2>
+              <OpeningHours />
+              <p className="aw-text">
+                Carwash zonder afspraak tijdens de openingsuren. Exclusieve detailing op afspraak.
+              </p>
+              <a href={business.instagram.url} target="_blank" rel="noreferrer" className="aw-link">
+                Instagram {business.instagram.handle} <ArrowUpRight size={16} aria-hidden="true" />
+              </a>
+              <p className="aw-note">BTW {business.vat}</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section className="aw-section aw-section--tint" aria-labelledby="contact-form-title">
+        <div className="aw-container aw-form-layout">
+          <div>
+            <span className="aw-label">Contactformulier</span>
+            <h2 className="aw-h2" id="contact-form-title">
+              Stel je vraag.
+            </h2>
+            <p className="aw-text">
+              We antwoorden zo snel mogelijk. Wil je een afspraak voor detailing? Dan kun je ook
+              meteen je behandeling samenstellen.
+            </p>
+            <Link to="/exclusieve-detailing" hash="boeken" className="aw-link">
+              Naar afspraak detailing <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+          <form
+            className="aw-form"
+            onSubmit={submit}
+            onChange={() => setFields(null)}
+            noValidate
+            aria-labelledby="contact-form-title"
+          >
+            <div className="aw-form__row">
+              <label className="aw-field">
+                <span>Naam</span>
+                <input
+                  name="name"
+                  autoComplete="name"
+                  required
+                  maxLength={100}
+                  {...invalid(errors, "name")}
+                />
+                <FieldError id="name-error" value={errors["name"]} />
+              </label>
+              <label className="aw-field">
+                <span>E-mail</span>
+                <input
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={255}
+                  {...invalid(errors, "email")}
+                />
+                <FieldError id="email-error" value={errors["email"]} />
+              </label>
+            </div>
+            <label className="aw-field">
+              <span>
+                Telefoon <em>optioneel</em>
+              </span>
+              <input
+                name="phone"
+                type="tel"
+                autoComplete="tel"
+                maxLength={30}
+                {...invalid(errors, "phone")}
+              />
+              <FieldError id="phone-error" value={errors["phone"]} />
+            </label>
+            <label className="aw-field">
+              <span>Onderwerp</span>
+              <input name="subject" required maxLength={100} {...invalid(errors, "subject")} />
+              <FieldError id="subject-error" value={errors["subject"]} />
+            </label>
+            <label className="aw-field">
+              <span>Bericht</span>
+              <textarea
+                name="message"
+                required
+                maxLength={2000}
+                rows={5}
+                {...invalid(errors, "message")}
+              />
+              <FieldError id="message-error" value={errors["message"]} />
+            </label>
+            <button className="aw-btn aw-btn--primary" type="submit">
+              Bericht controleren <ArrowRight size={17} aria-hidden="true" />
+            </button>
+            {fields && <Handoff subject={subject} intro="Beste Autowascenter," fields={fields} />}
+          </form>
+        </div>
+      </section>
+      <Reviews />
+    </>
+  );
+}
+
+export function CheckList({ items }: { items: readonly string[] }) {
+  return (
+    <ul className="aw-checklist">
+      {items.map((item) => (
+        <li key={item}>
+          <Check size={16} aria-hidden="true" />
+          {item}
+        </li>
+      ))}
+    </ul>
+  );
+}

@@ -1,9 +1,171 @@
-import { Link } from '@tanstack/react-router';
-import { ArrowRight, ArrowUpRight, Check, MapPin, Clock3 } from 'lucide-react';
-import { media } from '@/lib/autowas';
-import { Location, DetailCTA } from './layout';
-import { FormulaSection } from './formulas';
-import { Reviews } from './commercial';
-import { RegionLinks } from './regions';
-import { BeforeAfter, Reasons } from './showcase';
-export function Home(){return <><div className="promotion-banner"><div className="container"><div><span>CADEAUBON · PERSOONLIJK CADEAU</span><strong>Geef een schitterend gevoel cadeau.</strong><small>Maak een persoonlijk voorbeeld. Aankoop en verzending volgen later.</small></div><Link to="/cadeaubon" className="text-link">Stel je cadeaubon samen <ArrowUpRight size={17}/></Link></div></div><section className="hero"><img className="hero-image" src={media.hero} alt="Glanzende sportwagen in een sfeervol detailingcenter" fetchPriority="high" width={1792} height={1008}/><div className="hero-shade"/><div className="container hero-content"><span className="eyebrow"><span className="line"/> PREMIUM CARWASH & DETAILING · SINT-NIKLAAS</span><h1>Uw wagen verdient meer dan een gewone wasbeurt.</h1><p>Premium carwash zonder afspraak in Sint-Niklaas. <br/>Professionele detailing in ons Detailcenter of bij u op locatie.</p><div className="hero-buttons"><Link to="/carwash" className="button">Carwash ontdekken <ArrowUpRight size={19}/></Link><Link to="/exclusieve-detailing" className="button outline">Exclusieve detailing boeken <ArrowUpRight size={19}/></Link></div><div className="hero-service-note"><span>Carwash zonder afspraak</span><span>Detailing op afspraak</span></div></div><div className="hero-bottom container"><span><MapPin size={15}/> Raapstraat 34, Sint-Niklaas</span><span>PASSIE VOOR WAGENS. OOG VOOR DETAIL.</span><a href="#intro" aria-label="Ontdek meer">ONTDEK MEER <span>↓</span></a></div></section><div className="service-strip"><div className="container"><span><Clock3 size={19}/><strong>7 dagen per week</strong> voor jouw wagen</span><span><Check size={19}/><strong>Carwash?</strong> Kom gewoon langs.</span><span><MapPin size={19}/><strong>Detailing?</strong> Bij ons of op locatie.</span></div></div><section className="section intro" id="intro"><div className="container intro-grid"><div><span className="eyebrow">WELKOM BIJ AUTOWASCENTER</span><h2>Carwash of detailing?<br/>Kies jouw verzorging.</h2></div><div><p className="lead">Een wasbeurt nodig? Rijd zonder afspraak binnen.<br/>Een grondige behandeling? Boek exclusieve detailing.</p><p>Je vindt ons aan Raapstraat 34 in Sint-Niklaas. Carwash gebeurt uitsluitend in de vestiging. Voor dieptereiniging, polijsten en coating maken we tijd op afspraak, in het Detailcenter of op een geschikte locatie bij jou.</p><Link to="/over-ons" className="text-link">Leer ons kennen <ArrowUpRight size={17}/></Link></div></div></section><FormulaSection/><section className="detail-feature"><div className="detail-photo"><img src={media.detail} alt="Zorgvuldige lakpolijsting met professionele apparatuur" loading="lazy" width={1536} height={1024}/><span>PRECISIE IN ELKE BEWEGING.</span></div><div className="detail-copy"><span className="eyebrow">VOOR WIE ALLEEN HET BESTE WIL</span><h2>Exclusieve<br/>detailing.<br/><span>Uitzonderlijk resultaat.</span></h2><p>Lakcorrectie, dieptereiniging en een verfijnde afwerking. Een behandeling op maat die het beste in jouw wagen naar boven haalt.</p><div className="detail-locations"><span>01 / In ons Detailcenter</span><span>02 / Bij jou op locatie</span></div><Link to="/exclusieve-detailing" className="button">Ontdek exclusieve detailing <ArrowUpRight size={18}/></Link><small>Uitsluitend op afspraak. Alle aandacht voor jouw wagen.</small></div></section><BeforeAfter/><Reasons/><section className="section gallery-section"><div className="container"><div className="section-heading"><div><span className="eyebrow">HET VERSCHIL ZIT IN DE DETAILS</span><h2>Glans die voor zich spreekt.</h2></div><a href="https://www.instagram.com/autowascenter/" target="_blank" rel="noreferrer" className="text-link">Meer op Instagram <ArrowUpRight size={17}/></a></div><div className="gallery-grid"><figure><img src={media.wash} alt="Zorgvuldige handwas van een sportwagen" loading="lazy" width={1536} height={1024}/><figcaption>01 / Zorgvuldige handwas</figcaption></figure><figure><img src={media.interior} alt="Dieptereiniging van een lederen interieur" loading="lazy" width={1536} height={1024}/><figcaption>02 / Interieur tot in de naden</figcaption></figure><figure><img src={media.coating} alt="Keramische coating op een glanzende motorkap" loading="lazy" width={1536} height={1024}/><figcaption>03 / Keramische coating</figcaption></figure></div><p className="example-note">Sfeerbeelden ter illustratie, geen eigen klantresultaten.</p></div></section><Reviews/><RegionLinks compact/><Location/><DetailCTA/></>}
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, ArrowUpRight, Clock3, MapPin, ShieldCheck } from "lucide-react";
+import { media } from "@/lib/autowas";
+import { addressLine } from "@/lib/site";
+import { CtaBand, SectionHeading, Visit } from "./layout";
+import { FormulaCards } from "./formulas";
+import { Reviews } from "./commercial";
+import { RegionLinks } from "./regions";
+import { Reasons, ServiceOverview, ServicePaths } from "./showcase";
+import { LocationComparison } from "./detail-prices";
+
+export function Home() {
+  return (
+    <>
+      <section className="aw-hero" aria-labelledby="hero-title">
+        <img
+          className="aw-hero__image"
+          src={media.hero}
+          alt="Sfeerbeeld van een glanzende sportwagen in een detailingcenter"
+          fetchPriority="high"
+          width={1792}
+          height={1008}
+        />
+        <div className="aw-container aw-hero__content">
+          <span className="aw-label">Premium carwash & detailing · Sint-Niklaas</span>
+          <h1 className="aw-hero__title" id="hero-title">
+            Je wagen verdient meer dan een gewone wasbeurt.
+          </h1>
+          <p className="aw-lead">
+            Carwash zonder afspraak in Sint-Niklaas. Exclusieve detailing in ons detailcenter of bij
+            jou op locatie.
+          </p>
+          <div className="aw-actions">
+            <Link to="/carwash" className="aw-btn aw-btn--primary">
+              Naar de carwash <ArrowRight size={18} aria-hidden="true" />
+            </Link>
+            <Link to="/exclusieve-detailing" className="aw-btn aw-btn--ghost">
+              Exclusieve detailing <ArrowUpRight size={18} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+        <div className="aw-hero__facts">
+          <ul className="aw-container">
+            <li>
+              <Clock3 size={18} aria-hidden="true" />
+              <span>
+                <strong>Elke dag open</strong> Ma – za 09:00 – 19:00 · Zo 09:00 – 18:00
+              </span>
+            </li>
+            <li>
+              <MapPin size={18} aria-hidden="true" />
+              <span>
+                <strong>Carwash zonder afspraak</strong> {addressLine}
+              </span>
+            </li>
+            <li>
+              <ShieldCheck size={18} aria-hidden="true" />
+              <span>
+                <strong>Heldere prijzen</strong> Alle prijzen inclusief btw
+              </span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section className="aw-section" aria-labelledby="paths-title">
+        <div className="aw-container">
+          <SectionHeading
+            label="Welkom bij Autowascenter"
+            title="Wat heeft jouw wagen nodig?"
+            id="paths-title"
+          >
+            <p>
+              Een snelle, verzorgde wasbeurt of een grondige behandeling op afspraak. Twee diensten,
+              één adres in Sint-Niklaas.
+            </p>
+          </SectionHeading>
+          <ServicePaths />
+        </div>
+      </section>
+
+      <section className="aw-section aw-section--tint" aria-labelledby="services-title">
+        <div className="aw-container aw-story">
+          <div>
+            <span className="aw-label">Onze diensten</span>
+            <h2 className="aw-h2" id="services-title">
+              Van wasbeurt tot coating.
+            </h2>
+            <p className="aw-text">
+              Alles voor de verzorging van je wagen, met de hand uitgevoerd en met heldere prijzen.
+            </p>
+          </div>
+          <ServiceOverview />
+        </div>
+      </section>
+
+      <section className="aw-section aw-section--dark" aria-labelledby="reasons-title">
+        <div className="aw-container">
+          <SectionHeading
+            label="Waarom Autowascenter"
+            title="Vakwerk, zonder omwegen."
+            id="reasons-title"
+          />
+          <Reasons />
+        </div>
+      </section>
+
+      <section className="aw-section" aria-labelledby="formulas-title">
+        <div className="aw-container">
+          <SectionHeading
+            label="Carwash · zonder afspraak"
+            title="Drie formules. Eén verzorgde wagen."
+            id="formulas-title"
+          >
+            <p>
+              Elke wasbeurt met wax en gereinigde deurstijlen. Bij elke 11de exterieurwasbeurt is de
+              wasbeurt gratis.
+            </p>
+            <Link to="/carwash" hash="prijzen" className="aw-link">
+              Alle prijzen per voertuig <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          </SectionHeading>
+          <FormulaCards />
+        </div>
+      </section>
+
+      <section className="aw-feature" aria-labelledby="detailing-title">
+        <img
+          src={media.coating}
+          alt="Sfeerbeeld van een coating op glanzende lak"
+          loading="lazy"
+          width={1536}
+          height={1024}
+        />
+        <div className="aw-feature__body">
+          <span className="aw-label">Exclusieve detailing · op afspraak</span>
+          <h2 className="aw-h2" id="detailing-title">
+            Voor wie het verschil ziet.
+          </h2>
+          <p className="aw-text">
+            Dieptereiniging van interieur en exterieur, polijsten in één tot drie stappen en coating
+            voor langdurige bescherming. Afgestemd op de staat van jouw wagen.
+          </p>
+          <LocationComparison />
+          <div className="aw-actions">
+            <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--light">
+              Afspraak aanvragen <ArrowRight size={18} aria-hidden="true" />
+            </Link>
+            <Link to="/exclusieve-detailing" hash="prijzen" className="aw-btn aw-btn--ghost">
+              Prijzen detailing
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <Reviews />
+      <RegionLinks />
+      <Visit />
+      <CtaBand
+        label="Cadeaubon"
+        title="Geef glans cadeau."
+        text="Een cadeaubon van Autowascenter: voor iedereen die van zijn wagen houdt. Kies een bedrag en maak hem persoonlijk."
+        actions={
+          <Link to="/cadeaubon" className="aw-btn aw-btn--light">
+            Stel je cadeaubon samen <ArrowRight size={18} aria-hidden="true" />
+          </Link>
+        }
+      />
+    </>
+  );
+}

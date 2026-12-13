@@ -1,5 +1,123 @@
-import { Link } from '@tanstack/react-router';
-import { ArrowUpRight, Check } from 'lucide-react';
-import { carwashPrices, formulas } from '@/lib/autowas';
-import { euros } from '@/lib/booking';
-export function FormulaSection({full=false}:{full?:boolean}){return <section className="section formulas-section" id="formules"><div className="container"><div className="section-heading"><div><span className="eyebrow">CARWASH · ZONDER AFSPRAAK</span><h2>Drie formules.<br/>Eén verzorgde wagen.</h2></div><p>Elke wasbeurt met wax en gereinigde deurstijlen.<br/>Alle prijzen inclusief btw, volgens ons prijsbord.</p></div><div className="formula-grid">{formulas.map((f,i)=><article key={f.name} className={`formula formula-${i}`}><div className="formula-top"><span>0{i+1}</span>{i===2&&<span className="formula-label">AANRADER</span>}</div><h3>{f.name}</h3><p>{f.subtitle}</p><strong className="formula-price">{euros(carwashPrices[0]?.prices[i]??0)}<small>Stadswagen / compact</small></strong><ul>{f.items.map(item=><li key={item}><Check size={15}/>{item}</li>)}</ul>{full?<a href="https://www.google.com/maps/search/?api=1&query=Raapstraat+34+9100+Sint-Niklaas" target="_blank" rel="noreferrer" className="text-link">Kom langs voor {f.name}<ArrowUpRight size={19}/></a>:<Link to="/carwash" hash="prijzen" className="text-link">Alle voertuigprijzen <ArrowUpRight size={19}/></Link>}</article>)}</div>{full?<><div className="section-heading carwash-price-heading" id="prijzen"><div><span className="eyebrow">JOUW VOERTUIG, JOUW TARIEF</span><h2>Alle carwashprijzen.</h2></div><span>Inclusief btw</span></div><div className="carwash-price-table"><table><thead><tr><th>Voertuig</th>{formulas.map(f=><th key={f.name}>{f.name}</th>)}</tr></thead><tbody>{carwashPrices.map(v=><tr key={v.name}><th>{v.name}<small>{v.example}</small></th>{v.prices.map((price,i)=><td key={i}>{price===null?'Op aanvraag':`${v.from?'Vanaf ':''}${euros(price)}`}</td>)}</tr>)}</tbody></table></div><p className="carwash-conditions">6–7 zitplaatsen: +€5. Sterk vervuild (modder, zand, veel dierenharen): vanaf +€25, vooraf afgesproken. Laadruimte: op aanvraag.</p><div className="stamp-note"><strong>Een extraatje voor vaste bezoekers.</strong><span>Met de stempelkaart is je 11e exterieurwasbeurt gratis. Vraag ernaar aan de kassa.</span></div></>:<p className="example-note">Tarief voor een stadswagen / compact. SUV’s, bestelwagens en campers: <Link to="/carwash" hash="prijzen" className="text-link">bekijk alle tarieven</Link>.</p>}</div></section>}
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRight, Check } from "lucide-react";
+import { carwashPrices, carwashTerms, formulas } from "@/lib/autowas";
+import { euros } from "@/lib/booking";
+
+/** Lowest listed price per formula across all vehicle groups. */
+export function formulaFromPrice(index: number) {
+  const prices = carwashPrices
+    .map((v) => v.prices[index])
+    .filter((p): p is number => typeof p === "number");
+  return Math.min(...prices);
+}
+
+export function FormulaCards({ linkToPrices = true }: { linkToPrices?: boolean }) {
+  return (
+    <div className="aw-formulas">
+      {formulas.map((f, i) => (
+        <article key={f.name} className={`aw-formula ${i === 2 ? "aw-formula--featured" : ""}`}>
+          <header>
+            <span className="aw-formula__index">0{i + 1}</span>
+            {i === 2 && <span className="aw-tag">Meest volledig</span>}
+          </header>
+          <h3>{f.name}</h3>
+          <p>{f.subtitle}</p>
+          <div className="aw-formula__price">
+            <small>vanaf</small>
+            <strong>{euros(formulaFromPrice(i))}</strong>
+          </div>
+          <ul>
+            {f.items.map((item) => (
+              <li key={item}>
+                <Check size={16} aria-hidden="true" />
+                {item}
+              </li>
+            ))}
+          </ul>
+          {linkToPrices && (
+            <Link to="/carwash" hash="prijzen" className="aw-link">
+              Prijs per voertuig <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          )}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function CarwashPriceTable() {
+  return (
+    <div className="aw-table-wrap">
+      <table className="aw-table">
+        <caption className="sr-only">
+          Carwashprijzen per voertuigtype en formule, inclusief btw
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Voertuig</th>
+            {formulas.map((f) => (
+              <th scope="col" key={f.name}>
+                {f.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {carwashPrices.map((v) => (
+            <tr key={v.name}>
+              <th scope="row">
+                {v.name}
+                <small>{v.example}</small>
+              </th>
+              {v.prices.map((price, i) => (
+                <td key={formulas[i]?.name} data-label={formulas[i]?.name}>
+                  {price === null ? (
+                    <span className="aw-muted">Op aanvraag</span>
+                  ) : (
+                    `${v.from ? "vanaf " : ""}${euros(price)}`
+                  )}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function CarwashTerms() {
+  const terms = [
+    [
+      "Zonder reservatie",
+      "Kom gewoon langs tijdens de openingsuren. Je hoeft geen afspraak te maken.",
+    ],
+    [
+      "Wax en deurstijlen",
+      "Elke wasbeurt bevat wax, en de deurstijlen worden altijd mee gereinigd.",
+    ],
+    [
+      `${carwashTerms.freeExteriorWash}de wasbeurt gratis`,
+      `Bij elke ${carwashTerms.freeExteriorWash}de exterieurwasbeurt is de wasbeurt gratis. Vraag ernaar bij je bezoek.`,
+    ],
+    [
+      "6 of 7 zitplaatsen",
+      `Toeslag van ${euros(carwashTerms.sevenSeatSurcharge)} op de gekozen formule.`,
+    ],
+    [
+      "Zware vervuiling",
+      `Vanaf ${euros(carwashTerms.heavySoilingFrom)} extra, altijd pas na jouw akkoord.`,
+    ],
+    ["Kofferruimte reinigen", "Een grondige reiniging van de kofferruimte doen we op aanvraag."],
+  ] as const;
+  return (
+    <dl className="aw-terms">
+      {terms.map(([title, text]) => (
+        <div key={title}>
+          <dt>{title}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

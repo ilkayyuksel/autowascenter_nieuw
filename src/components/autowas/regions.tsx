@@ -1,11 +1,382 @@
-import { Link } from '@tanstack/react-router';
-import { ArrowRight, ArrowUpRight } from 'lucide-react';
-import { regions, regionFee } from '@/lib/regions';
-import type { Region } from '@/lib/regions';
-import { euros, priceFor, services } from '@/lib/booking';
-import { PageIntro } from './page-intro';
-import { DetailCTA } from './layout';
-import { Reviews } from './commercial';
-export function RegionLinks({compact=false}:{compact?:boolean}){return <section className={`section region-links ${compact?'compact-regions':''}`}><div className="container"><div className="section-heading"><div><span className="eyebrow">EXCLUSIEVE DETAILING · OP LOCATIE</span><h2>Ook bij jou in de buurt.</h2></div><p>Alleen exclusieve detailing op afspraak.<br/>Gewone carwash gebeurt in onze vestiging.</p></div><div className="region-directory">{regions.map(r=><Link to="/detailing/$stad" params={{stad:r.slug}} key={r.slug}>{r.name}<ArrowUpRight size={15}/></Link>)}</div></div></section>}
-export function RegionIndex(){return <><PageIntro label="EXCLUSIEVE DETAILING OP LOCATIE" title="Alle aandacht. Ook bij jou." text="Ontdek de mogelijkheden voor jouw regio. Bekijk de diensten, de voorwaarden voor de werkplek en de afzonderlijke verplaatsingskosten."/><RegionLinks/><DetailCTA/></>}
-export function RegionPage({region}:{region:Region}){const fee=regionFee(region);return <><section className="page-intro region-intro"><div className="container"><nav aria-label="Kruimelpad" className="region-breadcrumb"><Link to="/">Home</Link><span>/</span><Link to="/detailing">Detailing op locatie</Link><span>/</span><span>{region.name}</span></nav><span className="eyebrow">AUTOWASCENTER · EXCLUSIEVE DETAILING OP AFSPRAAK</span><h1>Detailing {region.name}<br/><span>aan huis of op het werk.</span></h1><p>{region.intro}</p><Link to="/exclusieve-detailing" hash="boeken" className="button">Plan detailing in {region.name} <ArrowUpRight size={17}/></Link></div></section><div className="service-strip"><div className="container"><span>Exclusieve diensten op locatie</span><span>Minimum €150 aan diensten, exclusief verplaatsing</span><span>Carwash alleen in de vestiging</span></div></div><section className="section"><div className="container region-story"><div><span className="eyebrow">{region.focus.toUpperCase()}</span><h2>{region.heading}</h2><p className="lead">{region.story}</p><p>{region.advice}</p><Link to="/contact" className="text-link">Bespreek jouw wagen en werkplek <ArrowUpRight size={17}/></Link></div><aside className="region-zone"><span className="eyebrow">VERPLAATSING NAAR {region.name.toUpperCase()}</span><h3>{fee===null?'Zonekost op aanvraag':euros(fee)}</h3><p>{fee===null?'De zone voor deze gemeente is nog niet bevestigd. Vraag de kost na vóór je echte afspraak.':region.zone==='local'?'Lokale zone tot 10 km. Het exacte adres bepaalt of je binnen deze zone valt.':'Afzonderlijke verplaatsingstoeslag volgens de regionale zone. Het exacte adres wordt bij een echte aanvraag gecontroleerd.'}</p><div>Minimumopdracht<strong>€150 aan diensten</strong><small>De toeslag telt niet mee voor dit minimum.</small></div><p className="example-note">Demonstratieweergave. Adresberekening en echte beschikbaarheid zijn nog niet gekoppeld.</p></aside></div></section><section className="section regional-prices"><div className="container"><div className="section-heading"><div><span className="eyebrow">DIENSTEN & PRIJZEN OP LOCATIE</span><h2>Een gerichte behandeling.<br/>Een helder vertrekpunt.</h2></div><p>Tarieven volgens het prijsbord, inclusief btw.<br/>Voor een stadswagen / compact, exclusief verplaatsing.</p></div><div className="regional-price-list">{services.map(s=>{const price=priceFor(s,'compact','Op locatie');return <div key={s.id}><span>{s.name}</span><strong>{price===null?'Op aanvraag':`${s.from?'Vanaf ':''}${euros(price)}`}</strong></div>})}</div><p>Geen voorschot. Er wordt hier geen betaling verwerkt.</p><p>Extra behandelingen zoals zetelreiniging, ontgeuren en motorruimte reinigen kunnen op locatie alleen samen met een andere exclusieve dienst. Coating vereist een overdekte, stofvrije garage.</p><Link to="/exclusieve-detailing" hash="boeken" className="button">Stel jouw behandeling samen <ArrowRight size={17}/></Link></div></section><section className="section"><div className="container split-content"><div><span className="eyebrow">ZO VRAAG JE DETAILING IN {region.name.toUpperCase()} AAN</span><h2>Van je wensen<br/>naar je afspraak.</h2><p>Je bekijkt voorlopig een demonstratie. Tijdsloten, postcodeberekening en aanmelding zijn voorbeelden; er wordt geen echte afspraak vastgelegd.</p></div><div className="steps">{[['Kies ‘Op locatie’ en jouw voertuig','Selecteer de voertuigcategorie en de exclusieve diensten die passen bij jouw wagen.'],['Controleer werkplek en verplaatsing',fee===null?`Voor ${region.name} vraag je de zonekost persoonlijk na. Bevestig een geschikte garage als je coating kiest.`:`Voor ${region.name} toont deze pagina ${euros(fee)} verplaatsing. Controleer je exacte adres en de voorwaarden voor de werkplek.`],['Bekijk je aanvraag en neem contact op','Doorloop de voorbeeldkalender en samenvatting. Bel of WhatsApp Autowascenter voor een echte afspraak.']].map(([title,text],i)=><div key={title}><span>0{i+1}</span><div><h3>{title}</h3><p>{text}</p></div></div>)}</div></div></section><Reviews city={region.name}/><RegionLinks compact/><DetailCTA/></>}
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, ArrowUpRight, Lightbulb, MessageCircle } from "lucide-react";
+import { carwashNearby, regionFee, regions, type Region } from "@/lib/regions";
+import { media } from "@/lib/autowas";
+import { euros, priceFor, services, vehicles, zones } from "@/lib/booking";
+import { business, links, whatsappUrl } from "@/lib/site";
+import { PageIntro } from "./page-intro";
+import { CtaBand, SectionHeading } from "./layout";
+import { LocationComparison, ON_LOCATION_MINIMUM, ZoneList, detailSections } from "./detail-prices";
+import { CarwashTerms, FormulaCards } from "./formulas";
+
+export function RegionLinks() {
+  return (
+    <section className="aw-section aw-section--tint" aria-labelledby="regions-title">
+      <div className="aw-container">
+        <SectionHeading
+          label="Exclusieve detailing op locatie"
+          title="Ook bij jou in de buurt."
+          id="regions-title"
+        >
+          <p>
+            We komen naar je thuis of je werk, onder meer in het Waasland, Gent, Antwerpen,
+            Mechelen, Brussel, Leuven en aan de kust.
+          </p>
+          <Link to="/detailing" className="aw-link">
+            Alle regio’s en verplaatsingskosten <ArrowUpRight size={16} aria-hidden="true" />
+          </Link>
+        </SectionHeading>
+        <ul className="aw-cities">
+          {regions.map((r) => (
+            <li key={r.slug}>
+              <Link to="/detailing/$stad" params={{ stad: r.slug }}>
+                {r.name}
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function feeText(region: Region) {
+  const fee = regionFee(region);
+  if (fee === null) return "Op aanvraag";
+  return fee === 0 ? `${euros(0)} tot 10 km` : `+ ${euros(fee)}`;
+}
+
+export function RegionIndex() {
+  return (
+    <>
+      <PageIntro
+        label="Exclusieve detailing op locatie"
+        title="Wij komen naar jou."
+        text="Dieptereiniging, polijsten en coating bij jou thuis of op het werk. Kies je regio en bekijk meteen de verplaatsingskost en de voorwaarden."
+        image={media.interior}
+        crumbs={[{ label: "Detailing op locatie" }]}
+      >
+        <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--primary">
+          Afspraak aanvragen <ArrowRight size={17} aria-hidden="true" />
+        </Link>
+      </PageIntro>
+      <section className="aw-section" aria-labelledby="zones-title">
+        <div className="aw-container">
+          <SectionHeading label="Regio’s & verplaatsing" title="Kies je regio." id="zones-title">
+            <p>
+              De verplaatsingskost is vast per zone en komt bovenop je behandeling. Je exacte adres
+              bepaalt de zone.
+            </p>
+          </SectionHeading>
+          <div className="aw-zonegroups">
+            {zones.map((z) => {
+              const inZone = regions.filter((r) => r.zone === z.id);
+              if (!inZone.length) return null;
+              return (
+                <section key={z.id} aria-labelledby={`zone-${z.id}`}>
+                  <header>
+                    <h3 id={`zone-${z.id}`}>{z.name}</h3>
+                    <strong>
+                      {z.fee === 0 ? `${euros(0)} verplaatsing` : `+ ${euros(z.fee)}`}
+                    </strong>
+                  </header>
+                  <ul>
+                    {inZone.map((r) => (
+                      <li key={r.slug}>
+                        <Link to="/detailing/$stad" params={{ stad: r.slug }}>
+                          Detailing {r.name} <ArrowUpRight size={15} aria-hidden="true" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+          <p className="aw-note">
+            Staat je gemeente er niet bij? Vraag de verplaatsingskost even na via{" "}
+            <a href={links.whatsapp} target="_blank" rel="noreferrer">
+              WhatsApp
+            </a>{" "}
+            of <a href={links.tel}>{business.phone.display}</a>.
+          </p>
+        </div>
+      </section>
+      <section className="aw-section aw-section--tint" aria-labelledby="compare-title">
+        <div className="aw-container">
+          <SectionHeading
+            label="Detailcenter of op locatie"
+            title="Wat je moet weten."
+            id="compare-title"
+          />
+          <LocationComparison />
+        </div>
+      </section>
+      <CtaBand />
+    </>
+  );
+}
+
+const onLocationGroups = detailSections.filter((s) => s.id !== "extra");
+const extras = detailSections.find((s) => s.id === "extra")?.items ?? [];
+
+function onLocationPrice(serviceId: string) {
+  const s = services.find((x) => x.id === serviceId);
+  if (!s) return "";
+  const p = priceFor(s, "compact", "Op locatie");
+  return p === null ? "Op aanvraag" : `${s.from ? "vanaf " : ""}${euros(p)}`;
+}
+
+export function RegionPage({ region }: { region: Region }) {
+  const fee = regionFee(region);
+  const nearbyCarwash = carwashNearby(region);
+  const neighbours = regions
+    .filter((r) => r.slug !== region.slug && r.zone === region.zone)
+    .slice(0, 6);
+  const others = neighbours.length
+    ? neighbours
+    : regions.filter((r) => r.slug !== region.slug).slice(0, 6);
+  const interior = services.find((s) => s.id === "interior");
+  return (
+    <>
+      <PageIntro
+        label={`Exclusieve detailing op locatie · ${region.name}`}
+        title={
+          <>
+            Detailing in {region.name}
+            <span>
+              {region.zone === "local"
+                ? "in ons detailcenter of bij jou."
+                : "aan huis of op het werk."}
+            </span>
+          </>
+        }
+        text={region.intro}
+        image={region.zone === "local" ? media.detail : media.interior}
+        crumbs={[{ label: "Detailing op locatie", to: "/detailing" }, { label: region.name }]}
+      >
+        <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--primary">
+          Afspraak aanvragen <ArrowRight size={17} aria-hidden="true" />
+        </Link>
+        <a
+          href={whatsappUrl(
+            `Hallo Autowascenter, ik heb een vraag over detailing op locatie in ${region.name}.`,
+          )}
+          target="_blank"
+          rel="noreferrer"
+          className="aw-btn aw-btn--ghost"
+        >
+          <MessageCircle size={17} aria-hidden="true" /> Vraag via WhatsApp
+        </a>
+      </PageIntro>
+      <div className="aw-facts">
+        <dl className="aw-container">
+          <div>
+            <dt>Verplaatsing naar {region.name}</dt>
+            <dd>{feeText(region)}</dd>
+          </div>
+          <div>
+            <dt>Minimum op locatie</dt>
+            <dd>{euros(ON_LOCATION_MINIMUM)} aan behandelingen</dd>
+          </div>
+          <div>
+            <dt>Coating op locatie</dt>
+            <dd>In een overdekte, stofvrije garage</dd>
+          </div>
+          {nearbyCarwash && (
+            <div>
+              <dt>Carwash</dt>
+              <dd>Zonder afspraak, {business.street}</dd>
+            </div>
+          )}
+        </dl>
+      </div>
+      <section className="aw-section" aria-labelledby="region-story">
+        <div className="aw-container aw-story">
+          <div>
+            <span className="aw-label">{region.focus}</span>
+            <h2 className="aw-h2" id="region-story">
+              {region.heading}
+            </h2>
+          </div>
+          <div>
+            <p className="aw-lead">{region.story}</p>
+            <aside className="aw-tip">
+              <Lightbulb size={20} aria-hidden="true" />
+              <p>
+                <strong>Tip voor je afspraak in {region.name}.</strong> {region.advice}
+              </p>
+            </aside>
+          </div>
+        </div>
+      </section>
+      <section className="aw-section aw-section--tint" aria-labelledby="region-prices">
+        <div className="aw-container">
+          <SectionHeading
+            label={`Prijzen op locatie in ${region.name}`}
+            title="Heldere tarieven, vooraf gekend."
+            id="region-prices"
+          >
+            <p>
+              Prijzen inclusief btw, voor behandelingen bij jou op locatie. De verplaatsing (
+              {feeText(region).toLowerCase()}) komt er apart bij.
+            </p>
+          </SectionHeading>
+          <div className="aw-pricecols">
+            {onLocationGroups.map((g) => (
+              <section key={g.id} aria-label={g.title}>
+                <h3>{g.title}</h3>
+                <dl>
+                  {g.perVehicle && interior
+                    ? vehicles.map((v) => {
+                        const p = priceFor(interior, v.id, "Op locatie");
+                        return (
+                          <div key={v.id}>
+                            <dt>{v.name}</dt>
+                            <dd>{p === null ? "Op aanvraag" : euros(p)}</dd>
+                          </div>
+                        );
+                      })
+                    : g.items.map((s) => (
+                        <div key={s.id}>
+                          <dt>{s.name}</dt>
+                          <dd>{onLocationPrice(s.id)}</dd>
+                        </div>
+                      ))}
+                </dl>
+              </section>
+            ))}
+            <section aria-label="Extra behandelingen">
+              <h3>Extra behandelingen</h3>
+              <dl>
+                {extras.map((s) => (
+                  <div key={s.id}>
+                    <dt>{s.name}</dt>
+                    <dd>{onLocationPrice(s.id)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="aw-note">
+                Op locatie alleen samen met een andere exclusieve behandeling.
+              </p>
+            </section>
+          </div>
+          <div className="aw-actions">
+            <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--primary">
+              Stel je behandeling samen <ArrowRight size={17} aria-hidden="true" />
+            </Link>
+            <Link to="/exclusieve-detailing" hash="prijzen" className="aw-link">
+              Vergelijk met de prijzen in het detailcenter{" "}
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      </section>
+      <section className="aw-section" aria-labelledby="region-faq">
+        <div className="aw-container aw-story">
+          <div>
+            <span className="aw-label">Veelgestelde vragen</span>
+            <h2 className="aw-h2" id="region-faq">
+              Detailing op locatie in {region.name}.
+            </h2>
+            <ZoneList highlight={region.zone} />
+          </div>
+          <div className="aw-faq">
+            <details open>
+              <summary>Wat kost de verplaatsing naar {region.name}?</summary>
+              <p>
+                {fee === null
+                  ? `Voor ${region.name} bevestigen we de verplaatsingskost persoonlijk.`
+                  : fee === 0
+                    ? `Tot 10 km rond ons detailcenter rekenen we geen verplaatsingskost. Je exacte adres bepaalt of je binnen die zone valt.`
+                    : `Voor ${region.name} rekenen we ${euros(fee)} verplaatsingskost, bovenop je behandeling. Je exacte adres bepaalt de zone.`}
+              </p>
+            </details>
+            <details>
+              <summary>Is er een minimumbedrag?</summary>
+              <p>
+                Op locatie geldt een minimum van {euros(ON_LOCATION_MINIMUM)} aan behandelingen. De
+                verplaatsingskost telt daar niet voor mee. In het detailcenter in Sint-Niklaas is er
+                geen minimum.
+              </p>
+            </details>
+            <details>
+              <summary>Kan ik ook een coating laten aanbrengen bij mij thuis?</summary>
+              <p>
+                Ja, maar uitsluitend in een overdekte, stofvrije garage. Heb je die niet, dan voeren
+                we de coating uit in ons detailcenter aan de {business.street} in {business.city}.
+              </p>
+            </details>
+            <details>
+              <summary>Kan ik alleen een extra behandeling boeken?</summary>
+              <p>
+                Op locatie kunnen extra behandelingen zoals zetelreiniging of ontgeuren alleen samen
+                met een andere exclusieve behandeling.
+              </p>
+            </details>
+            {!nearbyCarwash && (
+              <details>
+                <summary>Doen jullie ook een gewone wasbeurt aan huis?</summary>
+                <p>
+                  Nee. Op locatie voeren we uitsluitend exclusieve detailing uit: dieptereiniging,
+                  polijsten en coating.
+                </p>
+              </details>
+            )}
+          </div>
+        </div>
+      </section>
+      {nearbyCarwash && (
+        <section className="aw-section aw-section--tint" aria-labelledby="region-carwash">
+          <div className="aw-container">
+            <SectionHeading
+              label={
+                region.zone === "local"
+                  ? "Carwash in Sint-Niklaas"
+                  : `Carwash vlakbij ${region.name}`
+              }
+              title="Carwash zonder afspraak."
+              id="region-carwash"
+            >
+              <p>
+                {region.zone === "local"
+                  ? `Onze carwash vind je aan de ${business.street} in ${business.city}. Rijd binnen tijdens de openingsuren, een afspraak is niet nodig.`
+                  : `Vanuit ${region.name} rijd je zo naar onze carwash aan de ${business.street} in ${business.city}. Kom langs zonder afspraak.`}
+              </p>
+              <Link to="/carwash" className="aw-link">
+                Alle carwashprijzen <ArrowUpRight size={16} aria-hidden="true" />
+              </Link>
+            </SectionHeading>
+            <FormulaCards />
+            <CarwashTerms />
+          </div>
+        </section>
+      )}
+      <section className="aw-section" aria-labelledby="region-more">
+        <div className="aw-container">
+          <SectionHeading
+            label="Andere regio’s"
+            title={neighbours.length ? "Ook in dezelfde zone." : "Andere regio’s."}
+            id="region-more"
+          >
+            <Link to="/detailing" className="aw-link">
+              Alle regio’s <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          </SectionHeading>
+          <ul className="aw-cities">
+            {others.map((r) => (
+              <li key={r.slug}>
+                <Link to="/detailing/$stad" params={{ stad: r.slug }}>
+                  {r.name}
+                  <ArrowUpRight size={15} aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+      <CtaBand title={`Plan je detailing in ${region.name}.`} />
+    </>
+  );
+}

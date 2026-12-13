@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { businessServices, contactSchema, giftSchema, quoteSchema } from '@/lib/commercial';
 import { getRegion, regionFee, regionHead, regions } from '@/lib/regions';
+import { SITE_URL } from '@/lib/site';
 describe('commercial demo validation',()=>{
  const quote={company:'Firma',contact:'Jan',email:'jan@example.be',phone:'0484 46 11 66',count:'3',vehicle:'Bestelwagens',services:[businessServices[0]],frequency:'Maandelijks',information:''};
  it('requires complete company details',()=>{expect(quoteSchema.safeParse(quote).success).toBe(true);expect(quoteSchema.safeParse({...quote,company:''}).success).toBe(false)});
@@ -14,5 +15,5 @@ describe('regional detailing pages',()=>{
  it.each([['antwerpen',30],['gent',30],['aalst',30],['mechelen',30],['brussel',45],['leuven',45],['brugge',60],['knokke-heist',60],['oostende',60],['sint-niklaas',0]] as const)('uses confirmed zone cost for %s',(slug,fee)=>{const region=getRegion(slug);if(!region)throw new Error('Missing region');expect(regionFee(region)).toBe(fee)});
  it.each(['dendermonde','sint-martens-latem','de-pinte','brasschaat','schoten','kapellen','tervuren','sint-genesius-rode','ukkel'])('uses the owner’s €30 zone for %s without changing the region name',slug=>{const region=getRegion(slug);if(!region)throw new Error('Missing region');expect(regionFee(region)).toBe(30)});
  it('never presents unconfirmed zones as free',()=>{const region=getRegion('tervuren');if(!region)throw new Error('Missing region');expect(regionFee({...region,zone:null})).toBeNull()});
- it('self-references canonical and provides unique metadata',()=>{for(const region of regions)expect(regionHead(region).links[0]?.href).toBe(`/detailing/${region.slug}`);expect(new Set(regions.map(r=>regionHead(r).meta[0]?.title)).size).toBe(22)});
+ it('self-references canonical and provides unique metadata',()=>{for(const region of regions){const head=regionHead(region);expect(head.links[0]?.href).toBe(`${SITE_URL}/detailing/${region.slug}`);expect(head.meta.find(m=>'property' in m&&m.property==='og:url')?.content).toBe(`${SITE_URL}/detailing/${region.slug}`);}expect(new Set(regions.map(r=>regionHead(r).meta[0]?.title)).size).toBe(22)});
 });

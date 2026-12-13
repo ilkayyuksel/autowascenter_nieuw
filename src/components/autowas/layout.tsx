@@ -1,14 +1,375 @@
-import { Link, useRouterState } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
-import { ArrowUpRight, Menu, X, UserRound, MapPin, Phone, ArrowRight } from 'lucide-react';
-export function Brand() { return <span className="brand"><svg viewBox="0 0 58 29" aria-hidden="true"><path d="M3 21 12 8h29l13 13M9 21h40M17 8l6-5h13l7 5" fill="none" stroke="currentColor" strokeWidth="2.3"/><path d="M3 26h52" stroke="currentColor" strokeWidth="2.3"/></svg><span>AUTOWASCENTER<small>PREMIUM CARWASH & DETAILING</small></span></span>; }
-const links = [{to:'/',label:'Home'},{to:'/carwash',label:'Carwash'},{to:'/exclusieve-detailing',label:'Exclusieve detailing'},{to:'/bedrijven',label:'Bedrijven'},{to:'/cadeaubon',label:'Cadeaubon'},{to:'/over-ons',label:'Over ons'},{to:'/contact',label:'Contact'}] as const;
-export function Header() {
-  const [open,setOpen]=useState(false); const [ready,setReady]=useState(false);
-  const path=useRouterState({select:s=>s.location.pathname});
-  useEffect(()=>{setReady(true)},[]); useEffect(()=>{setOpen(false)},[path]); useEffect(()=>{if(!open)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setOpen(false)};document.addEventListener('keydown',close);return()=>document.removeEventListener('keydown',close)},[open]);
-  return <><a href="#main" className="skip-link">Naar de inhoud</a><header className="site-header"><div className="header-inner"><Link to="/" aria-label="Autowascenter home"><Brand/></Link><nav className="desktop-nav" aria-label="Hoofdnavigatie">{links.map(l=><Link key={l.to} to={l.to} activeProps={{className:'active'}} activeOptions={{exact:true}}>{l.label}</Link>)}</nav><div className="header-actions"><Link to="/account" aria-label="Mijn account" className="account-icon"><UserRound size={19}/></Link><Link to="/exclusieve-detailing" hash="boeken" className="button small">Boek detailing <ArrowUpRight size={16}/></Link>{ready&&<button className="menu-toggle" aria-label={open?'Menu sluiten':'Menu openen'} aria-expanded={open} aria-controls="public-mobile-menu" onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>}</div></div>{open&&<nav id="public-mobile-menu" className="mobile-nav" aria-label="Mobiele navigatie">{links.map(l=><Link key={l.to} to={l.to}>{l.label}</Link>)}<Link to="/account">Mijn account</Link></nav>}</header></>;
+import { Link, useRouterState } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Clock3,
+  Mail,
+  MapPin,
+  Menu,
+  MessageCircle,
+  Phone,
+  X,
+} from "lucide-react";
+import { addressLine, business, links, navigation, openingHours } from "@/lib/site";
+
+export function Brand() {
+  return (
+    <span className="brand">
+      <svg viewBox="0 0 58 29" aria-hidden="true">
+        <path
+          d="M3 21 12 8h29l13 13M9 21h40M17 8l6-5h13l7 5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.3"
+        />
+        <path d="M3 26h52" stroke="currentColor" strokeWidth="2.3" />
+      </svg>
+      <span>
+        AUTOWASCENTER<small>PREMIUM CARWASH & DETAILING</small>
+      </span>
+    </span>
+  );
 }
-export function Footer() { return <footer className="footer"><div className="container footer-grid"><div><Link to="/" aria-label="Autowascenter home"><Brand/></Link><p>Een propere wagen. Een goed gevoel.<br/>Met zorg, tot in het kleinste detail.</p><a href="https://www.instagram.com/autowascenter/" target="_blank" rel="noreferrer" className="text-link">Volg ons op Instagram <ArrowUpRight size={15}/></a></div><div><h3>Ontdek Autowascenter</h3>{links.slice(1).map(l=><Link key={l.to} to={l.to}>{l.label}</Link>)}<Link to="/detailing">Detailing in jouw regio</Link></div><div><h3>Kom gerust langs</h3><p>Raapstraat 34<br/>9100 Sint-Niklaas</p><a href="tel:+32484461166">0484 46 11 66</a><a href="https://wa.me/32470564063">WhatsApp: 0470 56 40 63</a></div><div><h3>Openingsuren</h3><p>Maandag — zaterdag<br/><strong>09:00 — 19:00</strong></p><p>Zondag<br/><strong>09:00 — 18:00</strong></p><span className="footer-note">Carwash zonder afspraak.</span></div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} Autowascenter · BE 1012.380.981</span><span><Link to="/account">Account</Link><Link to="/admin">Admin · demo</Link></span></div><nav className="mobile-contact-bar" aria-label="Snel contact"><a href="tel:+32484461166">Bel ons</a><a href="https://wa.me/32470564063" target="_blank" rel="noreferrer">WhatsApp</a><Link to="/exclusieve-detailing" hash="boeken">Boek detailing</Link></nav></footer>; }
-export function Location() {return <section className="location-section"><div className="container location-grid"><div><span className="eyebrow">TOT BINNENKORT</span><h2>Jouw wagen verdient<br/>een bezoek.</h2><p>Spring binnen voor een carwash. Voor exclusieve detailing nemen we graag de tijd op afspraak.</p><a className="text-link" href="https://www.google.com/maps/search/?api=1&query=Raapstraat+34+9100+Sint-Niklaas" target="_blank" rel="noreferrer">Route naar Autowascenter <ArrowUpRight size={18}/></a></div><div className="location-info"><div><MapPin size={23}/><p><strong>Je vindt ons in Sint-Niklaas</strong><br/>Raapstraat 34, 9100 Sint-Niklaas</p></div><div><Phone size={23}/><p><strong>Een vraag? Bel ons gerust.</strong><br/><a href="tel:+32484461166">0484 46 11 66</a></p></div><div className="hours-row"><span>Maandag — zaterdag<strong>09:00 — 19:00</strong></span><span>Zondag<strong>09:00 — 18:00</strong></span></div></div></div></section>}
-export function DetailCTA(){return <section className="cta-band"><div className="container"><div><span className="eyebrow">MEER DAN EEN WASBEURT</span><h2>Plan een behandeling voor jouw wagen.</h2></div><Link to="/exclusieve-detailing" hash="boeken" className="button light">Boek exclusieve detailing <ArrowRight size={18}/></Link></div></section>}
+
+export function Header() {
+  const [open, setOpen] = useState(false);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    document.addEventListener("keydown", close);
+    document.documentElement.classList.add("aw-locked");
+    menuRef.current?.querySelector("a")?.focus();
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.documentElement.classList.remove("aw-locked");
+    };
+  }, [open]);
+
+  return (
+    <>
+      <a href="#main" className="skip-link">
+        Naar de inhoud
+      </a>
+      <div className="aw-topbar">
+        <div className="aw-container">
+          <span>
+            <MapPin size={14} aria-hidden="true" /> {addressLine}
+          </span>
+          <span className="aw-topbar__hours">
+            <Clock3 size={14} aria-hidden="true" /> Ma – za 09:00 – 19:00 · Zo 09:00 – 18:00 ·
+            Carwash zonder afspraak
+          </span>
+          <a href={links.tel}>
+            <Phone size={14} aria-hidden="true" /> {business.phone.display}
+          </a>
+        </div>
+      </div>
+      <header className="aw-header">
+        <div className="aw-container aw-header__inner">
+          <Link to="/" aria-label="Autowascenter, naar de homepagina" className="aw-header__brand">
+            <Brand />
+          </Link>
+          <nav className="aw-nav" aria-label="Hoofdnavigatie">
+            {navigation.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                activeProps={{ className: "is-active", "aria-current": "page" }}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="aw-header__actions">
+            <Link
+              to="/exclusieve-detailing"
+              hash="boeken"
+              className="aw-btn aw-btn--primary aw-btn--sm aw-header__cta"
+            >
+              Afspraak detailing <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+            <button
+              type="button"
+              className="aw-burger"
+              aria-label={open ? "Menu sluiten" : "Menu openen"}
+              aria-expanded={open}
+              aria-controls="aw-mobile-menu"
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
+        <div
+          id="aw-mobile-menu"
+          ref={menuRef}
+          className={`aw-mobile ${open ? "is-open" : ""}`}
+          hidden={!open}
+        >
+          <nav aria-label="Mobiele navigatie" className="aw-container">
+            <Link to="/" activeProps={{ "aria-current": "page" }} activeOptions={{ exact: true }}>
+              Home <ArrowRight size={18} aria-hidden="true" />
+            </Link>
+            {navigation.map((item) => (
+              <Link key={item.to} to={item.to} activeProps={{ "aria-current": "page" }}>
+                {item.label} <ArrowRight size={18} aria-hidden="true" />
+              </Link>
+            ))}
+            <div className="aw-mobile__contact">
+              <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--primary">
+                Afspraak exclusieve detailing
+              </Link>
+              <a href={links.tel} className="aw-btn aw-btn--outline">
+                <Phone size={17} aria-hidden="true" /> {business.phone.display}
+              </a>
+              <OpeningHours compact />
+            </div>
+          </nav>
+        </div>
+      </header>
+    </>
+  );
+}
+
+export function OpeningHours({
+  compact = false,
+  dark = false,
+}: {
+  compact?: boolean;
+  dark?: boolean;
+}) {
+  return (
+    <dl
+      className={`aw-hours ${compact ? "aw-hours--compact" : ""} ${dark ? "aw-hours--dark" : ""}`}
+    >
+      {openingHours.map((h) => (
+        <div key={h.label}>
+          <dt>{h.label}</dt>
+          <dd>
+            {h.opens} – {h.closes}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Address, phone, WhatsApp, e-mail and Instagram as working links. */
+export function ContactList({ dark = false }: { dark?: boolean }) {
+  return (
+    <ul className={`aw-contact ${dark ? "aw-contact--dark" : ""}`}>
+      <li>
+        <MapPin size={19} aria-hidden="true" />
+        <span>
+          <small>Adres</small>
+          <a href={links.maps} target="_blank" rel="noreferrer">
+            {business.street}, {business.postcode} {business.city}
+          </a>
+        </span>
+      </li>
+      <li>
+        <Phone size={19} aria-hidden="true" />
+        <span>
+          <small>Telefoon</small>
+          <a href={links.tel}>{business.phone.display}</a>
+        </span>
+      </li>
+      <li>
+        <MessageCircle size={19} aria-hidden="true" />
+        <span>
+          <small>WhatsApp</small>
+          <a href={links.whatsapp} target="_blank" rel="noreferrer">
+            {business.whatsapp.display}
+          </a>
+        </span>
+      </li>
+      <li>
+        <Mail size={19} aria-hidden="true" />
+        <span>
+          <small>E-mail</small>
+          <a href={links.mail}>{business.email}</a>
+        </span>
+      </li>
+    </ul>
+  );
+}
+
+export function SectionHeading({
+  label,
+  title,
+  children,
+  id,
+}: {
+  label: string;
+  title: ReactNode;
+  children?: ReactNode;
+  id?: string;
+}) {
+  return (
+    <div className="aw-heading">
+      <div>
+        <span className="aw-label">{label}</span>
+        <h2 className="aw-h2" id={id}>
+          {title}
+        </h2>
+      </div>
+      {children && <div className="aw-heading__aside">{children}</div>}
+    </div>
+  );
+}
+
+/** Address, opening hours and route: the "come and visit" block shared by several pages. */
+export function Visit({ title = "Kom langs in Sint-Niklaas." }: { title?: string }) {
+  return (
+    <section className="aw-section aw-section--dark aw-visit" aria-labelledby="visit-title">
+      <div className="aw-container aw-visit__grid">
+        <div>
+          <span className="aw-label">Bezoek & contact</span>
+          <h2 className="aw-h2" id="visit-title">
+            {title}
+          </h2>
+          <p className="aw-text">
+            Voor de carwash rijd je zonder afspraak binnen. Exclusieve detailing plannen we op
+            afspraak, in het detailcenter of bij jou op locatie.
+          </p>
+          <div className="aw-actions">
+            <a className="aw-btn aw-btn--light" href={links.maps} target="_blank" rel="noreferrer">
+              Plan je route <ArrowUpRight size={17} aria-hidden="true" />
+            </a>
+            <Link to="/contact" className="aw-btn aw-btn--ghost">
+              Alle contactgegevens
+            </Link>
+          </div>
+        </div>
+        <div className="aw-visit__info">
+          <ContactList dark />
+          <div>
+            <h3 className="aw-h4">Openingsuren</h3>
+            <OpeningHours dark />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function CtaBand({
+  label = "Exclusieve detailing",
+  title = "Plan een behandeling voor jouw wagen.",
+  text = "Kies je behandeling en vraag je afspraak aan. We bevestigen tijdstip en prijs persoonlijk.",
+  actions,
+}: {
+  label?: string;
+  title?: string;
+  text?: string;
+  /** Replaces the default "book detailing" and WhatsApp buttons. */
+  actions?: ReactNode;
+}) {
+  return (
+    <section className="aw-cta">
+      <div className="aw-container aw-cta__inner">
+        <div>
+          <span className="aw-label">{label}</span>
+          <h2 className="aw-h2">{title}</h2>
+          <p className="aw-text">{text}</p>
+        </div>
+        <div className="aw-actions">
+          {actions ?? (
+            <>
+              <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--light">
+                Afspraak aanvragen <ArrowRight size={18} aria-hidden="true" />
+              </Link>
+              <a
+                href={links.whatsapp}
+                target="_blank"
+                rel="noreferrer"
+                className="aw-btn aw-btn--ghost"
+              >
+                <MessageCircle size={18} aria-hidden="true" /> WhatsApp
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function Footer() {
+  return (
+    <footer className="aw-footer">
+      <div className="aw-container aw-footer__grid">
+        <div className="aw-footer__brand">
+          <Link to="/" aria-label="Autowascenter, naar de homepagina">
+            <Brand />
+          </Link>
+          <p>
+            Premium carwash zonder afspraak en exclusieve detailing op afspraak, in Sint-Niklaas en
+            bij jou op locatie.
+          </p>
+          <a
+            href={business.instagram.url}
+            target="_blank"
+            rel="noreferrer"
+            className="aw-link aw-link--light"
+          >
+            Instagram {business.instagram.handle} <ArrowUpRight size={15} aria-hidden="true" />
+          </a>
+        </div>
+        <nav aria-label="Diensten">
+          <h2 className="aw-footer__title">Diensten</h2>
+          <Link to="/carwash">Carwash</Link>
+          <Link to="/exclusieve-detailing">Exclusieve detailing</Link>
+          <Link to="/detailing">Detailing op locatie</Link>
+          <Link to="/bedrijven">Bedrijven</Link>
+          <Link to="/cadeaubon">Cadeaubon</Link>
+        </nav>
+        <nav aria-label="Autowascenter">
+          <h2 className="aw-footer__title">Autowascenter</h2>
+          <Link to="/over-ons">Over ons</Link>
+          <Link to="/contact">Contact & route</Link>
+          <Link to="/detailing/$stad" params={{ stad: "sint-niklaas" }}>
+            Sint-Niklaas
+          </Link>
+          <Link to="/detailing/$stad" params={{ stad: "antwerpen" }}>
+            Antwerpen
+          </Link>
+          <Link to="/detailing/$stad" params={{ stad: "gent" }}>
+            Gent
+          </Link>
+        </nav>
+        <div>
+          <h2 className="aw-footer__title">Contact</h2>
+          <ContactList dark />
+        </div>
+        <div>
+          <h2 className="aw-footer__title">Openingsuren</h2>
+          <OpeningHours dark />
+          <p className="aw-footer__note">Carwash zonder afspraak. Detailing op afspraak.</p>
+        </div>
+      </div>
+      <div className="aw-container aw-footer__bottom">
+        <span>
+          © {new Date().getFullYear()} {business.name} · BTW {business.vat}
+        </span>
+        <span>Alle prijzen inclusief btw. Afbeeldingen zijn sfeerbeelden.</span>
+      </div>
+      <nav className="aw-quickbar" aria-label="Snel contact">
+        <a href={links.tel}>
+          <Phone size={18} aria-hidden="true" /> Bellen
+        </a>
+        <a href={links.whatsapp} target="_blank" rel="noreferrer">
+          <MessageCircle size={18} aria-hidden="true" /> WhatsApp
+        </a>
+        <Link to="/exclusieve-detailing" hash="boeken">
+          <ArrowUpRight size={18} aria-hidden="true" /> Afspraak
+        </Link>
+      </nav>
+    </footer>
+  );
+}

@@ -1,3 +1,5 @@
+import { absoluteUrl } from './site';
+
 // Self-hosted WebP copies of the original Lovable uploads (src/assets/*.asset.json), served from
 // public/media. The short hash (first 8 hex of the file's SHA-256) lets them be cached as
 // immutable (nitro.config.ts): replacing an image means a new file name, never overwriting one.
@@ -26,12 +28,43 @@ export const serviceRules = {
   carwash: { appointmentRequired: false, locations: ['Vestiging'] },
   detailing: { appointmentRequired: true, locations: ['Detailcenter', 'Op locatie'] },
 };
+/** Carwash conditions from the owner's price board. Amounts are euro, including VAT. */
+export const carwashTerms = {
+  sevenSeatSurcharge: 5,
+  heavySoilingFrom: 25,
+  freeExteriorWash: 11,
+};
+export const carwashIncluded = ['Wax bij elke wasbeurt', 'Deurstijlen gereinigd', 'Zonder reservatie', 'Prijzen inclusief btw'] as const;
 export function validBookingDate(value: string, today: string) { return Boolean(value) && value >= today; }
-export function pageHead(title: string, description: string, image?: string) {
-  return { meta: [
-    { title: `${title} | Autowascenter` }, { name: 'description', content: description },
-    { property: 'og:title', content: `${title} | Autowascenter` }, { property: 'og:description', content: description },
-    { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary_large_image' },
-    ...(image?.startsWith('https://') ? [{ property: 'og:image', content: image }, { name: 'twitter:image', content: image }] : []),
-  ] };
+
+export type HeadOptions = {
+  /** Site-relative path of the page; becomes the canonical URL and og:url. */
+  path: string;
+  /** Site-relative image path for social previews. Defaults to the hero image. */
+  image?: string;
+  noindex?: boolean;
+  jsonLd?: object[];
+};
+export function pageHead(title: string, description: string, options: HeadOptions) {
+  const fullTitle = `${title} | Autowascenter`;
+  const url = absoluteUrl(options.path);
+  const image = absoluteUrl(options.image ?? media.hero);
+  return {
+    meta: [
+      { title: fullTitle },
+      { name: 'description', content: description },
+      ...(options.noindex ? [{ name: 'robots', content: 'noindex,nofollow' }] : []),
+      { property: 'og:title', content: fullTitle },
+      { property: 'og:description', content: description },
+      { property: 'og:type', content: 'website' },
+      { property: 'og:url', content: url },
+      { property: 'og:image', content: image },
+      { property: 'og:locale', content: 'nl_BE' },
+      { property: 'og:site_name', content: 'Autowascenter' },
+      { name: 'twitter:card', content: 'summary_large_image' },
+      { name: 'twitter:image', content: image },
+    ],
+    links: [{ rel: 'canonical', href: url }],
+    scripts: (options.jsonLd ?? []).map((data) => ({ type: 'application/ld+json', children: JSON.stringify(data) })),
+  };
 }

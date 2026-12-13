@@ -1,4 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { Gift } from '@/components/autowas/commercial';
-import { pageHead } from '@/lib/autowas';
-export const Route = createFileRoute('/cadeaubon')({ head:()=>({...pageHead('Cadeaubon','Stel een persoonlijke Autowascenter cadeaubon samen met een gekozen of eigen bedrag. Bekijk het digitale voorbeeld; aankoop en verzending zijn demonstraties.'),links:[{rel:'canonical',href:'/cadeaubon'}]}),component:Gift });
+import { media, pageHead } from '@/lib/autowas';
+
+export const Route = createFileRoute('/cadeaubon')({
+  head: () =>
+    pageHead(
+      'Cadeaubon',
+      'Geef een cadeaubon van Autowascenter in Sint-Niklaas. Kies een bedrag, maak hem persoonlijk en vraag hem eenvoudig aan via e-mail of WhatsApp.',
+      { path: '/cadeaubon', image: media.coating },
+    ),
+  component: Gift,
+});

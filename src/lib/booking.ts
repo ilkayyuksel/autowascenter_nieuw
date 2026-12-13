@@ -30,8 +30,13 @@ export const zones = [
  {id:'coast',name:'Kust, Brugge, Knokke-Heist en Oostende',fee:60},
 ] as const;
 export type ZoneId = typeof zones[number]['id'];
+/** Municipalities whose zone the owner set explicitly; they take precedence over the postcode ranges below. */
+export const municipalityZones:Record<string,ZoneId>={
+ '9200':'cities','9830':'cities','9840':'cities','2930':'cities','2900':'cities','2950':'cities','3080':'cities','1640':'cities','1180':'cities',
+};
 export function suggestZone(postcode:string):ZoneId|'' {
  if (!/^\d{4}$/.test(postcode)) return '';
+ const fixed=municipalityZones[postcode]; if(fixed)return fixed;
  const n=Number(postcode);
  if(n===9100)return 'local';
  if(n>=9100&&n<=9190)return 'waasland';
@@ -76,7 +81,8 @@ export function availableSlots(date:string){
  if(day%7===0)return [];
  return day%2===0?['09:00','13:00','15:30']:['10:00','13:30','16:00'];
 }
-export const euros=(n:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:2}).format(n);
+/** Euro amount in Belgian notation; whole amounts without cents (€ 20), others with two decimals (€ 72,50). */
+export const euros=(n:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2}).format(n);
 
 /** Duration in minutes per service, vehicle category and optionally location. Empty until the owner supplies real durations. */
 export type LocationDurations=Partial<Record<BookingLocation,number>>;
