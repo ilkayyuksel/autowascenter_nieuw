@@ -1,43 +1,920 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, Car, Truck, Caravan, MapPin, Building2, ChevronLeft, ChevronRight, ShieldCheck } from 'lucide-react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { availableSlots, dateKey, durationFor, formatDuration, totalDuration, outsideServiceArea, euros, quoteFor, serviceErrors, services, suggestZone, toggleService, vehicles, zones, type BookingLocation, type VehicleId, type ZoneId } from '@/lib/booking';
-import { bookingDetailsSchema,normalizedPostcode } from '@/lib/demo-validation';
-import { validBookingDate } from '@/lib/autowas';
-const stages=['Locatie','Voertuig','Diensten','Datum & uur','Gegevens','Overzicht'];
-const DRAFT_KEY='autowas-booking-draft';
-type SlotState='idle'|'loading'|'ready'|'error';
-function Selection({selected,onClick,children,label}:{selected:boolean;onClick:()=>void;children:ReactNode;label:string}){return <button type="button" className={`booking-choice ${selected?'is-selected':''}`} aria-label={label} aria-pressed={selected} onClick={onClick}>{children}<span className="selection-check" aria-hidden="true">{selected&&<Check size={14}/>}</span></button>}
-export function Booking(){
- const [step,setStep]=useState(0);const [location,setLocation]=useState<BookingLocation>('Detailcenter');const [vehicle,setVehicle]=useState<VehicleId>('compact');const [ids,setIds]=useState<string[]>([]);const [address,setAddress]=useState('');const [postcode,setPostcode]=useState('');const [zone,setZone]=useState<ZoneId|''>('');const [garage,setGarage]=useState(false);
- const [today,setToday]=useState('');const [month,setMonth]=useState('');const [date,setDate]=useState('');const [time,setTime]=useState('');const [error,setError]=useState('');const [login,setLogin]=useState(false);const [signedIn,setSignedIn]=useState(false);const [done,setDone]=useState(false);
- const [details,setDetails]=useState({name:'',email:'',phone:'',car:'',notes:''});const [slotState,setSlotState]=useState<SlotState>('idle');const [demoError,setDemoError]=useState(false);const [authMode,setAuthMode]=useState<'in'|'up'>('in');const restored=useRef(false);const sectionRef=useRef<HTMLDivElement>(null);const headingRef=useRef<HTMLHeadingElement>(null);
- useEffect(()=>{try{const raw=sessionStorage.getItem(DRAFT_KEY);if(raw){const d=JSON.parse(raw);if(d.location)setLocation(d.location);if(d.vehicle)setVehicle(d.vehicle);if(Array.isArray(d.ids))setIds(d.ids);setAddress(d.address??'');setPostcode(d.postcode??'');setZone(d.zone??'');setGarage(!!d.garage);setDate(d.date??'');setTime(d.time??'');if(d.details)setDetails(d.details);if(typeof d.step==='number')setStep(d.step);if(d.date)setSlotState('ready');}}catch{}restored.current=true;},[]);
- useEffect(()=>{if(!restored.current)return;try{sessionStorage.setItem(DRAFT_KEY,JSON.stringify({step,location,vehicle,ids,address,postcode,zone,garage,date,time,details}))}catch{}},[step,location,vehicle,ids,address,postcode,zone,garage,date,time,details]);
- useEffect(()=>{const now=new Date();setToday(dateKey(now));setMonth(dateKey(new Date(now.getFullYear(),now.getMonth(),1)));},[]);
- const quote=quoteFor(ids,vehicle,location,zone);const errors=serviceErrors(ids,vehicle,location,garage);const chosenVehicle=vehicles.find(v=>v.id===vehicle);const chosenZone=zones.find(z=>z.id===zone);const duration=totalDuration(ids,vehicle,undefined,location);const outside=location==='Op locatie'&&outsideServiceArea(postcode);
- function pickDate(key:string,fail=demoError){setDate(key);setTime('');setSlotState('loading');window.setTimeout(()=>setSlotState(fail?'error':'ready'),450);}
- function go(n:number){setStep(n);setError('');headingRef.current?.focus();sectionRef.current?.scrollIntoView({block:'start',behavior:'instant'});}
- function validate(n:number){
-  if(n===0&&location==='Op locatie'){if(!address.trim())return 'Vul het adres van de behandeling in.';if(!/^\d{4}$/.test(postcode))return 'Vul een geldige Belgische postcode in.';if(outside)return 'Dit adres ligt buiten onze ingestelde zones. Neem contact op, dan bekijken we wat mogelijk is.';if(!zone)return 'Er is nog geen verplaatsingszone bepaald.';}
-  if(n===2&&errors.length)return errors.join(' ');
-  if(n===3&&(!validBookingDate(date,today)||slotState!=='ready'||!availableSlots(date).includes(time)))return 'Kies een beschikbare datum en een tijdstip.';
-  if(n===4){const result=bookingDetailsSchema.safeParse(details);if(!result.success)return result.error.issues[0]?.message??'Controleer je gegevens.';}
-  return '';
- }
- function next(){const msg=validate(step);if(msg){setError(msg);return;}if(step===4&&!signedIn){setLogin(true);return;}if(step<5){go(step+1);return;}const finalError=[0,2,3,4].map(validate).find(Boolean);if(finalError){setError(finalError);return;}setDone(true);try{sessionStorage.removeItem(DRAFT_KEY)}catch{}}
- function updatePostcode(value:string){const clean=normalizedPostcode(value);setPostcode(clean);setZone(suggestZone(clean));}
- function moveMonth(delta:number){const current=new Date(month+'T12:00:00');setMonth(dateKey(new Date(current.getFullYear(),current.getMonth()+delta,1)));}
- const monthDate=month?new Date(month+'T12:00:00'):null;const offset=monthDate?(monthDate.getDay()+6)%7:0;const dayCount=monthDate?new Date(monthDate.getFullYear(),monthDate.getMonth()+1,0).getDate():0;
- const summary=<><span className="eyebrow">JOUW BEHANDELING</span><h3>Alles in één overzicht.</h3><div className="booking-summary-meta"><span>{location}</span><strong>{chosenVehicle?.name}</strong>{location==='Op locatie'&&address&&<span>{address} {postcode}</span>}</div><div className="booking-price-lines">{!quote.lines.length?<p>Kies jouw diensten en bekijk meteen je prijsindicatie.</p>:quote.lines.map(l=><div key={l.service.id}><span>{l.service.name}<small className="booking-duration">{durationFor(l.service.id,vehicle,undefined,location)===null?'Duur nog niet ingesteld':formatDuration(durationFor(l.service.id,vehicle,undefined,location))}</small></span><strong>{l.price===null?'Op aanvraag':`${l.service.from?'Vanaf ':''}${euros(l.price)}`}</strong></div>)}</div>{location==='Op locatie'&&<div className="booking-fee"><span>Verplaatsing{chosenZone?` · ${chosenZone.name}`:''}</span><strong>{outside?'Buiten zone':zone?euros(quote.fee):'Postcode invullen'}</strong></div>}<div className="booking-total" aria-live="polite" data-testid="booking-total"><span>{quote.onRequest?'Bekend deel':quote.from?'Totaal vanaf':'Totaal'}<small>Inclusief btw · volgens prijsbord</small></span><strong>{euros(quote.total)}</strong></div>{quote.onRequest&&<p className="booking-warning">Een of meer diensten zijn op aanvraag. Het totaal is nog niet definitief; ook het minimum wordt persoonlijk bevestigd.</p>}{date&&<div className="booking-date-summary"><strong>{new Date(date+'T12:00:00').toLocaleDateString('nl-BE',{day:'numeric',month:'long',year:'numeric'})}</strong><span>{time||'Kies nog een tijdstip'}</span></div>}<div className="booking-trust"><ShieldCheck size={17}/><span>Geen voorschot en geen online betaling. Je betaalt ter plaatse.</span></div><p className="booking-small">Gratis annuleren tot 24 uur vooraf — informatieve voorwaarde. Er wordt geen boete- of betalingslogica toegepast.</p></>;
- return <section className="section booking-section" id="boeken" ref={sectionRef}><div className="container"><div className="booking-title"><div><span className="eyebrow">EXCLUSIEVE DETAILING · OP AFSPRAAK</span><h2>Jouw wagen. Jouw moment.</h2><p>Stel je behandeling samen. Wij zorgen voor het overzicht.</p></div><span className="booking-demo-tag">VOLLEDIGE FRONTEND-DEMONSTRATIE</span></div><div className="booking-disclaimer">Tarieven volgens het prijsbord. Adresberekening en beschikbaarheid zijn demonstraties. Er wordt niets geboekt, betaald of bewaard. Standaard carwash is niet online boekbaar.</div>{done?<div className="booking-complete" role="status"><Check size={38}/><span className="eyebrow">VOORBEELDAANVRAAG · NIET BEVESTIGD</span><h2>Bedankt, {details.name}.</h2><p>Je hebt de volledige demonstratie doorlopen. Dit is geen bevestigde afspraak: {duration===null?'de behandelingsduur is nog niet ingesteld, dus de planning kan niet bevestigd worden.':'de echte beschikbaarheid wordt later op de server gecontroleerd.'} Er is niets verstuurd of bewaard.</p><div className="booking-complete-summary">{summary}</div><button className="button" onClick={()=>{setDone(false);go(5)}}>Terug naar mijn voorbeeld <ArrowLeft size={17}/></button><a href="tel:+32484461166" className="text-link">Een echte afspraak? Bel 0484 46 11 66</a></div>:<><nav className="booking-progress" aria-label="Boekingsvoortgang">{stages.map((label,i)=><button type="button" key={label} disabled={i>step} aria-current={i===step?'step':undefined} onClick={()=>go(i)} className={i===step?'current':i<step?'completed':''}><span>{i<step?<Check size={14}/>:i+1}</span><strong>{label}</strong></button>)}</nav><div className="booking-workspace"><div className="booking-main"><header className="booking-step-header"><span>STAP {step+1} / 6</span><h3 ref={headingRef} tabIndex={-1}>{['Waar mogen we je wagen verzorgen?','Welke wagen breng je mee?','Wat mogen we voor je doen?','Kies jouw moment.','Nog even jouw gegevens.','Controleer en bevestig.'][step]}</h3><p>{['Bij ons in het Detailcenter of bij jou thuis of op het werk.','De voertuigcategorie bepaalt de prijs van je behandeling.','Combineer diensten naar wens. Je prijsindicatie verandert meteen mee.','Onderstaande kalender toont uitsluitend voorbeeldbeschikbaarheid.','Daarna meld je je aan of maak je een account. Je keuzes blijven bewaard.','Alles op een rij, inclusief btw. Geen voorschot, geen online betaling.'][step]}</p></header>
- {step===0&&<><div className="booking-location-choices">{(['Detailcenter','Op locatie'] as const).map(l=><Selection key={l} label={l} selected={location===l} onClick={()=>setLocation(l)}>{l==='Detailcenter'?<Building2 size={29}/>:<MapPin size={29}/>}<strong>{l}</strong><small>{l==='Detailcenter'?'Raapstraat 34, Sint-Niklaas':'Bij jou thuis of op het werk'}</small></Selection>)}</div>{location==='Op locatie'&&<div className="booking-reveal"><div className="form-row"><label className="booking-field">Adres van de behandeling<input value={address} onChange={e=>setAddress(e.target.value)} placeholder="Straat en huisnummer" maxLength={200} autoComplete="street-address"/></label><label className="booking-field">Postcode<input inputMode="numeric" maxLength={4} value={postcode} onChange={e=>updatePostcode(e.target.value)} placeholder="Bijvoorbeeld 9100" autoComplete="postal-code"/></label></div>{outside&&<div className="booking-warning" role="status"><p>Postcode {postcode} ligt buiten onze ingestelde zones. Bel of WhatsApp ons gerust om de mogelijkheden te bespreken.</p></div>}<div className="booking-zone-list" aria-label="Verplaatsingszones">{zones.map(z=><div key={z.id} className={zone===z.id?'selected-zone':''}><span>{z.name}</span><strong>{z.fee===0?'Geen toeslag':`+ ${euros(z.fee)}`}</strong></div>)}</div><div className="booking-info">Demonstratie: de zone wordt afgeleid uit de postcode, zonder echte afstandsberekening. Minimumopdracht op locatie: €150 aan diensten, exclusief verplaatsing. Coating alleen in een overdekte, stofvrije garage.</div></div>}</>}
- {step===1&&<div className="booking-vehicle-choices">{vehicles.map((v,i)=>{const Icon=i===3?Caravan:i===2?Truck:Car;return <Selection key={v.id} label={v.name} selected={vehicle===v.id} onClick={()=>setVehicle(v.id)}><Icon size={38}/><strong>{v.name}</strong><small>{i===3?'Behandeling op aanvraag':'Categorie volgens het prijsbord'}</small></Selection>})}</div>}
- {step===2&&<><div className="booking-info">Alle bedragen komen uit het prijsbord en zijn inclusief btw. Prijzen voor polijsten zijn vanafprijzen, volgens grootte en staat van de lak. Je kiest maximaal één polijstbehandeling; een nieuwe keuze vervangt de vorige.</div>{(['Dieptereiniging','Extra behandelingen','Polijsten en coating'] as const).map(category=><fieldset className="booking-service-group" key={category}><legend>{category}</legend>{category==='Extra behandelingen'&&location==='Op locatie'&&<p>Op locatie alleen samen met een andere exclusieve dienst.</p>}<div className="booking-service-grid">{services.filter(s=>s.category===category).map(s=>{const line=quoteFor([s.id],vehicle,location,'').lines[0];return <Selection key={s.id} label={s.name} selected={ids.includes(s.id)} onClick={()=>setIds(toggleService(ids,s.id))}><strong>{s.name}</strong><small>{line?.price===null?'Op aanvraag':`${s.from?'Vanaf ':''}${euros(line?.price??0)}`}</small></Selection>})}</div></fieldset>)}{location==='Op locatie'&&quote.lines.some(l=>l.service.coating)&&<label className="booking-checkbox"><input type="checkbox" checked={garage} onChange={e=>setGarage(e.target.checked)}/><span>Ik beschik over een overdekte, stofvrije garage voor de coating.</span></label>}{errors.length>0&&ids.length>0&&<div className="booking-warning" role="status">{errors.map(e=><p key={e}>{e}</p>)}</div>}</>}
- {step===3&&<><div className="booking-calendar"><div className="booking-calendar-heading"><button type="button" aria-label="Vorige maand" disabled={!month||month.slice(0,7)<=today.slice(0,7)} onClick={()=>moveMonth(-1)}><ChevronLeft size={20}/></button><strong>{monthDate?.toLocaleDateString('nl-BE',{month:'long',year:'numeric'})}</strong><button type="button" aria-label="Volgende maand" disabled={!today||month>=dateKey(new Date(Number(today.slice(0,4)),Number(today.slice(5,7))-1+3,1))} onClick={()=>moveMonth(1)}><ChevronRight size={20}/></button></div><div className="booking-calendar-grid">{['ma','di','wo','do','vr','za','zo'].map(d=><span key={d}>{d}</span>)}{Array.from({length:offset},(_,i)=><span key={`blank-${i}`}/>)}{Array.from({length:dayCount},(_,i)=>{const key=month.slice(0,8)+String(i+1).padStart(2,'0');const available=key>=today&&availableSlots(key).length>0;return <button type="button" key={key} aria-label={new Date(key+'T12:00:00').toLocaleDateString('nl-BE',{day:'numeric',month:'long',year:'numeric'})} aria-pressed={key===date} disabled={!available} className={key===date?'selected-day':''} onClick={()=>pickDate(key)}>{i+1}{available&&<span/>}</button>})}</div></div><p className="booking-small">Blauwe stip = voorbeeldtijdstippen beschikbaar. Grijze dagen zijn niet beschikbaar.</p><div className="booking-slots" aria-live="polite">{!date?<strong>Kies eerst een datum</strong>:slotState==='loading'?<div className="slot-state" role="status"><span className="slot-spinner" aria-hidden="true"/>Beschikbaarheid laden…</div>:slotState==='error'?<div className="booking-warning" role="alert"><p>De beschikbaarheid kon niet geladen worden.</p><button type="button" className="text-link" onClick={()=>{setDemoError(false);pickDate(date,false)}}>Opnieuw proberen</button></div>:availableSlots(date).length===0?<div className="booking-info">Geen tijdstippen beschikbaar op deze dag. Kies een andere datum.</div>:<><strong>Voorbeeldtijdstippen voor {new Date(date+'T12:00:00').toLocaleDateString('nl-BE',{day:'numeric',month:'long'})}</strong><div>{availableSlots(date).map(t=><button type="button" key={t} className={time===t?'selected-time':''} aria-pressed={time===t} onClick={()=>setTime(t)}>{t}</button>)}</div></>}</div><div className="booking-info">{duration===null?'Duur nog niet ingesteld: deze tijdstippen zijn vaste voorbeelden, niet berekend op basis van je behandeling. Een echte planning volgt na bevestiging door Autowascenter.':`Geschatte duur: ${formatDuration(duration)}.`}</div><label className="booking-checkbox demo-toggle"><input type="checkbox" checked={demoError} onChange={e=>setDemoError(e.target.checked)}/><span>Demo: simuleer een laadfout bij de volgende datumkeuze</span></label></>}
- {step===4&&<><div className="form-row"><label className="booking-field">Volledige naam<input maxLength={100} autoComplete="name" value={details.name} onChange={e=>setDetails({...details,name:e.target.value})}/></label><label className="booking-field">E-mailadres<input type="email" maxLength={255} autoComplete="email" value={details.email} onChange={e=>setDetails({...details,email:e.target.value})}/></label></div><div className="form-row"><label className="booking-field">Telefoonnummer<input type="tel" maxLength={30} autoComplete="tel" value={details.phone} onChange={e=>setDetails({...details,phone:e.target.value})}/></label><label className="booking-field">Merk en model<input maxLength={100} value={details.car} placeholder="Bijvoorbeeld jouw merk en model" onChange={e=>setDetails({...details,car:e.target.value})}/></label></div><label className="booking-field">Opmerkingen (optioneel)<textarea rows={3} maxLength={2000} value={details.notes} onChange={e=>setDetails({...details,notes:e.target.value})}/></label><div className="booking-info">{signedIn?'Aangemeld in de demonstratie.':'Hierna meld je je aan of maak je een account aan. Je keuzes blijven behouden. Echte aanmelding via Clerk volgt later.'}</div></>}
- {step===5&&<div className="booking-review"><dl>{[['Locatie',location==='Op locatie'?`Op locatie · ${address}, ${postcode}`:'Detailcenter · Raapstraat 34, Sint-Niklaas'],['Voertuig',`${chosenVehicle?.name}${details.car?` · ${details.car}`:''}`],['Datum en uur',date?`${new Date(date+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})} · ${time}`:'—'],['Duur',formatDuration(duration)],['Contact',`${details.name} · ${details.email} · ${details.phone}`]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{[0,1,2,3,4].map(i=><button key={i} type="button" className="text-link" onClick={()=>go(i)}>Wijzig {stages[i]?.toLowerCase()}</button>)}<div className="booking-info">Geen voorschot, geen online betaling en geen annulatiekosten. Dit prototype verstuurt een voorbeeldaanvraag, geen bevestigde afspraak.</div></div>}
- {error&&<div className="booking-warning" role="alert">{error}</div>}<div className="booking-step-actions">{step>0?<button className="text-link" type="button" onClick={()=>go(step-1)}><ArrowLeft size={17}/>Terug</button>:<span/>}<button className="button" type="button" onClick={next}>{step===5?'Verstuur voorbeeldaanvraag':step===4&&!signedIn?'Verder naar aanmelden':'Verder'}<ArrowRight size={17}/></button></div></div><aside className="booking-summary" aria-label="Boekingssamenvatting">{summary}</aside></div></>}
- <Dialog.Root open={login} onOpenChange={setLogin}><Dialog.Portal><Dialog.Overlay className="booking-dialog-overlay"/><Dialog.Content className="booking-login"><span className="eyebrow">ACCOUNT · FRONTEND-DEMONSTRATIE</span><Dialog.Title>{authMode==='in'?'Aanmelden om verder te gaan.':'Account aanmaken om verder te gaan.'}</Dialog.Title><div className="segmented auth-switch" role="group" aria-label="Aanmelden of registreren"><button type="button" className={authMode==='in'?'active':''} aria-pressed={authMode==='in'} onClick={()=>setAuthMode('in')}>Aanmelden</button><button type="button" className={authMode==='up'?'active':''} aria-pressed={authMode==='up'} onClick={()=>setAuthMode('up')}>Registreren</button></div><Dialog.Description>Hier komt later het aanmeld- en registratievenster van Clerk. Nu simuleren we die stap, zonder wachtwoord, account of gegevensopslag.</Dialog.Description><p>Je behandeling, gegevens en tijdstip blijven bewaard, ook als je even wegklikt.</p><button className="button" onClick={()=>{setSignedIn(true);setLogin(false);go(5)}}>{authMode==='in'?'Aanmelden simuleren':'Registratie simuleren'} & verdergaan <ArrowRight size={17}/></button><Dialog.Close className="text-link">Terug naar mijn boeking</Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
- </div></section>;
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  CalendarDays,
+  Car,
+  Caravan,
+  Check,
+  Info,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  RotateCcw,
+  Truck,
+} from "lucide-react";
+import {
+  allowedSelection,
+  euros,
+  linePrice,
+  ON_LOCATION_MINIMUM,
+  priceFor,
+  selectionBlock,
+  toggleService,
+  totalDuration,
+  vehicleHints,
+  vehicles,
+  zones,
+  type BookingQuote,
+  type VehicleId,
+} from "@/lib/booking";
+import {
+  bookingSteps,
+  emptyDraft,
+  firstIncompleteStep,
+  formatDate,
+  LAST_STEP,
+  latestPreferredDate,
+  locationLabel,
+  municipalityFor,
+  preferredPeriods,
+  prefillCustomer,
+  quoteForDraft,
+  requestFields,
+  restoreDraft,
+  stepErrors,
+  totalLabel,
+  travelLabel,
+  zoneFor,
+  type BookingDraft,
+  type StepErrors,
+  type StepField,
+} from "@/lib/booking-request";
+import { normalizedPostcode, type BookingCustomer } from "@/lib/demo-validation";
+import { business, mailtoUrl, messageBody, whatsappUrl } from "@/lib/site";
+import { detailSections } from "./detail-prices";
+
+/** Kept in sessionStorage only, so a later sign-in redirect (Clerk) does not lose the request. */
+const DRAFT_KEY = "autowas-booking-request";
+
+const vehicleIcons: Record<VehicleId, typeof Car> = {
+  compact: Car,
+  suv: Car,
+  large: Truck,
+  camper: Caravan,
+};
+
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function Choice({
+  selected,
+  disabled,
+  onSelect,
+  icon,
+  title,
+  meta,
+  children,
+  id,
+}: {
+  selected: boolean;
+  disabled?: boolean | undefined;
+  onSelect: () => void;
+  icon?: ReactNode;
+  title: string;
+  meta?: ReactNode | undefined;
+  children?: ReactNode | undefined;
+  id?: string | undefined;
+}) {
+  return (
+    <button
+      type="button"
+      id={id}
+      className={`aw-bk-choice${selected ? " is-selected" : ""}`}
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onSelect}
+    >
+      {icon && <span className="aw-bk-choice__icon">{icon}</span>}
+      <span className="aw-bk-choice__body">
+        <span className="aw-bk-choice__title">
+          <strong>{title}</strong>
+          {meta && <span className="aw-bk-choice__meta">{meta}</span>}
+        </span>
+        {children && <small>{children}</small>}
+      </span>
+      <span className="aw-bk-choice__check" aria-hidden="true">
+        {selected && <Check size={14} />}
+      </span>
+    </button>
+  );
+}
+
+function FieldError({ errors, field }: { errors: StepErrors; field: StepField }) {
+  const message = errors[field];
+  return message ? (
+    <span className="aw-error" id={`bk-${field}-error`}>
+      {message}
+    </span>
+  ) : null;
+}
+
+function errorProps(errors: StepErrors, field: StepField) {
+  return errors[field]
+    ? { "aria-invalid": true as const, "aria-describedby": `bk-${field}-error` }
+    : {};
+}
+
+function PriceSummary({ draft, quote }: { draft: BookingDraft; quote: BookingQuote | null }) {
+  const vehicle = vehicles.find((v) => v.id === draft.vehicle);
+  return (
+    <div className="aw-bk-summary__inner">
+      <span className="aw-label">Jouw prijsindicatie</span>
+      <dl className="aw-bk-summary__meta">
+        <div>
+          <dt>Locatie</dt>
+          <dd>{draft.location || "Nog te kiezen"}</dd>
+        </div>
+        <div>
+          <dt>Voertuig</dt>
+          <dd>{vehicle?.name ?? "Nog te kiezen"}</dd>
+        </div>
+      </dl>
+      <ul className="aw-bk-lines">
+        {quote?.lines.length ? (
+          quote.lines.map((line) => (
+            <li key={line.service.id}>
+              <span>{line.service.name}</span>
+              <strong>{linePrice(line)}</strong>
+            </li>
+          ))
+        ) : (
+          <li className="aw-bk-lines__empty">Kies een behandeling om je prijs te zien.</li>
+        )}
+        {draft.location === "Op locatie" && (
+          <li>
+            <span>Verplaatsing</span>
+            <strong>
+              {quote?.travelFee === null || quote === null
+                ? "Volgt na postcode"
+                : quote.travelFee === 0
+                  ? "€ 0"
+                  : `+ ${euros(quote.travelFee)}`}
+            </strong>
+          </li>
+        )}
+      </ul>
+      <div className="aw-bk-total" aria-live="polite" data-testid="booking-total">
+        <span>
+          Totaal
+          <small>Inclusief btw</small>
+        </span>
+        <strong className={quote?.total == null ? "is-text" : undefined}>
+          {totalLabel(quote)}
+        </strong>
+      </div>
+      {draft.location === "Op locatie" && quote?.minimum.met === false && (
+        <p className="aw-bk-note aw-bk-note--warn">
+          Nog {euros(quote.minimum.shortfall)} aan behandelingen nodig voor het minimum van{" "}
+          {euros(ON_LOCATION_MINIMUM)}. De verplaatsing telt niet mee.
+        </p>
+      )}
+      {quote?.kind === "from" && (
+        <p className="aw-bk-note">
+          Vanafprijs: de eindprijs hangt af van de grootte en de staat van je wagen. Je hoort de
+          exacte prijs vóór we starten.
+        </p>
+      )}
+      {quote?.kind === "on-request" && (
+        <p className="aw-bk-note">
+          Een of meer onderdelen zijn op aanvraag. We bezorgen je een persoonlijke prijs; we tonen
+          daarom geen totaal.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function Booking({ customer }: { customer?: Partial<BookingCustomer> | undefined } = {}) {
+  const [draft, setDraft] = useState<BookingDraft>(emptyDraft);
+  const [step, setStep] = useState(0);
+  const [furthest, setFurthest] = useState(0);
+  const [showErrors, setShowErrors] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [today, setToday] = useState("");
+  const restored = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = sessionStorage.getItem(DRAFT_KEY);
+    } catch {
+      stored = null;
+    }
+    const now = dateKey(new Date());
+    const draftFromStorage = restoreDraft(stored);
+    const next = {
+      ...draftFromStorage,
+      customer: prefillCustomer(draftFromStorage.customer, customer),
+    };
+    setToday(now);
+    setDraft(next);
+    if (stored) {
+      const open = firstIncompleteStep(next, now);
+      const resume = open === -1 ? LAST_STEP : open;
+      setStep(resume);
+      setFurthest(resume);
+    }
+    restored.current = true;
+    // Only on mount: a profile arriving later must not overwrite what the customer typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!restored.current) return;
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      /* storage unavailable: the request simply is not kept */
+    }
+  }, [draft]);
+
+  const quote = quoteForDraft(draft);
+  const errors = stepErrors(draft, step, today);
+  const visibleErrors = showErrors ? errors : {};
+  const current = bookingSteps[step] ?? bookingSteps[0];
+
+  function update(patch: Partial<BookingDraft>) {
+    setReady(false);
+    setDraft((previous) => {
+      const next = { ...previous, ...patch };
+      if (next.location)
+        next.serviceIds = allowedSelection(next.serviceIds, next.location, next.garage);
+      return next;
+    });
+  }
+
+  function updateCustomer(patch: Partial<BookingCustomer>) {
+    update({ customer: { ...draft.customer, ...patch } });
+  }
+
+  function go(target: number) {
+    setStep(target);
+    setFurthest((value) => Math.max(value, target));
+    setShowErrors(false);
+    requestAnimationFrame(() => {
+      sectionRef.current?.scrollIntoView({ block: "start" });
+      headingRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function next() {
+    const keys = Object.keys(errors) as StepField[];
+    if (keys.length) {
+      setShowErrors(true);
+      const first = keys[0];
+      requestAnimationFrame(() => document.getElementById(`bk-${first}`)?.focus());
+      return;
+    }
+    go(step + 1);
+  }
+
+  function prepare() {
+    const open = firstIncompleteStep(draft, today);
+    if (open !== -1) {
+      go(open);
+      setShowErrors(true);
+      return;
+    }
+    setReady(true);
+  }
+
+  function restart() {
+    setDraft({ ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) });
+    setReady(false);
+    setFurthest(0);
+    go(0);
+  }
+
+  const zone = zones.find((z) => z.id === zoneFor(draft));
+  const municipality = municipalityFor(draft.postcode);
+  const duration =
+    draft.vehicle && draft.location
+      ? totalDuration(draft.serviceIds, draft.vehicle, undefined, draft.location)
+      : null;
+  const subject = "Aanvraag exclusieve detailing";
+  const body = messageBody(
+    "Hallo Autowascenter, graag vraag ik een afspraak aan voor exclusieve detailing. Datum en periode zijn voorkeuren; ik wacht op jullie bevestiging.",
+    requestFields(draft),
+  );
+
+  return (
+    <section
+      className="aw-section aw-section--tint aw-bk"
+      id="boeken"
+      ref={sectionRef}
+      aria-labelledby="bk-title"
+    >
+      <div className="aw-container">
+        <header className="aw-bk-head">
+          <div>
+            <span className="aw-label">Exclusieve detailing · Afspraak aanvragen</span>
+            <h2 className="aw-h2" id="bk-title">
+              Stel je behandeling samen.
+            </h2>
+            <p>
+              In zes korte stappen naar een volledige aanvraag met prijsindicatie. Wij bevestigen
+              datum en uur persoonlijk.
+            </p>
+          </div>
+          <p className="aw-bk-head__aside">
+            <Info size={18} aria-hidden="true" />
+            <span>
+              Een gewone wasbeurt? De <Link to="/carwash">carwash</Link> werkt zonder afspraak, elke
+              dag tijdens de openingsuren.
+            </span>
+          </p>
+        </header>
+
+        <ol className="aw-bk-progress" aria-label="Stappen van je aanvraag">
+          {bookingSteps.map((item, index) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => go(index)}
+                disabled={index > furthest}
+                aria-current={index === step ? "step" : undefined}
+                className={
+                  index === step ? "is-current" : index < furthest || index < step ? "is-done" : ""
+                }
+              >
+                <span aria-hidden="true">{index < step ? <Check size={13} /> : index + 1}</span>
+                <strong>{item.label}</strong>
+              </button>
+            </li>
+          ))}
+        </ol>
+
+        <div className="aw-bk-layout">
+          <div className="aw-bk-panel">
+            <header className="aw-bk-step-head">
+              <span>
+                Stap {step + 1} van {bookingSteps.length}
+              </span>
+              <h3 ref={headingRef} tabIndex={-1}>
+                {current.title}
+              </h3>
+            </header>
+
+            {step === 0 && (
+              <div className="aw-bk-step">
+                <div className="aw-bk-grid aw-bk-grid--2" role="group" aria-label="Locatie">
+                  <Choice
+                    id="bk-location"
+                    selected={draft.location === "Detailcenter"}
+                    onSelect={() => update({ location: "Detailcenter" })}
+                    icon={<Building2 size={26} />}
+                    title="In ons detailcenter"
+                    meta="Geen verplaatsing"
+                  >
+                    {business.street}, {business.postcode} {business.city}. Geen minimumbedrag.
+                  </Choice>
+                  <Choice
+                    selected={draft.location === "Op locatie"}
+                    onSelect={() => update({ location: "Op locatie" })}
+                    icon={<MapPin size={26} />}
+                    title="Bij jou op locatie"
+                    meta="Toeslag per zone"
+                  >
+                    Thuis of op het werk. Minimum {euros(ON_LOCATION_MINIMUM)} aan behandelingen,
+                    exclusief verplaatsing.
+                  </Choice>
+                </div>
+                <FieldError errors={visibleErrors} field="location" />
+
+                {draft.location === "Op locatie" && (
+                  <div className="aw-bk-reveal">
+                    <div className="aw-form__row">
+                      <label className="aw-field" htmlFor="bk-postcode">
+                        Postcode
+                        <input
+                          id="bk-postcode"
+                          inputMode="numeric"
+                          autoComplete="postal-code"
+                          maxLength={4}
+                          placeholder="Bijvoorbeeld 9100"
+                          value={draft.postcode}
+                          onChange={(e) => update({ postcode: normalizedPostcode(e.target.value) })}
+                          {...errorProps(visibleErrors, "postcode")}
+                        />
+                        <FieldError errors={visibleErrors} field="postcode" />
+                      </label>
+                      <label className="aw-field" htmlFor="bk-city">
+                        <span>
+                          Gemeente <em>optioneel</em>
+                        </span>
+                        <input
+                          id="bk-city"
+                          autoComplete="address-level2"
+                          maxLength={80}
+                          placeholder={municipality || "Gemeente"}
+                          value={draft.city}
+                          onChange={(e) => update({ city: e.target.value })}
+                          {...errorProps(visibleErrors, "city")}
+                        />
+                        <FieldError errors={visibleErrors} field="city" />
+                      </label>
+                    </div>
+                    <label className="aw-field" htmlFor="bk-street">
+                      <span>
+                        Straat en huisnummer <em>optioneel, mag ook later</em>
+                      </span>
+                      <input
+                        id="bk-street"
+                        autoComplete="street-address"
+                        maxLength={120}
+                        value={draft.street}
+                        onChange={(e) => update({ street: e.target.value })}
+                        {...errorProps(visibleErrors, "street")}
+                      />
+                      <FieldError errors={visibleErrors} field="street" />
+                    </label>
+
+                    <div className="aw-bk-zone" aria-live="polite">
+                      {zone ? (
+                        <p>
+                          <Check size={18} aria-hidden="true" />
+                          <span>
+                            Postcode {draft.postcode}
+                            {municipality ? ` (${municipality})` : ""} valt in zone{" "}
+                            <strong>{zone.name}</strong>:{" "}
+                            <strong>
+                              {zone.fee === 0
+                                ? "geen verplaatsingskost"
+                                : `+ ${euros(zone.fee)} verplaatsing`}
+                            </strong>
+                            .
+                          </span>
+                        </p>
+                      ) : (
+                        <p>
+                          <Info size={18} aria-hidden="true" />
+                          <span>Vul je postcode in; we tonen meteen de verplaatsingskost.</span>
+                        </p>
+                      )}
+                      <ul aria-label="Verplaatsingszones">
+                        {zones.map((z) => (
+                          <li key={z.id} className={zone?.id === z.id ? "is-active" : undefined}>
+                            <span>{z.name}</span>
+                            <strong>{z.fee === 0 ? "€ 0" : `+ ${euros(z.fee)}`}</strong>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {step === 1 && (
+              <div className="aw-bk-step">
+                <div className="aw-bk-grid aw-bk-grid--2" role="group" aria-label="Voertuig">
+                  {vehicles.map((vehicle, index) => {
+                    const Icon = vehicleIcons[vehicle.id];
+                    return (
+                      <Choice
+                        key={vehicle.id}
+                        id={index === 0 ? "bk-vehicle" : undefined}
+                        selected={draft.vehicle === vehicle.id}
+                        onSelect={() => update({ vehicle: vehicle.id })}
+                        icon={<Icon size={26} />}
+                        title={vehicle.name}
+                        meta={vehicle.id === "camper" ? "Op aanvraag" : undefined}
+                      >
+                        {vehicleHints[vehicle.id]}
+                      </Choice>
+                    );
+                  })}
+                </div>
+                <FieldError errors={visibleErrors} field="vehicle" />
+                <label className="aw-field" htmlFor="bk-vehicleModel">
+                  <span>
+                    Merk en model <em>optioneel</em>
+                  </span>
+                  <input
+                    id="bk-vehicleModel"
+                    maxLength={100}
+                    placeholder="Bijvoorbeeld het merk, model en bouwjaar"
+                    value={draft.vehicleModel}
+                    onChange={(e) => update({ vehicleModel: e.target.value })}
+                    {...errorProps(visibleErrors, "vehicleModel")}
+                  />
+                  <FieldError errors={visibleErrors} field="vehicleModel" />
+                </label>
+                <p className="aw-bk-note">
+                  Alleen de interieurreiniging hangt af van de categorie. Twijfel je? Kies de
+                  categorie die het best past; we stemmen af bij de bevestiging.
+                </p>
+              </div>
+            )}
+
+            {step === 2 && draft.location && draft.vehicle && (
+              <div className="aw-bk-step">
+                <p className="aw-bk-note">
+                  Prijzen volgens ons prijsbord, inclusief btw
+                  {draft.location === "Op locatie" ? ", aan het tarief op locatie" : ""}. Je kiest
+                  maximaal één polijstbehandeling, met of zonder coating; een nieuwe keuze vervangt
+                  de vorige.
+                </p>
+                {detailSections.map((section) => {
+                  const coatingOnSite = section.id === "coating" && draft.location === "Op locatie";
+                  return (
+                    <fieldset className="aw-bk-group" key={section.id}>
+                      <legend>{section.title}</legend>
+                      {section.id === "extra" && draft.location === "Op locatie" && (
+                        <p className="aw-bk-group__hint">
+                          Op locatie alleen samen met een andere exclusieve behandeling.
+                        </p>
+                      )}
+                      {coatingOnSite && (
+                        <div
+                          className="aw-bk-garage"
+                          role="group"
+                          aria-labelledby="bk-garage-label"
+                        >
+                          <p id="bk-garage-label">
+                            Coating op locatie kan alleen in een{" "}
+                            <strong>overdekte, stofvrije garage</strong>. Is die er?
+                          </p>
+                          <div className="aw-bk-segment">
+                            <button
+                              type="button"
+                              id="bk-garage"
+                              aria-pressed={draft.garage === true}
+                              onClick={() => update({ garage: true })}
+                            >
+                              Ja, die is er
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={draft.garage === false}
+                              onClick={() => update({ garage: false })}
+                            >
+                              Nee
+                            </button>
+                          </div>
+                          <FieldError errors={visibleErrors} field="garage" />
+                          {draft.garage === false && (
+                            <p className="aw-bk-group__hint">
+                              Coating is dan mogelijk in ons detailcenter. Kies daarvoor bij stap 1
+                              “In ons detailcenter”.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      <div className="aw-bk-grid aw-bk-grid--2">
+                        {section.items.map((service) => {
+                          const block = draft.location
+                            ? selectionBlock(
+                                service,
+                                draft.serviceIds,
+                                draft.location,
+                                draft.garage,
+                              )
+                            : null;
+                          const selected = draft.serviceIds.includes(service.id);
+                          const price =
+                            draft.vehicle && draft.location
+                              ? priceFor(service, draft.vehicle, draft.location)
+                              : null;
+                          return (
+                            <Choice
+                              key={service.id}
+                              selected={selected}
+                              disabled={!selected && block !== null}
+                              onSelect={() =>
+                                update({ serviceIds: toggleService(draft.serviceIds, service.id) })
+                              }
+                              title={service.name}
+                              meta={linePrice({ service, price })}
+                            >
+                              {!selected && block ? block : undefined}
+                            </Choice>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+                  );
+                })}
+                {visibleErrors.services && (
+                  <p className="aw-error" role="alert" id="bk-services">
+                    {visibleErrors.services}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="aw-bk-step">
+                <p className="aw-bk-note aw-bk-note--strong">
+                  <CalendarDays size={18} aria-hidden="true" />
+                  <span>
+                    Je kiest een <strong>voorkeur</strong>, geen vast tijdslot. We controleren onze
+                    planning en bevestigen datum en uur persoonlijk.
+                  </span>
+                </p>
+                <div className="aw-form__row">
+                  <label className="aw-field" htmlFor="bk-date">
+                    Voorkeursdatum
+                    <input
+                      id="bk-date"
+                      type="date"
+                      min={today || undefined}
+                      max={today ? latestPreferredDate(today) : undefined}
+                      value={draft.date}
+                      onChange={(e) => update({ date: e.target.value })}
+                      {...errorProps(visibleErrors, "date")}
+                    />
+                    <FieldError errors={visibleErrors} field="date" />
+                  </label>
+                  <label className="aw-field" htmlFor="bk-alternativeDate">
+                    <span>
+                      Alternatieve datum <em>optioneel</em>
+                    </span>
+                    <input
+                      id="bk-alternativeDate"
+                      type="date"
+                      min={today || undefined}
+                      max={today ? latestPreferredDate(today) : undefined}
+                      value={draft.alternativeDate}
+                      onChange={(e) => update({ alternativeDate: e.target.value })}
+                      {...errorProps(visibleErrors, "alternativeDate")}
+                    />
+                    <FieldError errors={visibleErrors} field="alternativeDate" />
+                  </label>
+                </div>
+                <fieldset className="aw-fieldset">
+                  <legend>Voorkeursperiode</legend>
+                  <div className="aw-bk-grid aw-bk-grid--3">
+                    {preferredPeriods.map((period, index) => (
+                      <Choice
+                        key={period.id}
+                        id={index === 0 ? "bk-period" : undefined}
+                        selected={draft.period === period.id}
+                        onSelect={() => update({ period: period.id })}
+                        title={period.label}
+                      >
+                        {period.hint}
+                      </Choice>
+                    ))}
+                  </div>
+                </fieldset>
+                <p className="aw-bk-note">
+                  {duration === null
+                    ? "De behandelingsduur stemmen we persoonlijk met je af wanneer we je aanvraag bevestigen."
+                    : `Geschatte behandelingsduur: ${duration} minuten.`}
+                </p>
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="aw-bk-step">
+                <div className="aw-form__row">
+                  <label className="aw-field" htmlFor="bk-firstName">
+                    Voornaam
+                    <input
+                      id="bk-firstName"
+                      autoComplete="given-name"
+                      maxLength={60}
+                      value={draft.customer.firstName}
+                      onChange={(e) => updateCustomer({ firstName: e.target.value })}
+                      {...errorProps(visibleErrors, "firstName")}
+                    />
+                    <FieldError errors={visibleErrors} field="firstName" />
+                  </label>
+                  <label className="aw-field" htmlFor="bk-lastName">
+                    Familienaam
+                    <input
+                      id="bk-lastName"
+                      autoComplete="family-name"
+                      maxLength={80}
+                      value={draft.customer.lastName}
+                      onChange={(e) => updateCustomer({ lastName: e.target.value })}
+                      {...errorProps(visibleErrors, "lastName")}
+                    />
+                    <FieldError errors={visibleErrors} field="lastName" />
+                  </label>
+                </div>
+                <div className="aw-form__row">
+                  <label className="aw-field" htmlFor="bk-email">
+                    E-mailadres
+                    <input
+                      id="bk-email"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={255}
+                      value={draft.customer.email}
+                      onChange={(e) => updateCustomer({ email: e.target.value })}
+                      {...errorProps(visibleErrors, "email")}
+                    />
+                    <FieldError errors={visibleErrors} field="email" />
+                  </label>
+                  <label className="aw-field" htmlFor="bk-phone">
+                    Telefoonnummer
+                    <input
+                      id="bk-phone"
+                      type="tel"
+                      autoComplete="tel"
+                      maxLength={30}
+                      value={draft.customer.phone}
+                      onChange={(e) => updateCustomer({ phone: e.target.value })}
+                      {...errorProps(visibleErrors, "phone")}
+                    />
+                    <FieldError errors={visibleErrors} field="phone" />
+                  </label>
+                </div>
+                <label className="aw-field" htmlFor="bk-notes">
+                  <span>
+                    Opmerkingen <em>optioneel</em>
+                  </span>
+                  <textarea
+                    id="bk-notes"
+                    rows={4}
+                    maxLength={1000}
+                    placeholder="Bijvoorbeeld de staat van het interieur, hardnekkige vlekken of praktische info over de locatie."
+                    value={draft.customer.notes}
+                    onChange={(e) => updateCustomer({ notes: e.target.value })}
+                    {...errorProps(visibleErrors, "notes")}
+                  />
+                  <FieldError errors={visibleErrors} field="notes" />
+                </label>
+              </div>
+            )}
+
+            {step === 5 && (
+              <div className="aw-bk-step">
+                <dl className="aw-bk-review">
+                  {[
+                    { label: "Locatie", value: locationLabel(draft), to: 0 },
+                    {
+                      label: "Voertuig",
+                      value: [
+                        vehicles.find((v) => v.id === draft.vehicle)?.name,
+                        draft.vehicleModel.trim(),
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
+                      to: 1,
+                    },
+                    {
+                      label: "Behandelingen",
+                      value:
+                        quote?.lines
+                          .filter((l) => l.service.category !== "Extra behandelingen")
+                          .map((l) => l.service.name)
+                          .join(", ") || "—",
+                      to: 2,
+                    },
+                    {
+                      label: "Extra behandelingen",
+                      value:
+                        quote?.lines
+                          .filter((l) => l.service.category === "Extra behandelingen")
+                          .map((l) => l.service.name)
+                          .join(", ") || "Geen",
+                      to: 2,
+                    },
+                    {
+                      label: "Voorkeursdatum",
+                      value: [
+                        formatDate(draft.date),
+                        draft.alternativeDate ? `of ${formatDate(draft.alternativeDate)}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" "),
+                      to: 3,
+                    },
+                    {
+                      label: "Voorkeursperiode",
+                      value: preferredPeriods.find((p) => p.id === draft.period)?.label ?? "",
+                      to: 3,
+                    },
+                    {
+                      label: "Gegevens",
+                      value: `${draft.customer.firstName} ${draft.customer.lastName} · ${draft.customer.email} · ${draft.customer.phone}`,
+                      to: 4,
+                    },
+                    { label: "Verplaatsing", value: travelLabel(draft, quote), to: 0 },
+                  ].map((row) => (
+                    <div key={row.label}>
+                      <dt>{row.label}</dt>
+                      <dd>{row.value || "—"}</dd>
+                      <button type="button" className="aw-bk-edit" onClick={() => go(row.to)}>
+                        <Pencil size={14} aria-hidden="true" /> Wijzig
+                        <span className="aw-sr"> {row.label.toLowerCase()}</span>
+                      </button>
+                    </div>
+                  ))}
+                </dl>
+                {draft.customer.notes.trim() && (
+                  <p className="aw-bk-note">
+                    <strong>Opmerkingen:</strong> {draft.customer.notes}
+                  </p>
+                )}
+                <ul className="aw-bk-facts">
+                  <li>
+                    <Check size={16} aria-hidden="true" /> Dit is een aanvraag. Je afspraak ligt pas
+                    vast na onze bevestiging van datum en uur.
+                  </li>
+                  <li>
+                    <Check size={16} aria-hidden="true" /> Geen online betaling en geen voorschot.
+                  </li>
+                  <li>
+                    <Check size={16} aria-hidden="true" /> Behandelingsduur:{" "}
+                    {duration === null
+                      ? "stemmen we persoonlijk met je af."
+                      : `${duration} minuten.`}
+                  </li>
+                </ul>
+
+                {ready ? (
+                  <div className="aw-handoff" role="status">
+                    <strong>Je aanvraag staat klaar.</strong>
+                    <p>
+                      Online versturen via de website is nog niet actief. Stuur je aanvraag met één
+                      klik via e-mail of WhatsApp; de tekst staat al klaar. Er is nog niets
+                      verzonden en er is nog niets gereserveerd.
+                    </p>
+                    <div className="aw-actions">
+                      <a className="aw-btn aw-btn--primary" href={mailtoUrl(subject, body)}>
+                        <Mail size={17} aria-hidden="true" /> Verstuur via e-mail
+                      </a>
+                      <a
+                        className="aw-btn aw-btn--outline"
+                        href={whatsappUrl(`${subject}\n\n${body}`)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <MessageCircle size={17} aria-hidden="true" /> Verstuur via WhatsApp
+                      </a>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {quote?.lines.length ? (
+              // Mobile-only repeat of the summary total; the summary below stays the accessible source.
+              <div className="aw-bk-mobile-total" aria-hidden="true">
+                <span>Totaal</span>
+                <strong className={quote.total == null ? "is-text" : undefined}>
+                  {totalLabel(quote)}
+                </strong>
+              </div>
+            ) : null}
+
+            <div className="aw-bk-actions">
+              {step > 0 ? (
+                <button
+                  type="button"
+                  className="aw-btn aw-btn--outline"
+                  onClick={() => go(step - 1)}
+                >
+                  <ArrowLeft size={17} aria-hidden="true" /> Terug
+                </button>
+              ) : (
+                <span />
+              )}
+              {step < LAST_STEP ? (
+                <button type="button" className="aw-btn aw-btn--primary" onClick={next}>
+                  Verder <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              ) : (
+                !ready && (
+                  <button type="button" className="aw-btn aw-btn--primary" onClick={prepare}>
+                    Aanvraag klaarzetten <ArrowRight size={17} aria-hidden="true" />
+                  </button>
+                )
+              )}
+            </div>
+            {furthest > 0 && (
+              <button type="button" className="aw-bk-restart" onClick={restart}>
+                <RotateCcw size={14} aria-hidden="true" /> Opnieuw beginnen
+              </button>
+            )}
+          </div>
+
+          <aside className="aw-bk-summary" aria-label="Prijsindicatie">
+            <PriceSummary draft={draft} quote={quote} />
+          </aside>
+        </div>
+      </div>
+    </section>
+  );
 }

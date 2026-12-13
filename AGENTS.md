@@ -36,7 +36,7 @@ use the editor.
 - Define the automotive palette and responsive composition in semantic CSS tokens in `src/styles.css`; avoids divergent page styling.
 - Mark example offers, generated imagery and demo account/admin interactions visibly; no simulated content should be mistaken for live business data.
 
-- Keep the compact wizard in `src/components/autowas/booking.tsx` with controlled ephemeral draft state and an inline mock login dialog; back navigation and simulated authentication preserve the draft without pretending to persist real bookings.
+- Keep the six-step detailing request wizard in `src/components/autowas/booking.tsx` and its draft, step validation and hand-off text in `src/lib/booking-request.ts`; pricing, zones and combination rules stay in `booking.ts` (`bookingQuote`, `selectionBlock`, `allowedSelection`). Date and period are preferences, never reserved slots: no generated availability and no confirmed-booking wording until a backend checks real availability. The wizard takes an optional `customer` prop so a later Clerk session can prefill contact details; it has no login of its own.
 - Render the dedicated admin shell only on `/admin`, suppressing public navigation/footer without gating Outlet; operations workspace stays visually separate from the customer portal.
 - Keep portal mock records and owner-filter/cancellation/promotion/block helpers in `src/lib/portal.ts`, with customer and admin state separate; UI isolation is explicitly not real authorization.
 - Keep workspace tabs, reservation search/filter/sort and agenda view/date in optional route search params; navigation is shareable without resetting each workspace's ephemeral data.
@@ -52,7 +52,7 @@ use the editor.
 - Use shared schemas in `demo-validation.ts` for booking/profile/admin input; future API handlers must reuse validation server-side.
 - Keep carwash formulas in `components/autowas/formulas.tsx`; shared homepage and carwash presentation prevents circular imports.
 - Keep the categorized detailing price board in `components/autowas/detail-prices.tsx` and homepage showcase sections in `showcase.tsx`; both read prices from `booking.ts` only.
-- Treatment durations live in `serviceDurations` in `booking.ts` (minutes per service, vehicle and optional location) and stay empty until the owner supplies them; missing duration must block any confirmed-appointment claim. Admin-only duration, zone and enquiry interfaces sit in `components/autowas/admin-management.tsx`; the booking draft is kept in sessionStorage only so it survives a future Clerk redirect.
+- Treatment durations live in `serviceDurations` in `booking.ts` (minutes per service, vehicle and optional location), with `durationMinutes` on each service as the owner's default; all stay empty or `null` until the owner supplies them; missing duration must block any confirmed-appointment claim. Admin-only duration, zone and enquiry interfaces sit in `components/autowas/admin-management.tsx`; the booking draft is kept in sessionStorage only so it survives a future Clerk redirect.
 
 - Serve site images from `public/media/` with a content hash in the file name and reference them from `media` in `src/lib/autowas.ts`; Lovable `/__l5e/` asset paths do not exist on the self-hosted server.
 - Build the self-hosted image with `NITRO_PRESET=node-server` (`deploy/web.Dockerfile`) and leave the target in `vite.config.ts` to the Lovable config; Lovable builds and the VPS build then share one configuration.

@@ -1,5 +1,6 @@
 import { Building2, Car, Check, MapPin, ShieldCheck, Warehouse } from "lucide-react";
 import {
+  ON_LOCATION_MINIMUM,
   euros,
   priceFor,
   services,
@@ -9,7 +10,7 @@ import {
   type Service,
 } from "@/lib/booking";
 
-export const ON_LOCATION_MINIMUM = 150;
+export { ON_LOCATION_MINIMUM };
 
 const interior = services.find((s) => s.id === "interior");
 

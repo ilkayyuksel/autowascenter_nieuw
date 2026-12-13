@@ -1,0 +1,436 @@
+import { describe, expect, it } from "vitest";
+import {
+  allowedSelection,
+  bookingQuote,
+  durationFor,
+  linePrice,
+  ON_LOCATION_MINIMUM,
+  selectionBlock,
+  serviceDurations,
+  services,
+  suggestZone,
+  totalDuration,
+  vehicleHints,
+  vehicles,
+  zones,
+} from "@/lib/booking";
+import {
+  bookingSteps,
+  emptyDraft,
+  firstIncompleteStep,
+  latestPreferredDate,
+  locationLabel,
+  prefillCustomer,
+  quoteForDraft,
+  requestFields,
+  restoreDraft,
+  stepErrors,
+  totalLabel,
+  travelLabel,
+  type BookingDraft,
+} from "@/lib/booking-request";
+import { bookingCustomerSchema } from "@/lib/demo-validation";
+import { regions } from "@/lib/regions";
+
+const TODAY = "2026-12-13";
+/** euros() uses a non-breaking space between € and the amount. */
+const plain = (value: string | undefined) => (value ?? "").replace(/[\u00a0\u202f]/g, " ");
+const service = (id: string) => {
+  const found = services.find((s) => s.id === id);
+  if (!found) throw new Error(`Missing service ${id}`);
+  return found;
+};
+
+const complete: BookingDraft = {
+  ...emptyDraft,
+  location: "Op locatie",
+  postcode: "9000",
+  street: "Voorbeeldstraat 1",
+  vehicle: "suv",
+  serviceIds: ["interior", "exterior"],
+  date: "2026-12-20",
+  period: "voormiddag",
+  customer: {
+    firstName: "Alex",
+    lastName: "Voorbeeld",
+    email: "alex@example.be",
+    phone: "0470 00 00 00",
+    notes: "",
+  },
+};
+
+describe("booking wizard: location and travel zones", () => {
+  it("offers exactly the two locations and six compact steps", () => {
+    expect(bookingSteps.map((s) => s.label)).toEqual([
+      "Locatie",
+      "Voertuig",
+      "Behandeling",
+      "Moment",
+      "Gegevens",
+      "Overzicht",
+    ]);
+    expect(stepErrors(emptyDraft, 0, TODAY).location).toBeTruthy();
+    expect(stepErrors({ ...emptyDraft, location: "Detailcenter" }, 0, TODAY)).toEqual({});
+  });
+
+  it("requires a valid postcode on location, but no address at the Detailcenter", () => {
+    const onSite = { ...emptyDraft, location: "Op locatie" as const };
+    expect(stepErrors(onSite, 0, TODAY).postcode).toContain("postcode");
+    expect(stepErrors({ ...onSite, postcode: "91" }, 0, TODAY).postcode).toBeTruthy();
+    expect(stepErrors({ ...onSite, postcode: "9100" }, 0, TODAY)).toEqual({});
+    expect(stepErrors({ ...emptyDraft, location: "Detailcenter", postcode: "" }, 0, TODAY)).toEqual(
+      {},
+    );
+  });
+
+  it("blocks postcodes outside the five zones instead of charging nothing", () => {
+    const errors = stepErrors(
+      { ...emptyDraft, location: "Op locatie", postcode: "3500" },
+      0,
+      TODAY,
+    );
+    expect(errors.postcode).toContain("buiten onze vaste zones");
+  });
+
+  it.each([
+    ["9100", "local", 0],
+    ["9160", "waasland", 15],
+    ["2000", "cities", 30],
+    ["9000", "cities", 30],
+    ["9300", "cities", 30],
+    ["2800", "cities", 30],
+    ["1000", "central", 45],
+    ["3000", "central", 45],
+    ["8000", "coast", 60],
+    ["8400", "coast", 60],
+  ] as const)("postcode %s is zone %s with a %i euro travel fee", (postcode, zone, fee) => {
+    expect(suggestZone(postcode)).toBe(zone);
+    const quote = quoteForDraft({ ...complete, postcode });
+    expect(quote?.travelFee).toBe(fee);
+    expect(quote?.zone?.id).toBe(zone);
+  });
+
+  it("uses the same zone as every regional page (one zone calculation)", () => {
+    for (const region of regions) {
+      if (!region.zone) continue;
+      expect(quoteForDraft({ ...complete, postcode: region.postcode })?.zone?.id, region.slug).toBe(
+        region.zone,
+      );
+    }
+  });
+
+  it("never charges travel at the Detailcenter", () => {
+    const quote = quoteForDraft({ ...complete, location: "Detailcenter", postcode: "8400" });
+    expect(quote?.travelFee).toBe(0);
+    expect(quote?.minimum.applies).toBe(false);
+    expect(plain(travelLabel({ ...complete, location: "Detailcenter" }, quote))).toBe(
+      "Geen verplaatsing",
+    );
+  });
+
+  it("shows the applied zone and fee in plain words", () => {
+    expect(
+      plain(
+        travelLabel(
+          { ...complete, postcode: "8400" },
+          quoteForDraft({ ...complete, postcode: "8400" }),
+        ),
+      ),
+    ).toBe("Kust, Brugge, Knokke-Heist en Oostende · + € 60");
+    expect(
+      plain(
+        travelLabel(
+          { ...complete, postcode: "9100" },
+          quoteForDraft({ ...complete, postcode: "9100" }),
+        ),
+      ),
+    ).toContain("geen toeslag");
+    expect(zones.map((z) => z.fee)).toEqual([0, 15, 30, 45, 60]);
+  });
+});
+
+describe("booking wizard: vehicles", () => {
+  it("uses the existing vehicle categories with a hint for each", () => {
+    expect(vehicles.map((v) => v.id)).toEqual(["compact", "suv", "large", "camper"]);
+    for (const v of vehicles) expect(vehicleHints[v.id].length).toBeGreaterThan(10);
+    expect(stepErrors({ ...emptyDraft, location: "Detailcenter" }, 1, TODAY).vehicle).toBeTruthy();
+    expect(stepErrors({ ...emptyDraft, vehicle: "large" }, 1, TODAY)).toEqual({});
+  });
+
+  it.each([
+    ["compact", 149, 165],
+    ["suv", 179, 199],
+    ["large", 209, 229],
+  ] as const)("interior price for %s follows the board (%i / %i)", (vehicle, center, onSite) => {
+    expect(bookingQuote(["interior"], vehicle, "Detailcenter", "").total).toBe(center);
+    expect(bookingQuote(["interior"], vehicle, "Op locatie", "local").total).toBe(onSite);
+  });
+
+  it("treats caravans and mobilhomes as on request, without a total", () => {
+    const quote = bookingQuote(["interior", "exterior"], "camper", "Detailcenter", "");
+    expect(quote.kind).toBe("on-request");
+    expect(quote.total).toBeNull();
+    expect(totalLabel(quote)).toBe("Op aanvraag");
+  });
+});
+
+describe("booking wizard: price calculation", () => {
+  it("adds board prices and the travel fee without scaling or rounding", () => {
+    const quote = bookingQuote(["interior", "exterior"], "suv", "Op locatie", "cities");
+    expect(quote.servicesSubtotal).toBe(199 + 89);
+    expect(quote.travelFee).toBe(30);
+    expect(quote.total).toBe(318);
+    expect(quote.kind).toBe("exact");
+    expect(plain(totalLabel(quote))).toBe("€ 318");
+  });
+
+  it("marks from-prices as an indication", () => {
+    const quote = bookingQuote(["polish-1"], "compact", "Detailcenter", "");
+    expect(quote.kind).toBe("from");
+    expect(plain(totalLabel(quote))).toBe("Vanaf € 299");
+    expect(plain(linePrice({ service: service("polish-1"), price: 299 }))).toBe("Vanaf € 299");
+  });
+
+  it("gives no exact total for on-request services", () => {
+    const quote = bookingQuote(["interior", "residue"], "compact", "Detailcenter", "");
+    expect(quote.kind).toBe("on-request");
+    expect(quote.total).toBeNull();
+    expect(linePrice({ service: service("residue"), price: null })).toBe("Op aanvraag");
+  });
+
+  it("does not show a total on location before the zone is known", () => {
+    const quote = bookingQuote(["interior"], "compact", "Op locatie", "");
+    expect(quote.kind).toBe("zone-missing");
+    expect(quote.total).toBeNull();
+    expect(quote.travelFee).toBeNull();
+  });
+
+  it("starts empty", () => {
+    expect(bookingQuote([], "compact", "Detailcenter", "").kind).toBe("empty");
+    expect(totalLabel(null)).toBe("Nog geen behandeling gekozen");
+  });
+});
+
+describe("booking wizard: €150 minimum on location", () => {
+  it("is 150 and excludes the travel fee", () => {
+    expect(ON_LOCATION_MINIMUM).toBe(150);
+    const quote = bookingQuote(["exterior"], "compact", "Op locatie", "coast");
+    expect(quote.servicesSubtotal).toBe(89);
+    expect(quote.total).toBe(149);
+    expect(quote.minimum).toEqual({ applies: true, met: false, shortfall: 61 });
+  });
+
+  it("blocks the service step below the minimum and passes at or above it", () => {
+    const below = { ...complete, serviceIds: ["exterior"] };
+    expect(stepErrors(below, 2, TODAY).services).toContain("€150");
+    expect(stepErrors({ ...complete, serviceIds: ["interior"] }, 2, TODAY)).toEqual({});
+  });
+
+  it("does not apply at the Detailcenter", () => {
+    expect(
+      stepErrors({ ...complete, location: "Detailcenter", serviceIds: ["glass"] }, 2, TODAY),
+    ).toEqual({});
+  });
+
+  it("cannot be judged for on-request work and is then confirmed personally", () => {
+    expect(
+      bookingQuote(["interior", "residue"], "compact", "Op locatie", "local").minimum.met,
+    ).toBeNull();
+  });
+});
+
+describe("booking wizard: extras, coating and invalid combinations", () => {
+  it("disables extras on location until a main treatment is chosen", () => {
+    expect(selectionBlock(service("seats"), [], "Op locatie", null)).toContain("alleen samen");
+    expect(selectionBlock(service("seats"), ["interior"], "Op locatie", null)).toBeNull();
+    expect(selectionBlock(service("seats"), [], "Detailcenter", null)).toBeNull();
+  });
+
+  it("drops on-location extras once the last main treatment is removed", () => {
+    expect(allowedSelection(["seats", "odour"], "Op locatie", null)).toEqual([]);
+    expect(allowedSelection(["interior", "seats"], "Op locatie", null)).toEqual([
+      "interior",
+      "seats",
+    ]);
+    expect(allowedSelection(["seats"], "Detailcenter", null)).toEqual(["seats"]);
+  });
+
+  it("rejects an extras-only request on location", () => {
+    const errors = stepErrors({ ...complete, serviceIds: ["seats", "odour"] }, 2, TODAY);
+    expect(errors.services).toContain("alleen samen");
+  });
+
+  it("allows coating on location only with a covered, dust-free garage", () => {
+    for (const coating of services.filter((s) => s.coating)) {
+      expect(selectionBlock(coating, ["interior"], "Op locatie", false)).toContain(
+        "stofvrije garage",
+      );
+      expect(selectionBlock(coating, ["interior"], "Op locatie", true)).toBeNull();
+      expect(selectionBlock(coating, [], "Detailcenter", false)).toBeNull();
+    }
+    expect(allowedSelection(["interior", "polish-2-coat", "wheels"], "Op locatie", false)).toEqual([
+      "interior",
+    ]);
+  });
+
+  it("asks about the garage when coating is chosen on location", () => {
+    const withCoating = { ...complete, serviceIds: ["polish-1-coat"], garage: null };
+    const errors = stepErrors(withCoating, 2, TODAY);
+    expect(errors.garage).toContain("garage");
+    expect(stepErrors({ ...withCoating, garage: true }, 2, TODAY)).toEqual({});
+    expect(stepErrors({ ...complete, garage: null }, 2, TODAY).garage).toBeUndefined();
+  });
+
+  it("requires at least one treatment and a known location and vehicle", () => {
+    expect(stepErrors({ ...complete, serviceIds: [] }, 2, TODAY).services).toContain(
+      "minstens één",
+    );
+    expect(stepErrors({ ...complete, vehicle: "" }, 2, TODAY).services).toContain(
+      "locatie en het voertuig",
+    );
+  });
+
+  it("ignores unknown service ids from a tampered draft", () => {
+    expect(allowedSelection(["interior", "free-gold-coating"], "Detailcenter", null)).toEqual([
+      "interior",
+    ]);
+  });
+});
+
+describe("booking wizard: durations are never invented", () => {
+  it("leaves every duration unset", () => {
+    expect(serviceDurations).toEqual({});
+    for (const s of services) {
+      expect(s.durationMinutes).toBeNull();
+      for (const v of vehicles) {
+        expect(durationFor(s.id, v.id)).toBeNull();
+        expect(durationFor(s.id, v.id, undefined, "Op locatie")).toBeNull();
+      }
+    }
+    expect(
+      totalDuration(["interior", "exterior"], "compact", undefined, "Detailcenter"),
+    ).toBeNull();
+  });
+
+  it("says in the request that the duration is still to be set", () => {
+    const fields = Object.fromEntries(requestFields(complete));
+    expect(fields["Behandelingsduur"]).toBe("Nog te bepalen door Autowascenter");
+  });
+
+  it("supports per-vehicle and per-location durations once configured", () => {
+    const table = { interior: { suv: { Detailcenter: 200, "Op locatie": 230 } } };
+    expect(totalDuration(["interior"], "suv", table, "Op locatie")).toBe(230);
+    expect(totalDuration(["interior"], "compact", table, "Op locatie")).toBeNull();
+  });
+});
+
+describe("booking wizard: preferred moment", () => {
+  it("accepts a future preference and an optional different alternative", () => {
+    expect(stepErrors(complete, 3, TODAY)).toEqual({});
+    expect(stepErrors({ ...complete, alternativeDate: "2026-12-22" }, 3, TODAY)).toEqual({});
+  });
+
+  it("rejects missing, past, invalid, far-future and duplicate dates", () => {
+    expect(stepErrors({ ...complete, date: "" }, 3, TODAY).date).toBeTruthy();
+    expect(stepErrors({ ...complete, date: "2026-12-12" }, 3, TODAY).date).toContain("verleden");
+    expect(stepErrors({ ...complete, date: "2026-02-30" }, 3, TODAY).date).toBeTruthy();
+    expect(stepErrors({ ...complete, date: "2028-01-01" }, 3, TODAY).date).toContain(
+      "komende jaar",
+    );
+    expect(
+      stepErrors({ ...complete, alternativeDate: complete.date }, 3, TODAY).alternativeDate,
+    ).toContain("andere datum");
+    expect(latestPreferredDate(TODAY)).toBe("2027-12-13");
+  });
+});
+
+describe("booking wizard: customer details", () => {
+  it("validates every required field with its own message", () => {
+    const errors = stepErrors({ ...complete, customer: { ...emptyDraft.customer } }, 4, TODAY);
+    expect(errors).toMatchObject({
+      firstName: "Vul je voornaam in.",
+      lastName: "Vul je familienaam in.",
+      email: "Vul je e-mailadres in.",
+      phone: "Vul je telefoonnummer in.",
+    });
+    expect(errors.notes).toBeUndefined();
+  });
+
+  it("rejects malformed e-mail and phone numbers and overly long notes", () => {
+    const base = complete.customer;
+    expect(bookingCustomerSchema.safeParse({ ...base, email: "alex@" }).success).toBe(false);
+    expect(bookingCustomerSchema.safeParse({ ...base, phone: "12" }).success).toBe(false);
+    expect(bookingCustomerSchema.safeParse({ ...base, phone: "bel me" }).success).toBe(false);
+    expect(bookingCustomerSchema.safeParse({ ...base, notes: "x".repeat(1001) }).success).toBe(
+      false,
+    );
+    expect(bookingCustomerSchema.safeParse(base).success).toBe(true);
+  });
+
+  it("prefills empty fields from a signed-in profile without overwriting typed values", () => {
+    const typed = { ...emptyDraft.customer, firstName: "Sam" };
+    expect(prefillCustomer(typed, { firstName: "Alex", email: "alex@example.be" })).toEqual({
+      ...typed,
+      email: "alex@example.be",
+    });
+    expect(prefillCustomer(typed, undefined)).toBe(typed);
+  });
+});
+
+describe("booking wizard: incomplete requests and stored drafts", () => {
+  it("points to the first incomplete step", () => {
+    expect(firstIncompleteStep(emptyDraft, TODAY)).toBe(0);
+    expect(firstIncompleteStep({ ...complete, date: "" }, TODAY)).toBe(3);
+    expect(
+      firstIncompleteStep({ ...complete, customer: { ...complete.customer, email: "" } }, TODAY),
+    ).toBe(4);
+    expect(firstIncompleteStep(complete, TODAY)).toBe(-1);
+  });
+
+  it("restores only valid values from sessionStorage", () => {
+    expect(restoreDraft(null)).toEqual(emptyDraft);
+    expect(restoreDraft("{not json")).toEqual(emptyDraft);
+    expect(restoreDraft(JSON.stringify(complete))).toEqual(complete);
+    const tampered = restoreDraft(
+      JSON.stringify({
+        location: "Maan",
+        vehicle: "tank",
+        postcode: "90a00",
+        period: "nacht",
+        garage: "ja",
+      }),
+    );
+    expect(tampered).toMatchObject({
+      location: "",
+      vehicle: "",
+      postcode: "9000",
+      period: "geen-voorkeur",
+      garage: null,
+    });
+  });
+});
+
+describe("booking wizard: request hand-off", () => {
+  it("summarises every part of the request, marked as preferences", () => {
+    const fields = Object.fromEntries(
+      requestFields({ ...complete, alternativeDate: "2026-12-22" }),
+    );
+    expect(fields["Locatie"]).toBe("Op locatie · Voorbeeldstraat 1, 9000 Gent");
+    expect(fields["Voertuig"]).toBe("SUV / crossover");
+    expect(plain(fields["Behandelingen"])).toBe(
+      "Diep clean interieur (€ 199); Diep clean exterieur (€ 89)",
+    );
+    expect(plain(fields["Verplaatsing"])).toContain("+ € 30");
+    expect(plain(fields["Prijsindicatie (incl. btw)"])).toBe("€ 318");
+    expect(fields["Voorkeursdatum"]).toContain("20 december 2026");
+    expect(fields["Alternatieve datum"]).toContain("22 december 2026");
+    expect(fields["Voorkeursperiode"]).toBe("Voormiddag");
+    expect(fields["Naam"]).toBe("Alex Voorbeeld");
+  });
+
+  it("labels the Detailcenter with its address", () => {
+    expect(locationLabel({ ...complete, location: "Detailcenter" })).toBe(
+      "Detailcenter · Raapstraat 34, 9100 Sint-Niklaas",
+    );
+  });
+});

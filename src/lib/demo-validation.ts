@@ -19,3 +19,24 @@ export const gallerySchema=z.object({name:label,category:label,kind:label,afterU
 export const zoneSchema=z.object({name:label,areas:z.string().trim().min(1,'Vul postcodes of gemeenten in.').max(1000),fee:priceValue,order:z.coerce.number().int().min(1,'De sorteervolgorde begint bij 1.').max(999),active:z.boolean()});
 export function normalizedPostcode(value:string){return value.replace(/\D/g,'').slice(0,4);}
 export function validSettings(phoneValue:string,kilometers:string,zoneValues:string[]){return phone.safeParse(phoneValue).success&&/^\d+$/.test(kilometers)&&zoneValues.every(v=>v.trim()!==''&&priceValue.safeParse(v).success);}
+
+/** Contact details of a detailing request. A later Clerk session may prefill these fields. */
+export const bookingCustomerSchema = z.object({
+  firstName: z.string().trim().min(1, "Vul je voornaam in.").max(60, "Gebruik maximaal 60 tekens."),
+  lastName: z.string().trim().min(1, "Vul je familienaam in.").max(80, "Gebruik maximaal 80 tekens."),
+  email: z.string().trim().min(1, "Vul je e-mailadres in.").email("Vul een geldig e-mailadres in.").max(255),
+  phone: z.string().trim().min(1, "Vul je telefoonnummer in.").pipe(phone),
+  notes: z.string().trim().max(1000, "Gebruik maximaal 1000 tekens."),
+});
+export type BookingCustomer = z.infer<typeof bookingCustomerSchema>;
+
+/** First error message per field, for inline form errors. */
+export function fieldErrors(result: { success: boolean; error?: { issues: { path: PropertyKey[]; message: string }[] } }) {
+  const errors: Record<string, string> = {};
+  if (result.success || !result.error) return errors;
+  for (const issue of result.error.issues) {
+    const key = String(issue.path[0] ?? "");
+    if (key && !errors[key]) errors[key] = issue.message;
+  }
+  return errors;
+}
