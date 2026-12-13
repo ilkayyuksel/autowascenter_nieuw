@@ -6,8 +6,9 @@ Contabo VPS (`62.171.143.194`) als de huidige productie, maar is daar volledig v
 | Bestand | Doel |
 |---|---|
 | `web.Dockerfile` | Multi-stage image: Bun installeert (`bun.lock`), Vite bouwt met `NITRO_PRESET=node-server`, runtime is Node 22 met alleen `.output/` als non-root `node` |
+| `api.Dockerfile` | Fastify-API (F2.3): Node 22 draait de TypeScript-bronnen rechtstreeks, alleen productie-dependencies, non-root `node`. Hetzelfde image voert ook migraties en de seed uit |
 | `compose.yaml` | Basis. Compose-project **`autowascenter-new`**, alleen een privaat netwerk, **geen hostpoorten** |
-| `compose.local.yaml` | Overlay voor een lokale test op je pc: `127.0.0.1:3100` |
+| `compose.local.yaml` | Overlay voor een lokale test op je pc: website `127.0.0.1:3100`, API `127.0.0.1:3101`, databank `127.0.0.1:55432` |
 | `compose.ingress.yaml` | Overlay voor later op de VPS: koppelt `web` aan het netwerk van de bestaande Caddy (naam uit de serverinventaris, `CADDY_NETWORK`) |
 
 ## Scheiding van de bestaande productie
@@ -17,7 +18,7 @@ Contabo VPS (`62.171.143.194`) als de huidige productie, maar is daar volledig v
   netwerk `autowascenter-new_internal`, image `autowascenter-new-web:local`, en later volumes zoals
   `autowascenter-new_postgres_data`. Er wordt **geen** bestaand volume, netwerk of databank hergebruikt.
 - Er wordt **geen tweede Caddy** gestart. De bestaande Caddy blijft de enige container op 80/443.
-- `web` (en later `api`, `postgres`, `backup`) publiceert op de server **geen** hostpoort.
+- `web`, `api` en `postgres` (en later `backup`) publiceren op de server **geen** hostpoort.
 - Hardening van elke container: `read_only`, `tmpfs: /tmp`, `cap_drop: ALL`, `no-new-privileges`, non-root.
 
 ## Lokaal testen (zonder DNS, Caddy of certificaat)
@@ -25,13 +26,20 @@ Contabo VPS (`62.171.143.194`) als de huidige productie, maar is daar volledig v
 Vereist Docker Desktop. Vanuit de root van de repository:
 
 ```powershell
+# eenmalig: deploy/.env aanmaken vanuit deploy/.env.example met eigen, lange wachtwoorden
 docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up -d --build
-# open http://127.0.0.1:3100
+# migraties en catalogusseed: expliciet, nooit automatisch bij het starten van de API
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml run --rm migrate
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml run --rm migrate node src/scripts/seed.ts
+# open http://127.0.0.1:3100            (website)
+# curl http://127.0.0.1:3101/health/ready (API)
 docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml ps
-docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml down
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml down     # nooit "down -v"
 ```
 
-De poort is aan `127.0.0.1` gebonden: alleen bereikbaar vanaf je eigen pc.
+De poorten zijn aan `127.0.0.1` gebonden: alleen bereikbaar vanaf je eigen pc. De API verbindt
+als `aw_new_app` (alleen DML); `migrate` gebruikt `aw_new_migrator` en staat in het profiel
+`tools`, zodat `up` hem nooit start.
 
 Zonder Docker:
 

@@ -2,12 +2,14 @@
   "name": "@autowascenter/backend",
   "version": "0.0.0",
   "private": true,
-  "description": "Autowascenter backend: PostgreSQL schema, migrations and seed (F2.2). No HTTP server yet.",
+  "description": "Autowascenter backend: PostgreSQL schema, migrations, seed and the public Fastify REST API.",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --env-file-if-exists=.env --watch src/server.ts",
     "typecheck": "tsc --noEmit -p .",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
@@ -16,7 +18,12 @@
     "test": "node --env-file-if-exists=.env --test --test-concurrency=1 \"test/**/*.test.ts\""
   },
   "dependencies": {
+    "@fastify/cors": "11.4.3",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/rate-limit": "11.3.0",
     "drizzle-orm": "0.45.4",
+    "fastify": "5.12.9",
+    "fastify-plugin": "6.0.1",
     "pg": "8.23.1",
     "zod": "4.6.7"
   },

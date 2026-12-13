@@ -268,3 +268,21 @@ boekhouding bestaan.
 | SQL-injectie | Drizzle-parameters, gevalideerde input |
 | Lek via fouten of logs | generieke foutmeldingen, redactie |
 | Kwaadaardige upload | type-, grootte- en magic-byte-check, contenthash-naam, opslag buiten de webroot, `nosniff` |
+
+## 8. Implementatiestatus F2.3
+
+| Maatregel | Status |
+|---|---|
+| Rate limits per IP: aanvragen 5/10 min, formulieren 5/10 min, quotes en postcode-lookup 60/min, rest 120/min; `429 RATE_LIMITED` + `Retry-After` | geïmplementeerd (`backend/src/plugins/rate-limit.ts`) |
+| Daglimiet 20 aanvragen per IP | **nog niet**; volgt met een gedeelde store |
+| Honeypot `website` op aanvragen en formulieren (stil `201`, niets opgeslagen) | geïmplementeerd |
+| Minimale invultijd (`startedAt`) | **nog niet**: het veld zou het strikte schema breken zolang de website het niet meestuurt |
+| `Idempotency-Key` verplicht; replay `200`; andere inhoud `409 IDEMPOTENCY_CONFLICT` (in F2.1 `IDEMPOTENCY_MISMATCH` genoemd) | geïmplementeerd; bij aanvragen tellen de vingerafdruk én de overige snapshotvelden (namen, telefoon, adres, notities, garage, merk/model) |
+| Fingerprint + 10 minuten → `409 DUPLICATE_REQUEST` met referentie | geïmplementeerd, met een advisory lock tegen gelijktijdige duplicaten |
+| Strikte schema's: geen `customerId`, `totalCents`, `status` of `role` in een body | geïmplementeerd |
+| CORS-allowlist (`CORS_ORIGIN`), `*` geweigerd in productie, `credentials: false` | geïmplementeerd |
+| Helmet: CSP `default-src 'none'`, `frame-ancestors 'none'`, `nosniff`, `no-referrer`, CORP `same-origin`, geen `x-powered-by` | geïmplementeerd |
+| `TRUST_PROXY` alleen met IP's/CIDR's | geïmplementeerd (standaard uit) |
+| Veilige fouten met `requestId`; 5xx alleen in de log; geredigeerde persoonsgegevens | geïmplementeerd |
+| API als `aw_new_app` (alleen DML); migraties apart als `aw_new_migrator` | geïmplementeerd; de tests draaien de API als een tijdelijke rol met dezelfde rechten |
+| Clerk, `/me/*`, `/admin/*`, guards | F3; de principal is in F2.3 altijd `guest` |

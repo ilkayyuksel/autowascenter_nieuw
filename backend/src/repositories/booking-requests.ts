@@ -5,7 +5,7 @@
  * All business rules come from packages/domain; the database enforces the invariants again.
  */
 import { createHash } from "node:crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   canTransition,
@@ -91,10 +91,21 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export interface CreateBookingRequestOptions {
+  /**
+   * Total the customer saw (null when the indication had no total). When given and the server's
+   * own calculation differs, nothing is stored and PRICE_CHANGED carries the new quote.
+   */
+  expectedTotalCents?: number | null;
+  /** Reject the same request (same fingerprint) submitted again within this many minutes. */
+  duplicateWindowMinutes?: number;
+}
+
 export async function createBookingRequest(
   db: Database,
   rawInput: CreateBookingRequestInput,
   now: Date = new Date(),
+  options: CreateBookingRequestOptions = {},
 ): Promise<CreatedBookingRequest> {
   const parsed = createBookingRequestInput.safeParse(rawInput);
   if (!parsed.success)
@@ -120,12 +131,54 @@ export async function createBookingRequest(
       ]),
     )
     .digest("hex");
+  // The rest of the stored snapshot. Not part of the duplicate fingerprint (a resubmission with
+  // another note is still a duplicate), but an idempotency key must replay exactly one payload.
+  const onSiteInput = input.location === "on_site";
+  const snapshot: IdempotentSnapshot = {
+    contactFirstName: contact.data.firstName,
+    contactLastName: contact.data.lastName,
+    contactPhone: contact.data.phone,
+    street: onSiteInput ? (input.street ?? null) : null,
+    city: onSiteInput ? (input.city ?? null) : null,
+    coveredGarage: input.coveredGarage,
+    vehicleMakeModel: input.vehicleMakeModel || null,
+    notes: contact.data.notes || null,
+  };
 
   try {
     return await db.transaction(async (tx) => {
+      const windowMinutes = options.duplicateWindowMinutes ?? 0;
+      const detectDuplicates = windowMinutes > 0;
+      if (detectDuplicates) {
+        // Serialises identical submissions so that two parallel duplicates cannot both pass. Taken
+        // before the idempotency lookup, so a parallel retry with the same key sees the committed
+        // first attempt as a replay instead of as a duplicate.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${fingerprint}))`);
+      }
+
       if (input.idempotencyKey) {
-        const replay = await findByIdempotencyKey(tx, input.idempotencyKey, fingerprint);
+        const replay = await findByIdempotencyKey(tx, input.idempotencyKey, fingerprint, snapshot);
         if (replay) return replay;
+      }
+
+      if (detectDuplicates) {
+        const since = new Date(now.getTime() - windowMinutes * 60_000);
+        const [duplicate] = await tx
+          .select({ reference: bookingRequests.reference })
+          .from(bookingRequests)
+          .where(
+            and(
+              eq(bookingRequests.requestFingerprint, fingerprint),
+              gt(bookingRequests.createdAt, since),
+              ne(bookingRequests.status, "cancelled"),
+            ),
+          )
+          .limit(1);
+        if (duplicate) {
+          throw new DomainError("DUPLICATE_REQUEST", "The same request was submitted moments ago", {
+            reference: duplicate.reference,
+          });
+        }
       }
 
       const catalog = await loadCatalog(tx);
@@ -157,6 +210,19 @@ export async function createBookingRequest(
       const priced = quote(catalog, selection);
       if (priced.priceKind === null)
         throw new DomainError("SELECTION_INVALID", "Selection has no price indication");
+      if (
+        options.expectedTotalCents !== undefined &&
+        options.expectedTotalCents !== priced.totalCents
+      ) {
+        throw new DomainError(
+          "PRICE_CHANGED",
+          "The price differs from the price the customer saw",
+          {
+            expectedTotalCents: options.expectedTotalCents,
+            quote: priced,
+          },
+        );
+      }
 
       await assertPreferredDates(tx, input.preferredDate, input.alternativeDate, settings, now);
 
@@ -169,24 +235,17 @@ export async function createBookingRequest(
         .values({
           reference,
           customerId: input.customerId,
-          contactFirstName: contact.data.firstName,
-          contactLastName: contact.data.lastName,
+          ...snapshot,
           contactEmail: contact.data.email.trim().toLowerCase(),
-          contactPhone: contact.data.phone,
           location: input.location,
           postcode: onSite ? (input.postcode ?? null) : null,
-          street: onSite ? (input.street ?? null) : null,
-          city: onSite ? (input.city ?? null) : null,
           travelZoneId: zone ? await zoneId(tx, zone.slug) : null,
           travelZoneName: zone?.name ?? null,
-          coveredGarage: input.coveredGarage,
           vehicleCategoryId: await vehicleId(tx, vehicle.slug),
           vehicleCategoryName: vehicle.name,
-          vehicleMakeModel: input.vehicleMakeModel || null,
           preferredDate: input.preferredDate,
           alternativeDate: input.alternativeDate ?? null,
           preferredPeriod: input.preferredPeriod,
-          notes: contact.data.notes || null,
           servicesSubtotalCents: priced.servicesSubtotalCents,
           travelFeeCents: priced.travelFeeCents ?? 0,
           onSiteMinimumCents: onSite ? catalog.onSiteMinimumCents : null,
@@ -232,17 +291,40 @@ export async function createBookingRequest(
   } catch (error) {
     // Two concurrent submissions with the same key: the loser returns the winner's request.
     if (input.idempotencyKey && sqlState(error) === "23505") {
-      const replay = await findByIdempotencyKey(db, input.idempotencyKey, fingerprint);
+      const replay = await findByIdempotencyKey(db, input.idempotencyKey, fingerprint, snapshot);
       if (replay) return replay;
     }
     throw error;
   }
 }
 
+/** Stored request fields outside the fingerprint that an idempotent replay must also match. */
+interface IdempotentSnapshot {
+  contactFirstName: string;
+  contactLastName: string;
+  contactPhone: string;
+  street: string | null;
+  city: string | null;
+  coveredGarage: boolean | null;
+  vehicleMakeModel: string | null;
+  notes: string | null;
+}
+const snapshotKeys = [
+  "contactFirstName",
+  "contactLastName",
+  "contactPhone",
+  "street",
+  "city",
+  "coveredGarage",
+  "vehicleMakeModel",
+  "notes",
+] as const satisfies readonly (keyof IdempotentSnapshot)[];
+
 async function findByIdempotencyKey(
   db: Executor,
   key: string,
   fingerprint: string,
+  snapshot: IdempotentSnapshot,
 ): Promise<CreatedBookingRequest | null> {
   const [existing] = await db
     .select({
@@ -250,11 +332,22 @@ async function findByIdempotencyKey(
       reference: bookingRequests.reference,
       status: bookingRequests.status,
       fingerprint: bookingRequests.requestFingerprint,
+      contactFirstName: bookingRequests.contactFirstName,
+      contactLastName: bookingRequests.contactLastName,
+      contactPhone: bookingRequests.contactPhone,
+      street: bookingRequests.street,
+      city: bookingRequests.city,
+      coveredGarage: bookingRequests.coveredGarage,
+      vehicleMakeModel: bookingRequests.vehicleMakeModel,
+      notes: bookingRequests.notes,
     })
     .from(bookingRequests)
     .where(eq(bookingRequests.idempotencyKey, key));
   if (!existing) return null;
-  if (existing.fingerprint !== fingerprint) {
+  if (
+    existing.fingerprint !== fingerprint ||
+    snapshotKeys.some((name) => existing[name] !== snapshot[name])
+  ) {
     throw new DomainError(
       "IDEMPOTENCY_KEY_REUSED",
       "Idempotency key was used for a different request",

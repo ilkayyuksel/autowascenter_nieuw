@@ -6,6 +6,9 @@ export function createDatabase(connectionString: string, options: { max?: number
   const pool = new pg.Pool({
     connectionString,
     max: options.max ?? 10,
+    // Fail fast instead of hanging requests (and health checks) when the database is unreachable.
+    connectionTimeoutMillis: 5_000,
+    statement_timeout: 15_000,
     application_name: "autowascenter-backend",
   });
   const db = drizzle(pool, { schema });

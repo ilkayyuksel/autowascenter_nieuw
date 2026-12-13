@@ -1,8 +1,10 @@
 # Keep the Docker build context small and free of secrets.
 node_modules
 **/node_modules
-# The backend gets its own image in a later phase; the web image only needs packages/.
-backend
+# backend/ is needed by deploy/api.Dockerfile; its tests and tooling are not.
+backend/test
+backend/.env
+backend/.env.*
 .output
 .nitro
 .tanstack
@@ -14,6 +16,8 @@ dist-ssr
 .lovable
 .env
 .env.*
+**/.env
+**/.env.*
 *.log
 coverage
 deploy/.env

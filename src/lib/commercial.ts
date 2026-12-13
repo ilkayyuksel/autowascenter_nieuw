@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { links } from './site';
+import { links } from './site.ts';
 const name = z.string().trim().min(1, 'Vul dit veld in.').max(100, 'Gebruik maximaal 100 tekens.');
 const email = z.string().trim().email('Vul een geldig e-mailadres in.').max(255);
 const phone = z.string().trim().min(6, 'Vul een telefoonnummer in.').max(30).regex(/^[+\d\s()./-]+$/, 'Controleer je telefoonnummer.').refine(v=>v.replace(/\D/g,'').length>=8,'Vul een geldig telefoonnummer in.');

@@ -109,6 +109,66 @@ services:
       - internal
     logging: *default-logging
 
+  # Fastify API (F2.3): public catalogue, quotes, postcode lookup, booking requests and
+  # enquiries. Connects as the DML-only role aw_new_app; never migrates on start-up (see
+  # `migrate`). No host port in this file; a later phase routes /api/* through the existing
+  # Caddy. The password comes from deploy/.env (AW_APP_PASSWORD), never from Git.
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    image: autowascenter-new-api:local
+    restart: unless-stopped
+    <<: *hardening
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://aw_new_app:${AW_APP_PASSWORD:-}@postgres:5432/autowascenter_new
+      # Same origin behind Caddy needs no CORS; overlays may set an allowlist.
+      CORS_ORIGIN: ${API_CORS_ORIGIN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # Ready = the API answers and reaches the database with its own role.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - internal
+    logging: *default-logging
+
+  # Explicit migrations (and the catalogue seed) with the DDL role, from the API image. Never
+  # started by `up`; run it on purpose:
+  #   docker compose -f deploy/compose.yaml run --rm migrate
+  #   docker compose -f deploy/compose.yaml run --rm migrate node src/scripts/seed.ts
+  migrate:
+    image: autowascenter-new-api:local
+    profiles:
+      - tools
+    restart: "no"
+    <<: *hardening
+    environment:
+      NODE_ENV: production
+      DATABASE_MIGRATOR_URL: postgres://aw_new_migrator:${AW_MIGRATOR_PASSWORD:-}@postgres:5432/autowascenter_new
+      DB_APP_ROLE: aw_new_app
+    command: ["node", "src/scripts/migrate.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    logging: *default-logging
+
   # Later phases, each on `internal` only, hardened like `web`:
-  #   api       Fastify API; /api/* behind the existing Caddy; no host port
   #   backup    pg_dump to autowascenter-new_backup_data

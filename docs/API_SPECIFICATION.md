@@ -1,60 +1,112 @@
-# API-specificatie — Autowascenter REST API v1 (F2.1 ontwerp)
+# API-specificatie — Autowascenter REST API v1
 
-Status: **ontwerp**. Basis-URL: `/api/v1`. In productie staat de API op hetzelfde origin als
-de site, en de bestaande Caddy routeert `/api/*` naar de `api`-container.
+Status: **publieke API geïmplementeerd in F2.3** (`backend/src/routes/public.ts`); klant- en
+adminendpoints (§3, §4, §5.4, §5.5) zijn nog **ontwerp** en komen met Clerk in F3. Basis-URL:
+`/api/v1`. In productie staat de API op hetzelfde origin als de site; de bestaande Caddy
+routeert `/api/*` later naar de `api`-container (nog niet geactiveerd).
+
+Implementatie: Fastify 5 (`backend/src/app.ts`), validatie met Zod, alle prijs-, zone- en
+combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests:
+`backend/test/api.test.ts` tegen een echte, tijdelijke PostgreSQL-databank.
 
 ## 1. Conventies
 
 | Onderwerp | Afspraak |
 |---|---|
-| Formaat | JSON (`Content-Type: application/json`), UTF-8. Body-limiet 32 kB; uploads alleen via het galerij-endpoint (multipart, 8 MB) |
-| Succes | `{ "data": … }`; lijsten `{ "data": [...], "page": { "cursor": "…", "hasMore": true } }` |
-| Fout | `{ "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": { "customer.email": "…" } } }` — nooit stacktraces of SQL |
-| Geld | altijd `…Cents` (integer, eurocent, **inclusief btw**) + `priceKind` |
-| Datum/tijd | `YYYY-MM-DD` voor kalenderdagen, ISO 8601 met offset voor momenten |
-| Identifiers | publiek: slugs (`interior`, `suv`, `waasland`) en referenties (`AW-2027-00042`); admin mag ook uuid's gebruiken |
-| Validatie | Zod `strict()`: onbekende velden zijn een fout (voorkomt dat `totalCents`, `customerId`, `role` of `status` worden "meegesmokkeld") |
-| Idempotentie | `Idempotency-Key: <uuid v4>` verplicht op `POST /booking-requests` en `POST /enquiries/*` |
-| Concurrency | admin-PATCH/PUT vereist `version` (body) of `If-Match: "<version>"`; mismatch → `409 VERSION_CONFLICT` |
-| Auth | `Authorization: Bearer <Clerk session token>` voor `/me/*` en `/admin/*`; publiek zonder token |
-| Taal | `message` in het Nederlands (voor eindgebruikers); `code` stabiel in het Engels |
+| Formaat | JSON (`Content-Type: application/json`), UTF-8. Body-limiet 32 kB (`413 PAYLOAD_TOO_LARGE`); een ander content-type geeft `415 UNSUPPORTED_MEDIA_TYPE`. Uploads (galerij, F3+) krijgen een apart endpoint |
+| Succes | `{ "data": … }` |
+| Fout | `{ "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": { "customer.email": "…" }, "requestId": "…" } }` — nooit stacktraces, SQL, hostnamen of connectiestrings. Sommige codes voegen velden toe (`violations`, `reference`, `quote`, `retryAfterSeconds`) |
+| Request-ID | elke response heeft `x-request-id`; een veilige inkomende `x-request-id` (bv. van Caddy, `[A-Za-z0-9._-]{8,64}`) wordt overgenomen, anders een nieuwe uuid. Dezelfde waarde staat in `error.requestId` en in de logregel |
+| Geld | altijd `…Cents` (integer, eurocent, **inclusief btw**, `vatIncluded: true`) + `priceKind` (`exact`, `from`, `on_request`). Een prijs op aanvraag is `null`, nooit `0` |
+| Datum/tijd | `YYYY-MM-DD` voor kalenderdagen (tijdzone `Europe/Brussels`), ISO 8601 voor momenten |
+| Identifiers | publiek: slugs (`interior`, `suv`, `waasland`) en referenties (`AW-2026-00042` voor aanvragen, `AV-2026-00007` voor contactaanvragen) |
+| Validatie | Zod `strict()`: onbekende velden zijn een fout (`400`). Zo kunnen `totalCents`, `customerId`, `status` of `role` niet worden meegesmokkeld |
+| Idempotentie | `Idempotency-Key: <uuid>` verplicht op `POST /booking-requests` en `POST /enquiries/*` (§2.3) |
+| Caching | catalogus-GET's: `Cache-Control: public, max-age=60` (openingsuren 300) + zwakke `ETag`, `If-None-Match` geeft `304`. Postcode-lookup, health en alle POST's: `no-store` |
+| Auth | F2.3 heeft **geen** login en geen beschermde endpoints. Elke request is een gast; een klant-ID komt nooit uit de body. F3 voegt Clerk toe (`Authorization: Bearer <Clerk session token>` voor `/me/*` en `/admin/*`) |
+| Taal | `message` in het Nederlands (veilig om te tonen); `code` stabiel in het Engels |
 
 ### Foutcodes
 
 | HTTP | code | Wanneer |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | Zod- of domeinvalidatie, met `fields` |
-| 401 | `UNAUTHENTICATED` | geen of ongeldig token op een beschermde route |
-| 403 | `FORBIDDEN` | wel ingelogd, maar geen recht (bv. een klant op `/admin`) |
-| 404 | `NOT_FOUND` | ook wanneer de resource bestaat maar van iemand anders is (geen lek) |
-| 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `DUPLICATE_REQUEST` · `PRICE_CHANGED` · `IDEMPOTENCY_MISMATCH` | |
-| 422 | `OUTSIDE_SERVICE_AREA` · `COMBINATION_NOT_ALLOWED` · `MINIMUM_NOT_MET` · `DURATION_NOT_CONFIGURED` · `SERVICE_UNAVAILABLE` | bedrijfsregel geschonden |
-| 429 | `RATE_LIMITED` | met `Retry-After` |
-| 503 | `SERVICE_UNAVAILABLE` | databank onbereikbaar |
+| 400 | `VALIDATION_ERROR` | Zod- of contactvalidatie, onbekend veld, onbekend voertuig, ongeldige JSON, ontbrekende of ongeldige `Idempotency-Key`; met `fields` |
+| 400 | `INVALID_POSTCODE` | postcode is geen Belgische postcode van vier cijfers (`^\d{4}$`), of ontbreekt bij `on_site` in een aanvraag; met `fields` |
+| 404 | `NOT_FOUND` | onbekende route; ook `/api/v1/admin/*` en `/api/v1/me/*` bestaan in F2.3 niet |
+| 409 | `PRICE_CHANGED` | `expectedTotalCents` wijkt af van de serverberekening; niets opgeslagen, met `expectedTotalCents` en de nieuwe `quote` (§5.4b) |
+| 409 | `IDEMPOTENCY_CONFLICT` | dezelfde `Idempotency-Key` met een andere inhoud, of voor een ander formulier |
+| 409 | `DUPLICATE_REQUEST` | dezelfde aanvraag (zelfde e-mail, locatie, postcode, voertuig, diensten, data en periode) binnen 10 minuten met een andere key; met `reference` van de eerste |
+| 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` | gereserveerd voor admin (F3); de foutafhandeling kent ze al |
+| 413 | `PAYLOAD_TOO_LARGE` | body > 32 kB |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | geen `application/json` |
+| 422 | `INVALID_SERVICE_COMBINATION` | meer dan één polijstbehandeling, extra zonder hoofdbehandeling op locatie, of coating op locatie zonder overdekte garage; met `violations` |
+| 422 | `MINIMUM_NOT_MET` | op locatie minder dan €150 aan diensten (exclusief verplaatsing); met `violations[].shortfallCents` |
+| 422 | `SERVICE_NOT_OFFERED` | dienst bestaat niet, is niet boekbaar, of heeft geen beschikbare prijs voor dit voertuig en deze locatie |
+| 422 | `OUTSIDE_SERVICE_AREA` | geldige postcode, maar geen actieve zone: op locatie niet mogelijk, het Detailcenter wel |
+| 422 | `DATE_OUT_OF_RANGE` · `DATE_CLOSED` · `DATE_BLOCKED` | voorkeursdatum in het verleden of verder dan `maxPreferenceDaysAhead`, op een gesloten dag, of in een volledige-dagblokkade |
+| 422 | `DURATION_NOT_CONFIGURED` | alleen bij **bevestigen/inplannen** (admin, F3) zonder ingestelde duur. Een publieke aanvraag wordt hierdoor **nooit** geweigerd: ontbrekende duur wordt `NULL` opgeslagen |
+| 429 | `RATE_LIMITED` | met header `Retry-After` en `retryAfterSeconds` |
+| 500 | `INTERNAL_ERROR` | onverwachte fout; details alleen in de serverlog |
+| 503 | `SERVICE_UNAVAILABLE` | databank onbereikbaar; met `Retry-After: 30` |
 
-## 2. Publieke endpoints
+Volgorde bij meerdere schendingen in een aanvraag: de hoofd-`code` is de ernstigste
+(`OUTSIDE_SERVICE_AREA` > `SERVICE_NOT_OFFERED` > `INVALID_SERVICE_COMBINATION` >
+`MINIMUM_NOT_MET`); `violations` bevat ze allemaal, elk met `code`, `rule` (domeincode) en
+`message`.
 
-| Methode | Endpoint | Beschrijving | Toegang | Validatie | Response |
-|---|---|---|---|---|---|
-| GET | `/health` *(zonder /v1)* | Liveness | publiek | — | `200 {status:"ok"}` |
-| GET | `/ready` *(zonder /v1)* | Readiness, `SELECT 1` | publiek (intern) | — | `200` / `503` |
-| GET | `/catalog` | Volledige snapshot voor de wizard: voertuigcategorieën, dienstcategorieën, diensten, offers (prijzen per voertuig × locatie), zones (zonder regels), `onSiteMinimumCents`, `maxPreferenceDaysAhead`, `catalogVersion` | publiek | — | `200 {data: Catalog}` · `Cache-Control: public, max-age=60` · ETag |
-| GET | `/vehicle-categories` | Actieve categorieën | publiek | — | `200 [{slug,name,description,examples}]` |
-| GET | `/services` | Zichtbare, actieve diensten met categorie en regels (`role`, `exclusiveGroup`, `requiresCoveredGarageOnSite`) | publiek | query `category?` (slug) | `200 [Service]` |
-| GET | `/prices` | Prijsmatrix (offers) | publiek | query `vehicle?`, `location?` (`detailcenter`/`on_site`) | `200 [{service,vehicle,location,available,priceKind,amountCents}]` |
-| GET | `/locations` | De twee locatietypes + adres van het detailcenter + minimum op locatie | publiek | — | `200 [{type,label,address?,minimumCents?}]` |
-| GET | `/travel-zones` | Zones met toeslag (voor de prijstabel en de stadspagina's) | publiek | — | `200 [{slug,name,feeCents}]` |
-| GET | `/travel-zones/lookup` | Zone voor een postcode (de enige zoneberekening) | publiek | query `postcode` `^\d{4}$` | `200 {postcode, zone:{slug,name,feeCents}|null, municipality:string|null, inServiceArea:boolean}` |
-| GET | `/opening-hours` | Openingsuren + toekomstige blokkades die volledige dagen beslaan (alleen datum en "gesloten", zonder interne reden) | publiek | — | `200 {weekly:[…], closedDays:[…]}` |
-| POST | `/quotes` | Prijsindicatie berekenen (stateless, niets opgeslagen) | publiek | `QuoteInput` (§5.2) | `200 {data: Quote}` of `422` |
-| POST | `/booking-requests` | Aanvraag voor exclusieve detailing indienen | publiek (gast) of klant (token optioneel) | `BookingRequestInput` (§5.1) + `Idempotency-Key` | `201 {data: BookingRequestCreated}` · `200` bij een herhaalde idempotency-key · `409`/`422` |
-| POST | `/enquiries/contact` | Contactformulier | publiek | `contactSchema` (`commercial.ts`) + honeypot | `201 {reference}` |
-| POST | `/enquiries/business-quote` | Offerteaanvraag bedrijven | publiek | `quoteSchema` (`commercial.ts`) | `201 {reference}` |
-| POST | `/enquiries/gift-card` | Cadeaubonaanvraag (geen betaling, geen code) | publiek | `amountCents` > 0 (vaste bedragen 2500/5000/7500/10000/15000 of vrij), `recipient?`, `sender?`, `message ≤ 500`, contact `name`, `email`, `phone?` | `201 {reference}` |
+## 2. Publieke endpoints (geïmplementeerd)
 
-Er bestaat **geen** endpoint voor carwashreservaties of voor beschikbare tijdsloten.
+### 2.1 Health (zonder `/api/v1`, geen rate limit)
+
+| Methode | Endpoint | Response |
+|---|---|---|
+| GET | `/health/live` | `200 {"status":"ok"}` — het proces leeft; raakt de databank niet |
+| GET | `/health/ready` | `200 {"status":"ok","checks":{"database":"ok"}}` of `503 {"status":"unavailable","checks":{"database":"unavailable"}}`. Leest één rij met de applicatierol, dus ook ontbrekende rechten worden gezien. Geen foutdetails |
+
+### 2.2 Catalogus en postcodes (alleen lezen)
+
+| Methode | Endpoint | Query | Response (`data`) |
+|---|---|---|---|
+| GET | `/catalog` | — | Alles voor de wizard in één call: `catalogVersion`, `vatIncluded`, `vehicleCategories`, `serviceCategories`, `services`, `prices`, `travelZones`, `locations`, `combinationRules`, `onSiteMinimumCents`, `maxPreferenceDaysAhead` |
+| GET | `/vehicle-categories` | — | `[{slug,name,description,examples}]`, alleen actieve |
+| GET | `/service-categories` | — | `[{slug,name,description}]`, alleen actieve |
+| GET | `/services` | `category?` (slug) | `[{slug,name,description,category,role,exclusiveGroup,requiresCoveredGarageOnSite,bookable}]`, alleen actief **en** zichtbaar |
+| GET | `/prices` | `vehicle?`, `location?` (`detailcenter`/`on_site`) | `[{service,vehicle,location,available,priceKind,amountCents}]`; alleen zichtbare diensten × actieve voertuigen; 112 rijen in de beginsituatie |
+| GET | `/combination-rules` | — | `exclusiveGroups`, `extrasRequireMainServiceOnSite`, `coveredGarageRequiredOnSite`, `onSiteMinimum{minimumCents,includesTravelFee:false}` (afgeleid uit de dienstvelden, geen tweede regelbron) |
+| GET | `/locations` | — | Detailcenter (adres, `travelFeeCents: 0`, geen minimum) en op locatie (`requiresPostcode`, `minimumCents`, `minimumIncludesTravelFee: false`) |
+| GET | `/travel-zones` | — | `[{slug,name,feeCents}]`, alleen actieve zones, zonder postcoderegels |
+| GET | `/travel-zones/lookup` | `postcode` (`^\d{4}$`) | `{postcode, zone:{slug,name,feeCents}\|null, inServiceArea, locations:{detailcenter:{available:true,travelFeeCents:0}, onSite:{available,travelFeeCents\|null}}}`. Gebruikt de actieve `postcode_zone_rules` (hoogste prioriteit wint) van actieve `travel_zones` via `resolveZone` uit het domein. Onbekende postcode: `zone: null`, `200`. Ongeldig formaat: `400 INVALID_POSTCODE`. Limiet 60/min |
+| GET | `/opening-hours` | — | `{timezone, weekly:[{weekday,day,closed,opensAt,closesAt}], detailingWorkHours:[…], closedDays:[{startsOn,endsOn}]}`. `closedDays` bevat alleen toekomstige blokkades over volledige dagen, **zonder** interne reden; uurblokkades worden niet getoond. Geen beschikbaarheid of tijdsloten |
+
+Er bestaat **geen** endpoint voor carwashreservaties, beschikbare tijdsloten of een agenda.
+
+### 2.3 Berekenen en indienen
+
+| Methode | Endpoint | Body | Response | Limiet per IP |
+|---|---|---|---|---|
+| POST | `/quotes` | `QuoteInput` (§5.2) | `200 {data: Quote}`; regels die niet kloppen staan in `violations`, de status blijft `200`. Onbekend voertuig: `400`. Niets wordt opgeslagen | 60/min |
+| POST | `/booking-requests` | `BookingRequestInput` (§5.1) + `Idempotency-Key` | `201 {data: BookingRequest}` · `200` bij een herhaalde key met dezelfde inhoud · `400`/`409`/`422` | 5 per 10 min |
+| POST | `/enquiries/contact` | `contactSchema` (`src/lib/commercial.ts`): `{name,email,phone,subject,message}` | `201 {data:{reference,type,status,createdAt,message}}` · `200` bij replay | 5 per 10 min (gedeeld door de drie formulieren) |
+| POST | `/enquiries/business-quote` | `quoteSchema` (`commercial.ts`): `{company,contact,email,phone,count,vehicle,services[],frequency,information}` | idem | idem |
+| POST | `/enquiries/gift-card` | `{amountCents (integer, 1..100000), recipient, sender, email, message?, phone?}`; daarna `giftSchema` (`commercial.ts`) op `amountCents/100` | idem (geen betaling, geen code) | idem |
+
+Gemeenschappelijk voor alle POST's die iets opslaan:
+- **Honeypot** `website`: niet leeg geeft stil `201 {data:{reference:null,message}}`, zonder
+  opslag en zonder validatie (een bot leert niets). Het telt wel mee voor de rate limit.
+- **Idempotency-Key** (uuid) verplicht, anders `400 VALIDATION_ERROR` met
+  `fields["Idempotency-Key"]`. Dezelfde key + dezelfde inhoud geeft `200` met de oorspronkelijke
+  referentie (ook bij gelijktijdige requests: één rij). Dezelfde key + andere inhoud, of een
+  ander formulier, geeft `409 IDEMPOTENCY_CONFLICT`. Aanvragen bewaren de key in
+  `booking_requests.idempotency_key`, formulieren in `idempotency_keys` (scope
+  `enquiry:<type>`, sha-256 van de inhoud, opgeslagen response).
+- Geen e-mail, geen betaling. Opgeslagen formulieren krijgen status `new` in `enquiries`.
+- Algemene limiet voor alle andere routes: 120/min per IP. Limieten zijn in-memory (één
+  API-proces); achter Caddy telt het echte client-IP pas als `TRUST_PROXY` op het Caddy-netwerk
+  staat.
 
 ## 3. Klantendpoints (`/me`, Clerk-token verplicht)
+
+> **Ontwerp (F3), niet geïmplementeerd.** In F2.3 bestaan deze routes niet (`404`).
 
 De klant-ID komt **altijd** uit het token (`sub` → `customers.clerk_user_id`). Er bestaat geen
 `customerId` in paden of bodies.
@@ -73,6 +125,8 @@ De klant-ID komt **altijd** uit het token (`sub` → `customers.clerk_user_id`).
 | POST | `/me/booking-requests/claim` | Gastaanvragen met hetzelfde **geverifieerde** e-mailadres koppelen | — (e-mail uit Clerk, niet uit de body) | `200 {claimed: n}` |
 
 ## 4. Adminendpoints (`/admin`, Clerk-token + actieve `staff_members`-rij)
+
+> **Ontwerp (F3), niet geïmplementeerd.** In F2.3 bestaan deze routes niet (`404`).
 
 Rol `owner` mag alles; rol `staff` alleen wat in de kolom "Rol" `staff` vermeldt. Elke
 schrijfactie gebruikt `version` en schrijft naar `audit_log`.
@@ -118,7 +172,9 @@ schrijfactie gebruikt `version` en schrijft naar `audit_log`.
 
 ## 5. JSON-voorbeelden
 
-Alle bedragen komen uit het huidige prijsbord (`src/lib/booking.ts`).
+Alle bedragen komen uit het huidige prijsbord (`packages/domain/src/initial-catalog.ts`).
+Voorbeelden 5.1–5.3 en 5.6–5.7 zijn echte responses van de F2.3-implementatie (ingekort waar
+aangegeven).
 
 ### 5.1 Boekingsaanvraag: `POST /api/v1/booking-requests`
 
@@ -126,7 +182,6 @@ Alle bedragen komen uit het huidige prijsbord (`src/lib/booking.ts`).
 POST /api/v1/booking-requests
 Content-Type: application/json
 Idempotency-Key: 3f6c1f0e-2a51-4f7e-9b3a-0c8a4f2d9e11
-Authorization: Bearer <optioneel: Clerk-token van een ingelogde klant>
 ```
 
 ```json
@@ -134,7 +189,7 @@ Authorization: Bearer <optioneel: Clerk-token van een ingelogde klant>
   "location": "on_site",
   "address": { "postcode": "9000", "street": "Voorbeeldstraat 1", "city": "Gent" },
   "coveredGarage": null,
-  "vehicle": { "category": "suv", "makeModel": "Voorbeeldmerk X3", "customerVehicleId": null },
+  "vehicle": { "category": "suv", "makeModel": "Voorbeeldmerk X3" },
   "services": ["interior", "exterior", "seats"],
   "preference": { "date": "2027-03-16", "alternativeDate": "2027-03-18", "period": "morning" },
   "customer": {
@@ -149,78 +204,100 @@ Authorization: Bearer <optioneel: Clerk-token van een ingelogde klant>
 }
 ```
 
-- `expectedTotalCents` is optioneel en wordt **alleen vergeleken, nooit gebruikt**. Wijkt
-  de serverberekening af, dan volgt `409 PRICE_CHANGED` met de nieuwe quote, zodat de klant
-  nooit een ander bedrag "aanvaardt" dan hij zag.
-- `website` is een honeypot: niet leeg betekent stil `201` zonder opslag, en een logregel.
-- Bij een ingelogde klant gebruikt de server `customer` als contactsnapshot, maar de
-  koppeling (`customer_id`) komt uit het token.
+Volgorde van de server (`booking-requests.service.ts` → `repositories/booking-requests.ts`):
+
+1. honeypot → `Idempotency-Key` → Zod-schema (strict) → contactgegevens met
+   `bookingCustomerSchema` van de website (`400`);
+2. in **één transactie**: advisory lock op de vingerafdruk; idempotency-replay; duplicaatcheck
+   (10 min);
+3. catalogus laden, voertuig, zone (`resolveZone`), combinaties en minimum
+   (`selectionViolations`) en prijs (`quote`) uit `packages/domain` (`400`/`422`);
+4. `expectedTotalCents` vergelijken met de eigen berekening (`409 PRICE_CHANGED`);
+5. voorkeursdata controleren (vandaag in `Europe/Brussels` … `maxPreferenceDaysAhead`,
+   `detailing_work_hours`, volledige-dagblokkades) (`422`);
+6. duur per item volgens de vier rangen; ontbreekt er één, dan `total_duration_minutes = NULL`
+   (nooit een standaardwaarde);
+7. referentie `AW-<jaar>-<nnnnn>` uit een sequence, insert van aanvraag, items (snapshot van
+   naam, rol, prijs, duur) en het eerste statusevent `null → requested` (actor `guest`).
+
+Een fout in eender welke stap rolt alles terug; er blijft geen halve aanvraag achter.
+
+- `expectedTotalCents` is **verplicht** (integer ≥ 0, of `null` wanneer de indicatie geen
+  totaal had, zoals bij een prijs op aanvraag). Het wordt alleen vergeleken, nooit gebruikt.
+- `address` (met `postcode`) is verplicht bij `on_site`; bij `detailcenter` wordt het genegeerd.
+- `coveredGarage: true` is nodig voor coatings op locatie.
+- `customerId`, `totalCents`, `status` en elk ander onbekend veld geven `400`.
 
 ### 5.2 Prijsberekening: `POST /api/v1/quotes`
 
-Request (zelfde velden als de aanvraag, zonder klantgegevens):
-
 ```json
-{
-  "location": "on_site",
-  "postcode": "9000",
-  "vehicle": "suv",
-  "services": ["interior", "exterior", "seats"],
-  "coveredGarage": null
-}
+{ "location": "on_site", "postcode": "9120", "vehicle": "compact", "services": ["exterior"] }
 ```
 
-Response `200`:
+`coveredGarage` is optioneel (standaard `null`). Response `200`:
 
 ```json
 {
   "data": {
-    "catalogVersion": "2027-03-01T10:12:00Z",
+    "catalogVersion": "2026-12-13T22:15:05.260Z",
     "location": "on_site",
-    "vehicle": { "slug": "suv", "name": "SUV / crossover" },
-    "zone": { "slug": "cities", "name": "Antwerpen, Gent, Aalst en Mechelen", "feeCents": 3000 },
+    "postcode": "9120",
+    "vehicle": { "slug": "compact", "name": "Stadswagen / compact" },
     "lines": [
-      { "service": "interior", "name": "Diep clean interieur", "role": "main", "priceKind": "exact", "amountCents": 19900 },
-      { "service": "exterior", "name": "Diep clean exterieur", "role": "main", "priceKind": "exact", "amountCents": 8900 },
-      { "service": "seats", "name": "Zetels dieptereiniging", "role": "extra", "priceKind": "exact", "amountCents": 7900 }
+      { "service": "exterior", "name": "Diep clean exterieur", "role": "main", "priceKind": "exact", "amountCents": 8900 }
     ],
-    "servicesSubtotalCents": 36700,
-    "travelFeeCents": 3000,
-    "minimum": { "applies": true, "minimumCents": 15000, "met": true, "shortfallCents": 0 },
+    "notOffered": [],
+    "servicesSubtotalCents": 8900,
+    "zone": { "slug": "waasland", "name": "Waasland", "feeCents": 1500 },
+    "travelFeeCents": 1500,
+    "minimum": { "applies": true, "minimumCents": 15000, "met": false, "shortfallCents": 6100 },
     "priceKind": "exact",
-    "totalCents": 39700,
+    "totalCents": 10400,
     "vatIncluded": true,
-    "duration": { "totalMinutes": null, "configured": false },
-    "violations": []
+    "duration": { "totalMinutes": null, "configured": false, "missingServices": ["exterior"] },
+    "violations": [
+      {
+        "code": "MINIMUM_NOT_MET",
+        "rule": "on_site_minimum_not_met",
+        "message": "Minimumopdracht op locatie: €150 aan diensten, exclusief verplaatsing. Voeg nog €61 aan diensten toe.",
+        "minimumCents": 15000,
+        "shortfallCents": 6100
+      }
+    ]
   }
 }
 ```
 
-Bij een ongeldige combinatie blijft de status `200`. `violations` bevat dan bijvoorbeeld
-`[{ "code": "MINIMUM_NOT_MET", "message": "Minimumopdracht op locatie: €150 …", "shortfallCents": 6100 }]`
-en `totalCents` blijft de indicatie. `POST /booking-requests` weigert dezelfde situatie met
-`422`.
-
-Variant met een vanafprijs (Detailcenter, compact, `polish-1`): `priceKind: "from"`,
-`totalCents: 29900`, in de UI "Vanaf € 299". Variant met `residue` of voertuig `camper`:
-`priceKind: "on_request"`, `totalCents: null`.
+Varianten:
+- SUV, `interior` + `exterior` + `seats`, postcode 9000: subtotaal 36700, zone `cities`
+  3000, `totalCents: 39700`, `priceKind: "exact"`, `violations: []`.
+- Detailcenter, compact, `polish-1`: `priceKind: "from"`, `totalCents: 29900` (UI: "Vanaf
+  € 299"), geen verplaatsing, `minimum.applies: false`.
+- Met `residue` of voertuig `camper`: `priceKind: "on_request"`, `totalCents: null`,
+  `minimum.met: null` (niet te beoordelen).
+- `polish-1` + `polish-2`: violation `INVALID_SERVICE_COMBINATION` (rule
+  `exclusive_group_conflict`, `services: ["polish-1","polish-2"]`).
+- Postcode 4000: `zone: null`, violation `OUTSIDE_SERVICE_AREA`; `on_site` zonder postcode:
+  `POSTCODE_REQUIRED`.
+- De verplaatsingskosten per zone: `local` 0, `waasland` 1500, `cities` 3000, `central` 4500,
+  `coast` 6000. Bij het Detailcenter wordt een postcode genegeerd (`zone: null`, 0).
 
 ### 5.3 Boekingsresponse: `201 Created`
 
 ```json
 {
   "data": {
-    "reference": "AW-2027-00042",
+    "reference": "AW-2026-00001",
     "status": "requested",
     "statusLabel": "Ontvangen",
-    "createdAt": "2027-03-02T09:41:07+01:00",
+    "createdAt": "2026-12-13T22:15:05.643Z",
     "location": "on_site",
     "address": { "postcode": "9000", "street": "Voorbeeldstraat 1", "city": "Gent" },
-    "vehicle": { "category": "suv", "name": "SUV / crossover", "makeModel": "Voorbeeldmerk X3" },
+    "vehicle": { "name": "SUV / crossover", "makeModel": "Voorbeeldmerk X3" },
     "items": [
-      { "service": "interior", "name": "Diep clean interieur", "priceKind": "exact", "amountCents": 19900 },
-      { "service": "exterior", "name": "Diep clean exterieur", "priceKind": "exact", "amountCents": 8900 },
-      { "service": "seats", "name": "Zetels dieptereiniging", "priceKind": "exact", "amountCents": 7900 }
+      { "service": "interior", "name": "Diep clean interieur", "role": "main", "priceKind": "exact", "amountCents": 19900 },
+      { "service": "exterior", "name": "Diep clean exterieur", "role": "main", "priceKind": "exact", "amountCents": 8900 },
+      { "service": "seats", "name": "Zetels dieptereiniging", "role": "extra", "priceKind": "exact", "amountCents": 7900 }
     ],
     "pricing": {
       "servicesSubtotalCents": 36700,
@@ -230,17 +307,100 @@ Variant met een vanafprijs (Detailcenter, compact, `polish-1`): `priceKind: "fro
       "totalCents": 39700,
       "vatIncluded": true
     },
-    "preference": { "date": "2027-03-16", "alternativeDate": "2027-03-18", "period": "morning" },
+    "preference": { "date": "2026-12-14", "alternativeDate": null, "period": "morning" },
     "scheduled": null,
-    "message": "Je aanvraag is ontvangen. Dit is nog geen bevestigde afspraak: we nemen contact met je op om datum en uur vast te leggen."
+    "message": "Je aanvraag is ontvangen. Dit is nog geen afspraak: we nemen contact met je op om de prijs, de datum en het uur samen vast te leggen."
   }
 }
 ```
 
-De response bevat geen enkel woord als "bevestigd" of "geboekt". `scheduled` blijft `null`
-tot de status `confirmed` is.
+De eerste status is `requested`, met het label **"Ontvangen"** (de statusenum uit F2.2 blijft
+ongewijzigd; "ontvangen" is de weergave). De response bevat geen woord als "bevestigd" of
+"geboekt"; `scheduled` blijft `null` tot een medewerker datum en uur vastlegt en bevestigt
+(F3, vereist ingestelde duur, een eindprijs en akkoord van de klant). Een replay met dezelfde
+key geeft exact deze body met status `200`.
 
-### 5.4 Administratieve prijswijziging: `PUT /api/v1/admin/prices`
+### 5.4 Foutvoorbeelden
+
+**a. Ongeldige combinatie** (`422`, op locatie alleen een extra):
+
+```json
+{
+  "error": {
+    "code": "INVALID_SERVICE_COMBINATION",
+    "message": "Extra behandelingen op locatie kunnen alleen samen met een andere exclusieve dienst.",
+    "violations": [
+      { "code": "INVALID_SERVICE_COMBINATION", "rule": "extra_requires_main_on_site", "message": "Extra behandelingen op locatie kunnen alleen samen met een andere exclusieve dienst." },
+      { "code": "MINIMUM_NOT_MET", "rule": "on_site_minimum_not_met", "message": "Minimumopdracht op locatie: €150 aan diensten, exclusief verplaatsing. Voeg nog €71 aan diensten toe.", "minimumCents": 15000, "shortfallCents": 7100 }
+    ],
+    "requestId": "fa9432e5-f892-43e0-9806-cf00aebe22f4"
+  }
+}
+```
+
+**b. Prijs gewijzigd** (`409`, niets opgeslagen; de klant moet de nieuwe prijs zien en
+opnieuw indienen met `expectedTotalCents` = `quote.totalCents`, mag met dezelfde key):
+
+```json
+{
+  "error": {
+    "code": "PRICE_CHANGED",
+    "message": "De prijs is gewijzigd sinds je de indicatie bekeek. Controleer de nieuwe prijs en bevestig opnieuw.",
+    "expectedTotalCents": 30000,
+    "quote": {
+      "lines": ["… zoals in 5.2 …"],
+      "notOffered": [],
+      "servicesSubtotalCents": 36700,
+      "zone": { "slug": "cities", "name": "Antwerpen, Gent, Aalst en Mechelen", "feeCents": 3000 },
+      "travelFeeCents": 3000,
+      "minimum": { "applies": true, "minimumCents": 15000, "met": true, "shortfallCents": 0 },
+      "priceKind": "exact",
+      "totalCents": 39700,
+      "vatIncluded": true
+    },
+    "requestId": "507a6d9e-5ca4-4d1a-9b73-244804bdcdc4"
+  }
+}
+```
+
+**c. Ongeldige postcode** (`400`):
+
+```json
+{
+  "error": {
+    "code": "INVALID_POSTCODE",
+    "message": "Vul een geldige Belgische postcode van vier cijfers in.",
+    "fields": { "postcode": "Vul een Belgische postcode van vier cijfers in." },
+    "requestId": "8d421a89-0cd2-456c-b3e5-799fb6bc65a3"
+  }
+}
+```
+
+In een aanvraag heet het veld `address.postcode`.
+
+**d. Duplicaat** (`409`, andere key, zelfde aanvraag binnen 10 minuten):
+
+```json
+{
+  "error": {
+    "code": "DUPLICATE_REQUEST",
+    "message": "Deze aanvraag hebben we enkele minuten geleden al ontvangen.",
+    "reference": "AW-2026-00001",
+    "requestId": "aecdf59e-2986-46a7-9981-2cca06819ff9"
+  }
+}
+```
+
+**e. Idempotency-conflict** (`409`): `{"error":{"code":"IDEMPOTENCY_CONFLICT","message":"…","requestId":"…"}}`.
+
+**f. Duur niet ingesteld** (`422`, alleen admin-bevestiging in F3):
+`{"error":{"code":"DURATION_NOT_CONFIGURED","message":"…","requestId":"…"}}`. Een publieke
+aanvraag krijgt deze fout nooit.
+
+**g. Rate limit** (`429`, header `Retry-After: 600`):
+`{"error":{"code":"RATE_LIMITED","message":"Te veel aanvragen. Probeer het later opnieuw.","retryAfterSeconds":600,"requestId":"…"}}`.
+
+### 5.5 Administratieve prijswijziging (ontwerp F3): `PUT /api/v1/admin/prices`
 
 ```json
 {
@@ -291,7 +451,7 @@ Validatie:
   (één transactie);
 - elke rij komt in `audit_log` met de waarden vóór en na.
 
-### 5.5 Wijziging van behandelingsduur: `PUT /api/v1/admin/durations`
+### 5.5b Wijziging van behandelingsduur (ontwerp F3): `PUT /api/v1/admin/durations`
 
 ```json
 {
@@ -328,12 +488,49 @@ Response `200`, met de effectieve duur voor de gewijzigde dienst:
 De lijst `unconfigured` is volledig en wordt hier ingekort weergegeven. Het adminpaneel
 gebruikt ze om alle ontbrekende combinaties te markeren.
 
-## 6. Gedeelde Zod-schema's (`src/domain/schemas.ts`)
+### 5.6 Contactformulier: `POST /api/v1/enquiries/contact`
+
+```json
+{ "name": "Sam Voorbeeld", "email": "sam@example.be", "phone": "", "subject": "Vraag over polijsten", "message": "Hoe lang duurt een polijstbehandeling?" }
+```
+
+Response `201`:
+
+```json
+{
+  "data": {
+    "reference": "AV-2026-00001",
+    "type": "contact",
+    "status": "new",
+    "createdAt": "2026-12-13T22:15:05.764Z",
+    "message": "Bedankt, we hebben je bericht ontvangen. We antwoorden zo snel mogelijk."
+  }
+}
+```
+
+### 5.7 Cadeaubon: `POST /api/v1/enquiries/gift-card`
+
+```json
+{ "amountCents": 5000, "recipient": "Jo", "sender": "Kim", "email": "kim@example.be", "message": "Proficiat!" }
+```
+
+`201` zoals 5.6 met `"type": "gift_card"`. Geen betaling en geen boncode: de aanvraag komt
+in de inbox.
+
+## 6. Validatie (implementatie)
+
+De API-schema's staan in `backend/src/schemas/public.ts` (alle objecten `strict()`); de
+inhoud van contact- en formuliervelden wordt **daarna** gevalideerd met de schema's van de
+website, zodat client en server dezelfde regels gebruiken:
+
+| Invoer | Schema |
+|---|---|
+| Vorm van een aanvraag | `bookingRequestInput` (API) |
+| Contactgegevens van een aanvraag | `bookingCustomerSchema` (`src/lib/demo-validation.ts`), fouten als `customer.<veld>` |
+| Contact / bedrijfsofferte / cadeaubon | `contactSchema`, `quoteSchema`, `giftSchema` (`src/lib/commercial.ts`), `strict()` |
+| Prijzen, zones, combinaties, minimum, duur, data | functies uit `packages/domain` |
 
 ```ts
-const slug = z.string().regex(/^[a-z0-9-]{2,40}$/);
-const isoDate = dateSchema; // bestaande dateSchema uit demo-validation.ts
-
 export const bookingRequestInput = z.object({
   location: z.enum(["detailcenter", "on_site"]),
   address: z.object({
@@ -341,26 +538,32 @@ export const bookingRequestInput = z.object({
     street: z.string().trim().max(120).optional(),
     city: z.string().trim().max(80).optional(),
   }).strict().optional(),
-  coveredGarage: z.boolean().nullable(),
-  vehicle: z.object({
-    category: slug,
-    makeModel: z.string().trim().max(100).optional(),
-    customerVehicleId: z.string().uuid().nullable().optional(),
-  }).strict(),
+  coveredGarage: z.boolean().nullable().default(null),
+  vehicle: z.object({ category: slug, makeModel: z.string().trim().max(100).optional() }).strict(),
   services: z.array(slug).min(1).max(20),
   preference: z.object({
     date: isoDate,
     alternativeDate: isoDate.nullable().optional(),
     period: z.enum(["morning", "afternoon", "no_preference"]),
   }).strict(),
-  customer: bookingCustomerSchema.omit({ notes: true }).strict(), // bestaand schema
-  notes: z.string().trim().max(1000).optional(),
-  expectedTotalCents: z.number().int().nonnegative().nullable().optional(),
-  website: z.string().max(0).optional(), // honeypot
-}).strict()
-  .refine((v) => v.location !== "on_site" || v.address, { path: ["address"], message: "Vul je postcode in." });
+  customer: z.object({ firstName: z.string(), lastName: z.string(), email: z.string(), phone: z.string() }).strict(),
+  notes: z.string().max(1000).optional(),
+  expectedTotalCents: z.number().int().nonnegative().nullable(),   // verplicht
+  website: z.string().max(0).optional(),                           // honeypot
+}).strict(); // + on_site vereist address.postcode
 ```
 
-De domeinchecks (zone, combinaties, minimum, datum ≥ vandaag in `Europe/Brussels`, datum
-≤ max) gebeuren **na** Zod, in `booking-requests.service.ts`, met dezelfde functies als de
-frontend.
+## 7. Afwijkingen van het F2.1-ontwerp
+
+| F2.1-ontwerp | F2.3-implementatie | Reden |
+|---|---|---|
+| `GET /health`, `GET /ready` | `GET /health/live`, `GET /health/ready` | duidelijke liveness/readiness, buiten `/api/v1` |
+| `COMBINATION_NOT_ALLOWED` | `INVALID_SERVICE_COMBINATION` | naam uit de F2.3-opdracht |
+| `IDEMPOTENCY_MISMATCH` | `IDEMPOTENCY_CONFLICT` | idem |
+| `SERVICE_UNAVAILABLE` (422, dienst niet aangeboden) | `SERVICE_NOT_OFFERED` (422) | `SERVICE_UNAVAILABLE` blijft uitsluitend `503` |
+| `expectedTotalCents` optioneel | verplicht (mag `null`) | een klant kan nooit een prijs aanvaarden die hij niet zag |
+| lookup met `municipality` | zonder `municipality`, met `locations` | er is geen gemeentetabel; geen verzonnen data |
+| `vehicle.customerVehicleId` | niet aanwezig | klantvoertuigen komen met de klantlogin (F3) |
+| — | extra: `GET /service-categories`, `GET /combination-rules`, `INVALID_POSTCODE`, `POSTCODE_REQUIRED` (violation) | nodig voor de wizard en voor duidelijke foutmeldingen |
+| daglimiet 20 aanvragen per IP | niet geïmplementeerd; 5 per 10 min | volgt met een gedeelde limiter (Redis of PostgreSQL) wanneer nodig |
+| statuslabel "ontvangen" als status | status `requested`, label `Ontvangen` | statusenum en overgangen uit F2.2 blijven de bron |

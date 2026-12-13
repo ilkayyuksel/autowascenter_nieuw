@@ -1,4 +1,4 @@
-# Backendarchitectuur — Autowascenter (F2.1 ontwerp, F2.2 deels geïmplementeerd)
+# Backendarchitectuur — Autowascenter (F2.1 ontwerp; F2.2 databank en F2.3 publieke API geïmplementeerd)
 
 Status:
 
@@ -341,7 +341,7 @@ Volledige lijst met advies: `docs/BOOKING_DOMAIN_RULES.md` §12. Kort:
 `booking-requests.ts` biedt `createBookingRequest`, `transitionBookingRequest`,
 `recordFinalPrice`, `scheduleAndConfirm` en `getBookingRequest`. Elke functie draait in één
 PostgreSQL-transactie met rijvergrendeling (`SELECT … FOR UPDATE`), een versiecontrole en een
-statusevent. Er zijn nog geen HTTP-endpoints; die komen in F2.4 en roepen deze functies aan.
+statusevent. Sinds F2.3 roept de publieke API (§12) `createBookingRequest` aan.
 
 ### 11.2 Eén implementatie van de regels
 
@@ -371,3 +371,62 @@ offerte, combinatieregel en duur hetzelfde resultaat geeft als de vorige `bookin
 | `backend/drizzle/` | idem | let op: de Lovable-regel over `drizzle/` geldt voor de map in de root, niet voor `backend/drizzle/` |
 
 De afwijkingen in het datamodel staan in `docs/DATABASE_DESIGN.md` §11.
+
+## 12. Implementatie F2.3: Fastify en publieke REST API
+
+### 12.1 Structuur
+
+| Onderdeel | Locatie |
+|---|---|
+| App-factory (zonder `listen`, testbaar met `inject`) | `backend/src/app.ts` → `buildApp({config, databaseUrl \| database, rateLimits?, logger?})` |
+| Serverentry, graceful shutdown (SIGTERM/SIGINT, `app.close()`, harde exit na 10 s) | `backend/src/server.ts` (`npm start`); migreert **nooit** bij het opstarten |
+| Configuratie (Zod, alleen aanwezigheid gelogd) | `backend/src/config/env.ts`: `HOST`, `PORT`, `LOG_LEVEL`, `CORS_ORIGIN`, `TRUST_PROXY`, `DATABASE_URL` |
+| Plugins | `backend/src/plugins/`: `database` (pool + Drizzle, sluit bij `onClose`), `request-context` (request-ID, principal = gast), `security` (helmet, CORS-allowlist), `rate-limit`, `error-handler` |
+| Foutmodel en mapping domein → HTTP | `backend/src/http/errors.ts`, `validation.ts` |
+| Request-schema's (strict) | `backend/src/schemas/public.ts` |
+| Services | `backend/src/services/`: `catalog`, `quote`, `booking-requests`, `enquiries` |
+| Routes | `backend/src/routes/health.ts` (`/health/live`, `/health/ready`), `public.ts` (onder `/api/v1`) |
+| Tests | `backend/test/api.test.ts` (31 tests) naast `domain.test.ts` en `database.test.ts` |
+| Container | `deploy/api.Dockerfile`; `api`- en `migrate`-service in `deploy/compose.yaml` |
+
+Volgorde van registratie: foutafhandeling → request-context → security → rate limit →
+databank → routes. Logs zijn JSON (pino) met `reqId`; e-mail, telefoon, namen, straat, notities,
+`authorization`, cookies en wachtwoorden worden geredigeerd. Elke aanvraag logt
+`booking.created` met referentie en status, nooit met persoonsgegevens.
+
+### 12.2 Verzoekverwerking
+
+1. Fastify parseert alleen JSON (32 kB); een ander content-type geeft `415`.
+2. Zod valideert (strict); daarna valideren de schema's van de website de contactvelden.
+3. De service laadt de catalogus uit PostgreSQL (`loadCatalog`) en rekent met
+   `packages/domain`. De server vertrouwt nooit een totaal van de client: `expectedTotalCents`
+   wordt alleen vergeleken (`409 PRICE_CHANGED` bij een verschil, niets opgeslagen).
+4. Opslag in één transactie: advisory lock op de vingerafdruk, idempotency-replay
+   (vingerafdruk **en** de overige snapshotvelden moeten gelijk zijn), duplicaatcheck van 10
+   minuten, aanvraag + items + statusevent. Een fout rolt alles terug.
+5. Ontbrekende duur blokkeert een aanvraag niet: `NULL`, geen standaardwaarde, geen tijdslot.
+
+### 12.3 Auth-voorbereiding (F3)
+
+Elke request krijgt `request.principal = {kind: "guest"}`. `submitBookingRequest` neemt een
+`customerId` alleen uit een principal van het type `customer`; de body kan er geen bevatten
+(strict schema). F3 vult de principal met een Clerk-verificatie in een `onRequest`-hook en
+registreert `/api/v1/me/*` en `/api/v1/admin/*` elk achter een guard op het hele prefix. Tot dan
+bestaan die paden niet (`404`).
+
+### 12.4 Docker
+
+`deploy/api.Dockerfile` (node 22.18 alpine) installeert alleen productie-dependencies met
+`npm ci --omit=dev` en kopieert `backend/src`, `backend/drizzle`, `packages/domain/src` en de
+drie gedeelde validatiebestanden uit `src/lib`. Geen build, geen `.env`, gebruiker `node`. In
+Compose: `read_only`, `tmpfs /tmp`, `cap_drop: ALL`, `no-new-privileges`, healthcheck op
+`/health/ready`, alleen op het netwerk `internal`, **geen** hostpoort in `compose.yaml`
+(lokaal `127.0.0.1:3101` via `compose.local.yaml`). De wachtwoorden komen uit `deploy/.env`.
+Migraties draaien apart: `docker compose -f deploy/compose.yaml run --rm migrate`.
+
+### 12.5 Bewust niet gebouwd
+
+Clerk en klantlogin, admin-API, koppeling van portaal en adminpaneel, e-mail, betalingen,
+beschikbaarheidskalender, de route `/api/*` in de bestaande Caddy en elke productie-deploy.
+De website gebruikt de API nog niet (de wizard blijft demo-state tot een volgende fase).
+Rate limits zijn in-memory (één API-proces); de daglimiet uit het ontwerp ontbreekt nog.
