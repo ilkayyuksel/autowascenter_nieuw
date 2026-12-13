@@ -1,9 +1,13 @@
-import hero from '@/assets/hero.asset.json';
-import detail from '@/assets/detail.asset.json';
-import wash from '@/assets/wash.asset.json';
-import interior from '@/assets/interior.asset.json';
-import coating from '@/assets/coating.asset.json';
-export const media = { hero: hero.url, detail: detail.url, wash: wash.url, interior: interior.url, coating: coating.url };
+// Self-hosted WebP copies of the original Lovable uploads (src/assets/*.asset.json), served from
+// public/media. The short hash (first 8 hex of the file's SHA-256) lets them be cached as
+// immutable (nitro.config.ts): replacing an image means a new file name, never overwriting one.
+export const media = {
+  hero: '/media/autowas-hero.9b04a305.webp',
+  detail: '/media/autowas-detail.e738b2da.webp',
+  wash: '/media/autowas-wash.8e85e69d.webp',
+  interior: '/media/autowas-interior.c58bb57f.webp',
+  coating: '/media/autowas-coating.768b8208.webp',
+};
 export const formulas = [
  {name:'Exterieur',subtitle:'Een verzorgde buitenkant.',items:['Voorwas met inwerktijd','Handwas met shampoo','Velgen met aparte spons','Deurstijlen gereinigd','Wax en met de hand gedroogd','Banden geblonken']},
  {name:'Compleet',subtitle:'Binnen en buiten verzorgd.',items:['Alles van Exterieur','Stofzuigen, ook de koffer','Zetels, panelen en dashboard','Ruiten binnenzijde en B-stijlen','Matten uitgeblazen en gewassen']},

@@ -1,0 +1,77 @@
+# New Autowascenter stack. Runs NEXT TO the existing production stack on the same VPS and must
+# never collide with it, so every identity is namespaced by the project name below:
+#   containers  autowascenter-new-<service>-1
+#   networks    autowascenter-new_internal
+#   images      autowascenter-new-<service>:local
+# The existing production project is called `autowascenter`; nothing here refers to its
+# containers, volumes or networks.
+#
+# This base file publishes NO host ports and joins NO external network. Use an overlay:
+#   local test on your PC:  docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up -d --build
+#   behind existing Caddy:  docker compose -f deploy/compose.yaml -f deploy/compose.ingress.yaml up -d
+#                           (later phase, only after the server inventory and explicit approval)
+# See deploy/README.md.
+#
+# Requires Docker Compose V2 (`docker compose`). Never run `down -v` against a stack that holds
+# data: it deletes the named volumes.
+name: autowascenter-new
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+networks:
+  # Private network of this project only. The database (later) lives here and nowhere else.
+  internal:
+    driver: bridge
+
+# Volumes are declared together with the services that use them (later phases), e.g.
+#   postgres_data, uploads_data, backup_data
+# Compose prefixes them with the project name (autowascenter-new_postgres_data), so they can
+# never be the existing production volumes.
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: autowascenter-new-web:local
+    restart: unless-stopped
+    <<: *hardening
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+    # No ports here: reachable only on the project network (and, with the ingress overlay,
+    # from the existing Caddy).
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/robots.txt').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - internal
+    logging: *default-logging
+
+  # Later phases (not part of F1), each on `internal` only, hardened like `web`:
+  #   api       Fastify API; /api/* behind the existing Caddy; no host port
+  #   postgres  postgres:18.6-alpine; volume autowascenter-new_postgres_data; NEVER a host port
+  #   backup    pg_dump to autowascenter-new_backup_data

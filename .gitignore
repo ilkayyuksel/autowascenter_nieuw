@@ -20,6 +20,13 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Secrets and server output (never committed)
+.env
+.env.*
+!.env.example
+deploy/.env
+inventory*.txt
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -53,3 +53,10 @@ use the editor.
 - Keep carwash formulas in `components/autowas/formulas.tsx`; shared homepage and carwash presentation prevents circular imports.
 - Keep the categorized detailing price board in `components/autowas/detail-prices.tsx` and homepage showcase sections in `showcase.tsx`; both read prices from `booking.ts` only.
 - Treatment durations live in `serviceDurations` in `booking.ts` (minutes per service, vehicle and optional location) and stay empty until the owner supplies them; missing duration must block any confirmed-appointment claim. Admin-only duration, zone and enquiry interfaces sit in `components/autowas/admin-management.tsx`; the booking draft is kept in sessionStorage only so it survives a future Clerk redirect.
+
+- Serve site images from `public/media/` with a content hash in the file name and reference them from `media` in `src/lib/autowas.ts`; Lovable `/__l5e/` asset paths do not exist on the self-hosted server.
+- Build the self-hosted image with `NITRO_PRESET=node-server` (`deploy/web.Dockerfile`) and leave the target in `vite.config.ts` to the Lovable config; Lovable builds and the VPS build then share one configuration.
+- Keep `nitro.config.ts` limited to response headers; it applies to every build target.
+- Keep the self-hosted stack under Compose project `autowascenter-new` in `deploy/`, without host ports in `compose.yaml`; it must never collide with the existing `autowascenter` production stack or start a second Caddy.
+- Treat a missing treatment duration as not configured, never as a default value; see `docs/ARCHITECTURE.md`.
+- Use Clerk via `ClerkProvider` without a global `clerkMiddleware()` when authentication is added; public pages must render without a Clerk secret.

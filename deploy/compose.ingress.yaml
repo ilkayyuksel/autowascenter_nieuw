@@ -1,0 +1,25 @@
+# Overlay for the VPS (LATER PHASE — not used in F1): attaches `web` to the Docker network that
+# the EXISTING Caddy container is on, so that Caddy can proxy to it by its service alias.
+# No host ports are published; Caddy stays the only public entry point.
+#
+# CADDY_NETWORK must be the real network name taken from ops/server-inventory-readonly.sh
+# output (section "container mounts and networks", line `networks:` of the caddy container).
+# It is deliberately not guessed here; Compose refuses to start while it is unset.
+#
+#   CADDY_NETWORK=<name from inventory> docker compose -f deploy/compose.yaml -f deploy/compose.ingress.yaml config
+#
+# Joining that network also requires a Caddy route for the new site, which is a separate,
+# explicitly approved change to the existing Caddy configuration.
+networks:
+  caddy_ingress:
+    external: true
+    name: ${CADDY_NETWORK:?set CADDY_NETWORK to the existing Caddy network name from the server inventory}
+
+services:
+  web:
+    networks:
+      internal: {}
+      caddy_ingress:
+        # A unique alias, so a Caddy upstream can never accidentally hit the old `web` service.
+        aliases:
+          - autowascenter-new-web

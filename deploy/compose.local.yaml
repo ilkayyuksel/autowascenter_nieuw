@@ -1,0 +1,12 @@
+# Overlay for a LOCAL test on a development PC only. Do not use on the VPS.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up -d --build
+#   open http://127.0.0.1:3100
+#   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml down
+#
+# The port is bound to 127.0.0.1, so the site is reachable from this PC only, never from the
+# network. No DNS, Caddy or certificate is involved.
+services:
+  web:
+    ports:
+      - "127.0.0.1:3100:3000"

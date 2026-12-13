@@ -1,0 +1,18 @@
+# Keep the Docker build context small and free of secrets.
+node_modules
+.output
+.nitro
+.tanstack
+.wrangler
+.vinxi
+dist
+dist-ssr
+.git
+.lovable
+.env
+.env.*
+*.log
+coverage
+deploy/.env
+ops
+docs
