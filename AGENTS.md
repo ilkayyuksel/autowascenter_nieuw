@@ -1,0 +1,55 @@
+<!-- LOVABLE:BEGIN -->
+> [!IMPORTANT]
+> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
+> published git history — force pushing, or rebasing/amending/squashing commits
+> that are already pushed — as it rewrites history on Lovable's side and the
+> user will likely lose their project history.
+>
+> Commits you push to the connected branch sync back to Lovable and show up in
+> the editor, so keep the branch in a working state.
+
+## What Lovable manages
+
+Rules outside this block are the project's own. Change the pieces below in
+Lovable, not by hand. With the [Lovable MCP](https://mcp.lovable.dev)
+connected, `send_message` asks Lovable to do it; otherwise ask the user to
+use the editor.
+
+- **Database.** Do not add or edit `supabase/migrations/` or `drizzle/`.
+  Ask Lovable to change the schema.
+- **Generated files.** Do not edit a file whose header says it is automatically
+  generated.
+- **AI gateway.** Keep model calls on Lovable's gateway, and keep
+  `LOVABLE_API_KEY` out of browser code.
+- **Connectors.** Lovable provides native connectors. `list_connectors` shows
+  which are enabled; `get_connector_setup_url` only returns the dashboard link. When a
+  connector is enabled, calls go through the connector gateway and need
+  `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
+  own key and store it in Secrets.
+- **Secrets.** Lovable manages them. Do not put secret values in the repo.
+<!-- LOVABLE:END -->
+
+## Project architecture
+- Use TanStack file routes for Autowascenter pages and shared React presentation modules in `src/components/autowas`; keeps page composition and navigation independently maintainable.
+- Keep site service rules and SEO in `src/lib/autowas.ts`, and booking catalog, quote calculations, mock zones and combination rules in `src/lib/booking.ts`; pure shared logic keeps UI and tests consistent.
+- Keep this phase frontend-only with ephemeral demo state, no authentication, persistence or payments; external production integrations are intentionally deferred.
+- Define the automotive palette and responsive composition in semantic CSS tokens in `src/styles.css`; avoids divergent page styling.
+- Mark example offers, generated imagery and demo account/admin interactions visibly; no simulated content should be mistaken for live business data.
+
+- Keep the compact wizard in `src/components/autowas/booking.tsx` with controlled ephemeral draft state and an inline mock login dialog; back navigation and simulated authentication preserve the draft without pretending to persist real bookings.
+- Render the dedicated admin shell only on `/admin`, suppressing public navigation/footer without gating Outlet; operations workspace stays visually separate from the customer portal.
+- Keep portal mock records and owner-filter/cancellation/promotion/block helpers in `src/lib/portal.ts`, with customer and admin state separate; UI isolation is explicitly not real authorization.
+- Keep workspace tabs, reservation search/filter/sort and agenda view/date in optional route search params; navigation is shareable without resetting each workspace's ephemeral data.
+- Read uploaded gallery images only in event handlers with FileReader and keep previews in React state; the prototype never uploads or persists customer files.
+
+- Keep commercial demo validation in `src/lib/commercial.ts` and UI in `src/components/autowas/commercial.tsx`; explicit demo outcomes prevent simulated submissions from looking delivered.
+- Keep the fixed regional directory and unique copy in `src/lib/regions.ts` behind `/detailing/$stad`; unknown cities return not-found and unconfirmed zones return on-request, never zero.
+- Share detailing service prices with `src/lib/booking.ts` on regional pages; consistent tariffs avoid conflicting prices.
+- Keep the shared page intro in `src/components/autowas/page-intro.tsx`; avoids cyclic imports between public pages, commercial UI and regional pages.
+
+- Treat the uploaded price board as the pricing source in `autowas.ts` and `booking.ts`; do not invent scaling factors or round listed tariffs.
+- Centralize ephemeral portal fixtures in `portal.ts` and service presentation defaults in `service-content.ts`; one fixture source prevents divergent demo values.
+- Use shared schemas in `demo-validation.ts` for booking/profile/admin input; future API handlers must reuse validation server-side.
+- Keep carwash formulas in `components/autowas/formulas.tsx`; shared homepage and carwash presentation prevents circular imports.
+- Keep the categorized detailing price board in `components/autowas/detail-prices.tsx` and homepage showcase sections in `showcase.tsx`; both read prices from `booking.ts` only.
+- Treatment durations live in `serviceDurations` in `booking.ts` (minutes per service, vehicle and optional location) and stay empty until the owner supplies them; missing duration must block any confirmed-appointment claim. Admin-only duration, zone and enquiry interfaces sit in `components/autowas/admin-management.tsx`; the booking draft is kept in sessionStorage only so it survives a future Clerk redirect.
