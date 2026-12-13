@@ -1,5 +1,8 @@
 # Keep the Docker build context small and free of secrets.
 node_modules
+**/node_modules
+# The backend gets its own image in a later phase; the web image only needs packages/.
+backend
 .output
 .nitro
 .tanstack

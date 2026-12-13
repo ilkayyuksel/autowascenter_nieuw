@@ -340,7 +340,7 @@ Ze worden allemaal opgeslagen als `enquiries` met de status `new → in_progress
 | B11 | Bestemming offsite back-up (Contabo Object Storage, een andere provider of een NAS) | Keuze van de eigenaar |
 | B12 | Bewaartermijnen voor persoonsgegevens (enquiries 24 maanden, aanvragen 7 jaar) | Bevestigen met de boekhouder |
 | B13 | CAPTCHA (Turnstile) | Niet bij de start; alleen bij spam |
-| B14 | Zones op basis van postcode (geen afstandsberekening); "Tot 10 km" = postcode 9100 | **Ja**, zoals nu; de demo-instelling "Gratis kilometers" verdwijnt |
+| B14 | Zones op basis van configureerbare postcoderegels (geen afstandsberekening); de zone "Tot 10 km" krijgt nu postcode 9100 via een regel, zonder bewering dat 9100 binnen 10 km ligt | **Ja**, zoals nu; de demo-instelling "Gratis kilometers" verdwijnt |
 | B15 | Voorkeursdatum op een volledig geblokkeerde dag (vakantie): weigeren of toestaan met een waarschuwing? | Weigeren met een veldfout ("we zijn gesloten op …"); daarvoor geeft `/opening-hours` de gesloten dagen terug |
 | B16 | Bevestigen vereist een concrete eindprijs als de aanvraag "vanaf" of "op aanvraag" is | **Ja** (`final_price_cents`) |
 | B17 | Totale duur = som van de diensten (één team, na elkaar) | Ja; anders een duurmodel per pakket |

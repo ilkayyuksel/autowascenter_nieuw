@@ -1,7 +1,13 @@
-# Backendarchitectuur — Autowascenter (F2.1 ontwerp)
+# Backendarchitectuur — Autowascenter (F2.1 ontwerp, F2.2 deels geïmplementeerd)
 
-Status: **ontwerp, nog niet geïmplementeerd**. Er is in F2.1 geen code, dependency, container,
-databank of Clerk-configuratie toegevoegd. Dit document is het vertrekpunt voor F2.2 en verder.
+Status:
+
+- **F2.2 geïmplementeerd:** de gedeelde domeinlogica (`packages/domain`), PostgreSQL 18 in
+  Compose, het Drizzle-schema, de migraties, de catalogusseed en transactionele
+  repositoryfuncties voor boekingsaanvragen. Zie §11 voor wat er gebouwd is en waar het
+  afwijkt van het F2.1-ontwerp.
+- **Nog niet gebouwd:** de Fastify-API, Clerk, e-mail, betalingen, echte beschikbaarheid,
+  de koppeling frontend ↔ API en productiedeployment.
 
 Samenhangende documenten:
 
@@ -107,7 +113,7 @@ Nieuwe services in `deploy/compose.yaml`, in een latere fase en pas na goedkeuri
 | Service | Image | Netwerk | Volume | Hostpoort |
 |---|---|---|---|---|
 | `api` | `autowascenter-new-api:local` (`deploy/api.Dockerfile`, Node 22, non-root, read-only) | `internal` (+ ingress-overlay) | `uploads_data` (galerij) | geen |
-| `postgres` | `postgres:18.6-alpine` (zoals al genoteerd in `compose.yaml`) | `internal` | `postgres_data` | **nooit** |
+| `postgres` | `postgres:18.6-alpine` · **in F2.2 toegevoegd** (§11) | `internal` | `postgres_data` | **nooit** (lokaal alleen `127.0.0.1:55432` via `compose.local.yaml`) |
 | `backup` | `postgres:18.6-alpine` + script | `internal` | `backup_data` | geen |
 
 - **Namen:** databank `autowascenter_new`, rollen `aw_new_migrator` (DDL) en `aw_new_app`
@@ -133,20 +139,21 @@ Frontend en backend blijven in één repository, maar logisch gescheiden.
 ```
 repo_autowascenter_nieuw/
 ├─ src/                         TanStack Start-frontend (Lovable beheert dit deel)
-│  ├─ domain/                   NIEUW · pure TypeScript, geen React/DOM/Node-API's
-│  │  ├─ catalog.ts             types: VehicleCategory, Service, Offer, Zone, Settings
-│  │  ├─ pricing.ts             quote(): de ene prijsberekening (cent, incl. btw)
-│  │  ├─ rules.ts               selectionBlock/allowedSelection/serviceErrors
-│  │  ├─ zones.ts               resolveZone(postcode, rules)
-│  │  ├─ duration.ts            resolveDuration(), totalDuration()
-│  │  ├─ booking-status.ts      statussen + toegestane overgangen
-│  │  └─ schemas.ts             Zod-schema's voor requests (client én server)
-│  ├─ lib/api-client.ts         NIEUW · fetch-wrapper (zie §6)
-│  ├─ lib/booking.ts …          bestaande code; wordt geleidelijk een dunne laag op domain/
+│  ├─ lib/api-client.ts         LATER · fetch-wrapper (zie §6)
+│  ├─ lib/booking.ts            F2.2 · dunne adapter op packages/domain (euro's, Nederlandse labels)
 │  └─ server.ts, start.ts       bestaande TanStack Start-entry's (niet aanraken)
-├─ backend/                     NIEUW · Fastify-API, eigen package.json en lockfile
-│  ├─ package.json              fastify, @fastify/*, drizzle-orm, pg, @clerk/backend, zod, pino
-│  ├─ tsconfig.json             includes: src/**, ../src/domain/**
+├─ packages/domain/src/         F2.2 · pure TypeScript, geen React/DOM/Node-API's, geen dependencies
+│  ├─ catalog.ts                types + catalogProblems() (integriteitscontrole van een catalogus)
+│  ├─ initial-catalog.ts        de huidige prijslijst in cent incl. btw: 112 offers, zones, regels
+│  ├─ pricing.ts                quote(): de ene prijsberekening
+│  ├─ rules.ts                  selectionBlock / allowedSelection / toggleSelection / selectionViolations
+│  ├─ zones.ts                  resolveZone(): postcoderegels, laagste prioriteit, smalste bereik
+│  ├─ durations.ts              resolveDuration() (4 rangen), totalDuration()
+│  ├─ booking-status.ts         statussen + toegestane overgangen per actor
+│  └─ schedule.ts               werkuren/blokkades voor voorkeursdata, bevestigingsvoorwaarden
+├─ backend/                     F2.2 · eigen package.json en package-lock.json (npm)
+│  ├─ package.json              drizzle-orm, pg, zod (later: fastify, @clerk/backend, pino)
+│  ├─ tsconfig.json             includes: src/**, test/**, ../packages/domain/src/**
 │  ├─ drizzle.config.ts
 │  ├─ drizzle/                  gegenereerde + handgeschreven SQL-migraties
 │  ├─ src/
@@ -166,7 +173,7 @@ repo_autowascenter_nieuw/
 │  │  │                         zones.ts, settings.ts, schedule.ts, promotions.ts, gallery.ts, enquiries.ts, audit.ts
 │  │  ├─ errors/                app-error.ts, error-handler.ts
 │  │  └─ scripts/               migrate.ts, seed-catalog.ts, seed-dev.ts
-│  └─ test/                     integratietests met echte PostgreSQL (Testcontainers of compose-testdb)
+│  └─ test/                     node --test; integratietests met echte PostgreSQL (tijdelijke databank)
 └─ deploy/api.Dockerfile        NIEUW (latere fase)
 ```
 
@@ -182,9 +189,10 @@ repo_autowascenter_nieuw/
    de frontendbundel.
 4. Tailwind scant `@source "../src"`. Backendcode valt daar buiten.
 
-**Gedeelde domeinlogica (`src/domain/`):** de regels uit `booking.ts` en `booking-request.ts`
-verhuizen naar pure functies. Die functies krijgen een **catalogussnapshot** als argument in
-plaats van hardgecodeerde constanten.
+**Gedeelde domeinlogica (`packages/domain/`, F2.2):** de regels uit `booking.ts` zijn
+verhuisd naar pure functies. Die functies krijgen een **catalogussnapshot** als argument in
+plaats van hardgecodeerde constanten. Ze staan in `packages/domain` en niet in `src/domain`
+(afwijking, zie §11).
 
 - **Backend:** bouwt de snapshot uit PostgreSQL en roept dezelfde `quote()` aan.
 - **Frontend:** haalt dezelfde snapshot op via `GET /api/v1/catalog` en toont de indicatie.
@@ -264,7 +272,9 @@ export async function api<T>(path: string, init: RequestInit & { token?: string 
 | `NODE_ENV` | ja | `production` verbiedt `CORS_ORIGIN=*` en dev-seeds |
 | `HOST` / `PORT` | ja | `0.0.0.0` / `3001` in de container |
 | `DATABASE_URL` | ja | rol `aw_new_app` |
-| `DATABASE_MIGRATOR_URL` | alleen migratiescript | rol `aw_new_migrator` |
+| `DATABASE_MIGRATOR_URL` | alleen migratie en seed | rol `aw_new_migrator` (F2.2) |
+| `DB_APP_ROLE` | nee | F2.2 · na het migreren krijgt deze rol DML-rechten op schema `app` (`aw_new_app`) |
+| `TEST_ADMIN_DATABASE_URL` | alleen tests | F2.2 · superuser op de lokale maintenance-databank; tests maken en verwijderen `aw_test_<random>` |
 | `CLERK_JWT_KEY` | ja (zodra auth actief) | PEM-publieke sleutel voor verificatie zonder netwerk |
 | `CLERK_SECRET_KEY` | ja (zodra auth actief) | alleen om profielgegevens op te halen via de Backend API |
 | `CLERK_AUTHORIZED_PARTIES` | ja | bv. `https://autowascenter.be`; controle van de `azp`-claim |
@@ -290,8 +300,7 @@ wordt nooit gelogd.
 
 | Fase | Inhoud | Raakt productie? |
 |---|---|---|
-| F2.2 | `src/domain/` extraheren uit `booking.ts` (zonder gedragswijziging, tests groen) | nee |
-| F2.3 | `backend/` skelet, Drizzle-schema, migraties, catalogusseed, lokale compose-postgres | nee (lokaal) |
+| F2.2 ✔ | `packages/domain` uit `booking.ts` (zonder gedragswijziging) + `backend/` met Drizzle-schema, migraties, catalogusseed, repository's en lokale compose-postgres | nee (lokaal) |
 | F2.4 | Publieke read-endpoints + `POST /quotes` + `POST /booking-requests` + integratietests | nee |
 | F2.5 | Clerk in frontend en backend, `/me/*` | nee |
 | F2.6 | Admin-endpoints + adminpaneel op de API (prijzen, duren, zones, aanvragen) | nee |
@@ -309,4 +318,56 @@ Volledige lijst met advies: `docs/BOOKING_DOMAIN_RULES.md` §12. Kort:
    (advies: ja, uitbreidbaar per resource).
 6. Annuleringsregel voor bevestigde afspraken.
 7. Eén `enquiries`-tabel voor contact, offerte en cadeaubon.
-8. Postcodezones blijven postcodegebaseerd; "Tot 10 km" is in de praktijk postcode 9100.
+8. Postcodezones blijven postcodegebaseerd. De zone "Tot 10 km" draagt de naam van het
+   prijsbord, maar wordt toegekend via een configureerbare postcoderegel (nu: 9100). Dat is
+   geen bewering dat 9100 binnen een straal van 10 km ligt; er is geen afstandsberekening.
+
+## 11. Implementatie F2.2
+
+### 11.1 Wat er gebouwd is
+
+| Onderdeel | Locatie |
+|---|---|
+| Gedeelde domeinlogica en initiële catalogus | `packages/domain/src/` |
+| Frontendadapter (zelfde exports, zelfde gedrag) | `src/lib/booking.ts`; `src/lib/regions.ts` leidt de zone af uit de postcoderegels |
+| Backendproject (npm, Node 22 type stripping, geen build) | `backend/` |
+| Drizzle-schema (23 tabellen in schema `app`) | `backend/src/db/schema/` |
+| Migraties | `backend/drizzle/0000_initial_schema.sql`, `0001_integrity.sql` |
+| Migratie- en grantscript | `backend/src/db/migrate.ts`, `backend/src/scripts/migrate.ts` |
+| Idempotente catalogusseed | `backend/src/db/seed-catalog.ts`, `backend/src/scripts/seed.ts` |
+| Transactionele repository's | `backend/src/repositories/catalog.ts`, `booking-requests.ts` |
+| Postgres-service, rollen-init, lokale poort | `deploy/compose.yaml`, `deploy/postgres/init/01-roles.sh`, `deploy/compose.local.yaml`, `deploy/.env.example` |
+
+`booking-requests.ts` biedt `createBookingRequest`, `transitionBookingRequest`,
+`recordFinalPrice`, `scheduleAndConfirm` en `getBookingRequest`. Elke functie draait in één
+PostgreSQL-transactie met rijvergrendeling (`SELECT … FOR UPDATE`), een versiecontrole en een
+statusevent. Er zijn nog geen HTTP-endpoints; die komen in F2.4 en roepen deze functies aan.
+
+### 11.2 Eén implementatie van de regels
+
+| Regel | Enige implementatie | Gebruikt door |
+|---|---|---|
+| Prijsberekening (cent, incl. btw, exact/vanaf/op aanvraag) | `quote()` in `pricing.ts` | website (`bookingQuote`, `quoteFor`, `priceFor`), backend (`createBookingRequest`) |
+| Toegestane combinaties | `rules.ts` | website (`selectionBlock`, `allowedSelection`, `toggleService`, `serviceErrors`), backend |
+| Minimumbedrag op locatie | `Catalog.onSiteMinimumCents` + `quote()` | website, backend (uit `business_settings`) |
+| Verplaatsingszones | `resolveZone()` in `zones.ts` | website (`suggestZone`, regiopagina's), backend (uit `postcode_zone_rules`) |
+| Behandelingsduur | `resolveDuration()` / `totalDuration()` in `durations.ts` | website (`durationFor`), backend (snapshot en bevestiging) |
+| Statusovergangen | `canTransition()` in `booking-status.ts` | backend |
+
+De website rekent nog met de vaste `initialCatalog`; de backend leest dezelfde vorm uit
+PostgreSQL. De frontend gebruikt de API pas in een latere fase. Een tijdelijke
+vergelijkingstest bevestigde vóór de commit dat de adapter voor elke prijs, zone (0000–9999),
+offerte, combinatieregel en duur hetzelfde resultaat geeft als de vorige `booking.ts`.
+
+### 11.3 Afwijkingen van het F2.1-ontwerp
+
+| Ontwerp | F2.2 | Reden |
+|---|---|---|
+| `src/domain/` | `packages/domain/src/` | `src/` is het door Lovable beheerde frontenddeel; een aparte map houdt de pure regels los van Vite-aliassen en laat Node de bestanden rechtstreeks laden met type stripping. Het web-image kopieert `packages/` mee |
+| `schemas.ts` met Zod in het domein | geen Zod in `packages/domain` | het domein blijft zonder dependencies. De backend hergebruikt `bookingCustomerSchema` uit `src/lib/demo-validation.ts` (AGENTS.md) |
+| Fastify-skelet in `backend/` | nog niet | de opdracht van F2.2 sluit endpoints uit |
+| `deploy/postgres/init/01-roles.sql` | `01-roles.sh` | wachtwoorden komen uit omgevingsvariabelen; een `.sql`-bestand kan die niet lezen |
+| Integratietests met Testcontainers of compose-testdb | lokale compose-postgres; per testbestand een tijdelijke databank | geen extra dependency; de echte databank wordt nooit door tests aangeraakt |
+| `backend/drizzle/` | idem | let op: de Lovable-regel over `drizzle/` geldt voor de map in de root, niet voor `backend/drizzle/` |
+
+De afwijkingen in het datamodel staan in `docs/DATABASE_DESIGN.md` §11.

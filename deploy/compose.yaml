@@ -32,14 +32,14 @@ x-hardening: &hardening
     - no-new-privileges:true
 
 networks:
-  # Private network of this project only. The database (later) lives here and nowhere else.
+  # Private network of this project only. The database lives here and nowhere else.
   internal:
     driver: bridge
 
-# Volumes are declared together with the services that use them (later phases), e.g.
-#   postgres_data, uploads_data, backup_data
-# Compose prefixes them with the project name (autowascenter-new_postgres_data), so they can
-# never be the existing production volumes.
+# Compose prefixes volumes with the project name (autowascenter-new_postgres_data), so they can
+# never be the existing production volumes. Later phases add uploads_data and backup_data.
+volumes:
+  postgres_data:
 
 services:
   web:
@@ -71,7 +71,44 @@ services:
       - internal
     logging: *default-logging
 
-  # Later phases (not part of F1), each on `internal` only, hardened like `web`:
+  # PostgreSQL 18 for the new stack (F2.2). Never a host port in this file: only services on
+  # `internal` reach it. Secrets come from deploy/.env (not in Git, see deploy/.env.example);
+  # without them the container refuses to initialise. The init script creates the
+  # least-privilege roles aw_new_migrator (DDL) and aw_new_app (DML only).
+  postgres:
+    image: postgres:18.6-alpine
+    restart: unless-stopped
+    # Runs as the image's postgres user (uid 70), so no capabilities are needed.
+    user: postgres
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_DB: autowascenter_new
+      POSTGRES_USER: aw_new_owner
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/18/docker.
+      - postgres_data:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "aw_new_owner", "-d", "autowascenter_new"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks:
+      - internal
+    logging: *default-logging
+
+  # Later phases, each on `internal` only, hardened like `web`:
   #   api       Fastify API; /api/* behind the existing Caddy; no host port
-  #   postgres  postgres:18.6-alpine; volume autowascenter-new_postgres_data; NEVER a host port
   #   backup    pg_dump to autowascenter-new_backup_data

@@ -4,9 +4,16 @@
 #   open http://127.0.0.1:3100
 #   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml down
 #
-# The port is bound to 127.0.0.1, so the site is reachable from this PC only, never from the
-# network. No DNS, Caddy or certificate is involved.
+# The ports are bound to 127.0.0.1, so the site and the database are reachable from this PC
+# only, never from the network. No DNS, Caddy or certificate is involved.
+#
+# Database only (backend development):
+#   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up -d postgres
+#   psql "postgres://aw_new_migrator:<password>@127.0.0.1:55432/autowascenter_new"
 services:
   web:
     ports:
       - "127.0.0.1:3100:3000"
+  postgres:
+    ports:
+      - "127.0.0.1:55432:5432"

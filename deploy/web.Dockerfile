@@ -19,6 +19,8 @@ RUN bun install --frozen-lockfile
 COPY tsconfig.json vite.config.ts nitro.config.ts components.json ./
 COPY public ./public
 COPY src ./src
+# Shared booking domain (prices, rules, zones, durations) imported by src/lib/booking.ts.
+COPY packages ./packages
 
 # Outside a Lovable build, NITRO_PRESET overrides the Cloudflare default of
 # @lovable.dev/vite-tanstack-config, so vite.config.ts stays untouched.

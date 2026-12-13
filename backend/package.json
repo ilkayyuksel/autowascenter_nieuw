@@ -1,0 +1,29 @@
+{
+  "name": "@autowascenter/backend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Autowascenter backend: PostgreSQL schema, migrations and seed (F2.2). No HTTP server yet.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "db:migrate": "node --env-file-if-exists=.env src/scripts/migrate.ts",
+    "db:seed": "node --env-file-if-exists=.env src/scripts/seed.ts",
+    "test": "node --env-file-if-exists=.env --test --test-concurrency=1 \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
+    "typescript": "5.9.3"
+  }
+}

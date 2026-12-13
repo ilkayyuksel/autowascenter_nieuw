@@ -1,7 +1,8 @@
-# Databaseontwerp — Autowascenter (F2.1 ontwerp)
+# Databaseontwerp — Autowascenter (F2.1 ontwerp, F2.2 geïmplementeerd)
 
-Status: **ontwerp**. Er is in F2.1 geen databank aangemaakt, geen container gestart en geen
-migratie uitgevoerd.
+Status: **geïmplementeerd in F2.2** (lokaal getest; nog niet in productie). §1–§10 zijn het
+F2.1-ontwerp. **§11 beschrijft wat er werkelijk gebouwd is**, met de afwijkingen, en gaat voor
+bij een verschil. Enums en tabellen staan in schema `app`.
 
 Doel-DBMS: PostgreSQL 18 (`postgres:18.6-alpine`, zoals genoteerd in `deploy/compose.yaml`).
 ORM: Drizzle (`drizzle-orm` + `drizzle-kit`, alleen in `backend/`).
@@ -580,7 +581,7 @@ Voor één dienst `s`, voertuig `v` en locatie `l` geldt **de eerste rij die bes
 1. In `deploy/compose.yaml`: service `postgres` met `POSTGRES_DB=autowascenter_new`,
    `POSTGRES_USER=aw_new_owner` en een wachtwoord uit `deploy/.env`. Volume `postgres_data`,
    netwerk `internal`, **geen** `ports`.
-2. Een init-script in `deploy/postgres/init/01-roles.sql` (read-only gemount) maakt:
+2. Een init-script in `deploy/postgres/init/01-roles.sh` (read-only gemount) maakt:
    - `aw_new_migrator`: eigenaar van het schema `app`, mag DDL;
    - `aw_new_app`: alleen `SELECT/INSERT/UPDATE/DELETE` op de tabellen en `USAGE` op de
      sequences. Geen DDL en geen `TRUNCATE`.
@@ -598,8 +599,10 @@ De bestaande productiedatabank en -data worden nergens gebruikt of gekopieerd.
 | `seed-catalog.ts` | `vehicle_categories`, `service_categories`, `services`, `service_offers` (112), `travel_zones`, `postcode_zone_rules`, `business_settings`, `opening_hours` | na de eerste migratie; daarna alleen bewust | ja, **idempotent** (upsert op `slug` en natuurlijke sleutels) |
 | `seed-dev.ts` | fictieve klanten, aanvragen en enquiries met `example.be`-adressen | lokaal en in tests | **weigert** als `NODE_ENV=production` |
 
-- **Bron van de catalogusseed:** de huidige `src/lib/booking.ts` (via `src/domain/`), zodat
-  de seed bewijsbaar gelijk is aan de site. Een test vergelijkt seed en code.
+- **Bron van de catalogusseed:** `packages/domain/src/initial-catalog.ts`, dezelfde module
+  waaruit `src/lib/booking.ts` de site rekent, zodat de seed bewijsbaar gelijk is aan de site.
+  Een test vergelijkt seed en code. `seed-dev.ts` is nog niet gebouwd; tests maken hun eigen
+  fictieve data met `example.be`-adressen.
 - **`service_durations` wordt nooit geseed.** De tabel blijft leeg tot de eigenaar duren
   instelt.
 - **Geen persoonsgegevens:** `seed-catalog.ts` bevat geen klantdata. Dev-data gebruikt
@@ -627,10 +630,177 @@ De bestaande productiedatabank en -data worden nergens gebruikt of gekopieerd.
 | Wat | `pg_dump -Fc autowascenter_new` + tar van `uploads_data` |
 | Hoe vaak | dagelijks 03:30 (`backup`-container met een cron-loop) + manueel vóór elke migratie |
 | Bewaren | 14 dagelijkse, 8 wekelijkse, 6 maandelijkse in `autowascenter-new_backup_data` |
-| Offsite | kopie naar externe opslag (beslissing B11: de bestemming kiest de eigenaar), versleuteld met `age` of `gpg` |
+| Offsite | **Open beslissing (B11):** de bestemming en de bewaartermijnen kiest de eigenaar. Versleuteld met `age` of `gpg` |
 | Herstel | `pg_restore --clean --if-exists -d autowascenter_new` door de migrator-rol, met de API gestopt |
 | Bewijs | maandelijkse en per-migratie hersteltest naar een tijdelijke databank `autowascenter_new_restoretest`, met een controle van de rijtellingen |
-| Retentie persoonsgegevens | `enquiries` > 24 maanden en `booking_requests` met afgesloten status > 7 jaar worden geanonimiseerd (fiscale termijn; bevestigen met de boekhouder, B12) |
+| Retentie persoonsgegevens | **Open beslissing (B12).** Bewaartermijnen worden nog vastgelegd met de eigenaar en de boekhouder. Tot dan worden klantgegevens **nooit automatisch** verwijderd of geanonimiseerd; `anonymized_at` bestaat alleen voor een handmatig AVG-verzoek |
 
 Een back-up geldt pas als bewezen wanneer een herstel getest is (zelfde principe als de oude
 `docs/BACKUP-RESTORE.md`).
+
+## 11. Implementatie F2.2
+
+### 11.1 Tabellen en relaties (23 tabellen in schema `app`)
+
+| Domein | Tabel | Verwijst naar (ON DELETE) |
+|---|---|---|
+| Personen | `customers` | — |
+| | `customer_vehicles` | customers (CASCADE), vehicle_categories (RESTRICT) |
+| | `staff_members` | — |
+| Catalogus | `vehicle_categories`, `service_categories` | — |
+| | `services` | service_categories (RESTRICT) |
+| | `service_offers` | services (CASCADE), vehicle_categories (CASCADE), staff_members via `updated_by` (SET NULL) |
+| | `service_durations` | services (CASCADE), vehicle_categories (CASCADE, NULL = alle), staff_members (SET NULL) |
+| Zones | `travel_zones` | — |
+| | `postcode_zone_rules` | travel_zones (RESTRICT) |
+| Instellingen | `business_settings` | staff_members (SET NULL) |
+| | `opening_hours`, `detailing_work_hours` | — |
+| | `blocked_periods` | staff_members (SET NULL) |
+| Boekingen | `booking_requests` | customers (RESTRICT), travel_zones (RESTRICT), vehicle_categories (RESTRICT), customer_vehicles (SET NULL) |
+| | `booking_request_items` | booking_requests (CASCADE), services (RESTRICT) |
+| | `booking_status_events` | booking_requests (CASCADE), customers (RESTRICT), staff_members (RESTRICT) |
+| | `idempotency_keys` | — |
+| Overig | `enquiries` | customers (SET NULL), staff_members via `handled_by` (SET NULL) |
+| | `promotions` | staff_members (SET NULL) |
+| | `promotion_services` | promotions (CASCADE), services (RESTRICT); PK (promotion_id, service_id) |
+| | `gallery_items` | — |
+| | `audit_log` | staff_members (RESTRICT) |
+
+Belangrijkste constraints (namen zoals in de databank):
+
+| Constraint | Regel |
+|---|---|
+| `service_offers_service_vehicle_location_unique` | één prijs per dienst × voertuig × locatie |
+| `service_offers_amount_matches_kind`, `…_amount_nonnegative` | `on_request` ⇔ `amount_cents IS NULL`; nooit negatief; kolom `integer` (geen float) |
+| `service_durations_scope_unique` | `UNIQUE NULLS NOT DISTINCT (service_id, vehicle_category_id, location)` |
+| `service_durations_minutes_range` | 1..1440, `NOT NULL`; geen default |
+| `postcode_zone_rules_range_priority_unique` | één regel per bereik en prioriteit (natuurlijke sleutel voor de seed) |
+| `booking_requests_total_matches_kind` | `on_request` ⇔ `total_cents IS NULL` |
+| `booking_requests_on_site_address` | op locatie: postcode, zone, zonenaam en minimum-snapshot verplicht |
+| `booking_requests_detailcenter_no_travel` | in het Detailcenter is de verplaatsing altijd 0 |
+| `booking_requests_schedule_pair`, `…_schedule_only_when_planned` | start en einde samen; einde na start; een tijdvak alleen bij `confirmed`, `completed` of `cancelled` |
+| `booking_requests_confirmed_complete` | `confirmed`/`completed` vereist tijdvak, totale duur, `final_price_cents` **en** `customer_agreed_at` |
+| `booking_requests_no_overlap` | `EXCLUDE USING gist (tstzrange(start, einde, '[)') WITH &&) WHERE status IN ('confirmed','completed')` |
+| `booking_status_events_staff_actor`, `…_customer_actor` | een staff- of klantevent noemt altijd wie het was |
+| triggers `*_append_only` | `booking_status_events` (geen UPDATE) en `audit_log` (geen UPDATE/DELETE) |
+| triggers `*_set_updated_at` | `updated_at` wordt door de databank gezet, op alle 17 tabellen met die kolom |
+
+### 11.2 Afwijkingen van het ontwerp (§1–§10)
+
+| Ontwerp | Geïmplementeerd | Reden |
+|---|---|---|
+| Geen tabel voor detailingwerkuren (B6 open) | **`detailing_work_hours`**, zelfde vorm als `opening_hours`, leeg geseed | goedgekeurde beslissing: werkuren apart configureerbaar. Een weekdag zonder rij wordt niet gevalideerd; een rij met `closed = true` weigert voorkeursdata en inplannen op die dag. Volledige-dagblokkades sluiten een datum ook |
+| `final_price_cents` alleen verplicht bij `from`/`on_request` (B16) | **altijd verplicht** voor `confirmed`, samen met de nieuwe kolom **`customer_agreed_at`** (CHECK) | goedgekeurde beslissing: definitief alleen met concrete eindprijs én akkoord van de klant |
+| Klant annuleert `confirmed` volgens B7 | klant annuleert alleen `requested`/`under_review`/`accepted` | goedgekeurde beslissing; staff annuleert bevestigde afspraken |
+| `booking_request_items` zonder slug | extra kolom **`service_slug`** (snapshot) | duurresolutie bij bevestigen werkt op slugs, ook als een dienst later hernoemd wordt |
+| `postcode_zone_rules` zonder `active` | extra **`active`**, `version`, `updated_at` en UNIQUE (`postcode_from`, `postcode_to`, `priority`) | regels uitschakelen in plaats van verwijderen; natuurlijke sleutel voor een idempotente seed |
+| `extension btree_gist` (en eventueel `citext`) | **geen extensies** | de exclusie gebruikt alleen een range (`tstzrange`), die GiST zelf ondersteunt; e-mail wordt genormaliseerd opgeslagen (CHECK `email = lower(btrim(email))`) |
+| `booking_status_events` alleen via transacties | ook **append-only trigger** en geen UPDATE/DELETE-recht voor de app-rol | historiek is bewijs |
+| `blocked_periods.created_by` FK zonder actie | `ON DELETE SET NULL` | personeel kan later uit dienst gaan |
+| `enquiries.reference` uit sequence | `enquiry_reference_seq` aangemaakt, nog niet gebruikt | endpoints volgen later |
+| `gallery_items.category`/`kind` | tekst met CHECK in plaats van enum | de admin kan later categorieën toevoegen zonder enummigratie |
+| `idempotency_keys` opruimjob | nog niet | geen endpoints in F2.2 |
+
+### 11.3 Migraties
+
+| Bestand | Inhoud |
+|---|---|
+| `backend/drizzle/0000_initial_schema.sql` | door `drizzle-kit generate` gemaakt: schema `app`, 9 enums, 2 sequences, 23 tabellen, FK's, UNIQUE, CHECK, indexen |
+| `backend/drizzle/0001_integrity.sql` | handgeschreven (`--custom`): `set_updated_at()`-trigger op 17 tabellen, exclusieconstraint tegen overlap, append-only-triggers |
+
+```bash
+cd backend
+npm run db:generate      # na een wijziging in src/db/schema: nieuwe migratie, daarna review
+npm run db:check         # consistentie van de migratiegeschiedenis
+npm run db:migrate       # past openstaande migraties toe met DATABASE_MIGRATOR_URL; daarna grants voor DB_APP_ROLE
+```
+
+- De API migreert nooit bij het opstarten. Twee keer migreren is onschadelijk (getest).
+- **Terugdraaien:** er zijn geen automatische down-migraties. Code terugzetten kan altijd,
+  omdat migraties additief zijn. Een schema terugdraaien gebeurt met een restore van de
+  back-up van vlak vóór de migratie (§10 en hieronder). Voor een lege ontwikkeldatabank kan
+  het ook handmatig: `DROP SCHEMA app CASCADE; DROP SCHEMA drizzle CASCADE;` als
+  `aw_new_migrator`, en daarna opnieuw migreren. **Nooit** op een databank met echte data.
+
+### 11.4 Seed
+
+`npm run db:seed` voert `seedCatalog()` uit in één transactie:
+
+1. Eerst `catalogProblems()`: dubbele sleutels, verwijzingen naar onbekende diensten,
+   voertuigen of zones, bedragen die geen hele cent zijn, of een prijssoort die het bedrag
+   tegenspreekt. Bij één probleem wordt niets geschreven.
+2. Daarna alleen `INSERT … ON CONFLICT DO NOTHING` op de natuurlijke sleutels. Er is geen
+   UPDATE, dus een tweede run overschrijft geen prijs, zone, regel, instelling of
+   openingsuur die een admin later wijzigde.
+
+| Tabel | Rijen | Bron |
+|---|---|---|
+| `vehicle_categories` | 4 | `initial-catalog.ts` (`vehicleHints` van de site) |
+| `service_categories` | 5 | de vijf groepen van het prijsbord |
+| `services` | 14 | huidige diensten |
+| `service_offers` | **112** = 14 × 4 × 2: 30 `exact`, 48 `from`, 34 `on_request` (residue ×6 en alle 28 caravan/mobilhome-rijen) | prijsbord van de site, in cent incl. btw |
+| `travel_zones` | 5 | 0, 1500, 3000, 4500, 6000 cent |
+| `postcode_zone_rules` | 18 | 9 vaste gemeenten (prio 10), 9100 (prio 20), 9100–9190 (prio 30), 7 bereiken (prio 40) |
+| `business_settings` | 1 | minimum 15000 cent, 366 dagen, contactgegevens uit `src/lib/site.ts` |
+| `opening_hours` | 7 | `site.ts`: ma–za 09:00–19:00, zo 09:00–18:00 |
+| `service_durations`, `detailing_work_hours` | **0** | nooit geseed: niet ingesteld = NULL / niet gevalideerd |
+
+- **Scheiding:** de initiële catalogus staat in code (`packages/domain/src/initial-catalog.ts`).
+  De databank is de live catalogus. Adminwijzigingen verhogen `version` en worden gelogd in
+  `audit_log`.
+- **Verwijderen:** seeded rijen worden uitgeschakeld (`active`, `available`, `bookable`), niet
+  verwijderd. Een verwijderde rij maakt de seed bij een volgende run opnieuw aan.
+- **Geen oude data:** geen prijzen uit de oude repository, geen bedragen exclusief btw, geen
+  verouderde voertuigcategorieën en geen verzonnen duren.
+
+### 11.5 Databankconfiguratie en rechten
+
+| Rol | Aangemaakt door | Rechten |
+|---|---|---|
+| `aw_new_owner` | image (`POSTGRES_USER`) | superuser; alleen voor initialisatie, onderhoud, back-up en herstel |
+| `aw_new_migrator` | `deploy/postgres/init/01-roles.sh` | `CONNECT`, `TEMPORARY`, `CREATE` op de databank; eigenaar van schema's `app` en `drizzle` |
+| `aw_new_app` | idem | na elke migratie (`DB_APP_ROLE`): `USAGE` op `app`, `SELECT/INSERT/UPDATE/DELETE` op de tabellen, `USAGE/SELECT` op de sequences. Geen DDL, geen `TRUNCATE`, geen UPDATE/DELETE op `booking_status_events` en `audit_log`, geen toegang tot `drizzle` |
+
+- `REVOKE ALL ON DATABASE … FROM PUBLIC` en `REVOKE ALL ON SCHEMA public FROM PUBLIC`.
+- Authenticatie `scram-sha-256`, ook lokaal in de container.
+- **Geen publieke poort:** `deploy/compose.yaml` heeft geen `ports`. Alleen
+  `deploy/compose.local.yaml` bindt `127.0.0.1:55432` op de ontwikkel-pc.
+- Wachtwoorden staan alleen in `deploy/.env` en `backend/.env` (beide in `.gitignore`). In
+  Git staan alleen de voorbeelden met `change-me-*`.
+- De container draait als gebruiker `postgres`, met een read-only rootfilesystem,
+  `cap_drop: ALL` en `no-new-privileges`. Data staat in volume
+  `autowascenter-new_postgres_data`.
+
+### 11.6 Lokale ontwikkeling
+
+```bash
+cp deploy/.env.example deploy/.env             # lange willekeurige wachtwoorden invullen
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up -d postgres
+cd backend && cp .env.example .env              # dezelfde wachtwoorden
+npm ci && npm run db:migrate && npm run db:seed
+npm test                                        # tijdelijke databank aw_test_<random> per testbestand
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml stop   # data blijft in het volume
+```
+
+Het init-script draait alleen bij een leeg volume. Wie de wachtwoorden in `deploy/.env`
+wijzigt, moet de rollen met `ALTER ROLE … PASSWORD` aanpassen. Een lokaal volume wissen
+(`down -v`) mag alleen voor de ontwikkeldatabank en nooit op de server.
+
+### 11.7 Back-up en herstel (procedure, lokaal getest)
+
+```bash
+C="docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml exec -T postgres"
+# Back-up (custom format)
+$C sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U aw_new_owner -d autowascenter_new -Fc' > autowascenter_new.dump
+$C pg_restore --list < autowascenter_new.dump      # controle: inhoudsopgave leesbaar
+# Hersteltest in een aparte databank
+$C sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" createdb -h 127.0.0.1 -U aw_new_owner autowascenter_new_restoretest'
+$C sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U aw_new_owner -d autowascenter_new_restoretest --exit-on-error' < autowascenter_new.dump
+$C sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb -h 127.0.0.1 -U aw_new_owner autowascenter_new_restoretest'
+```
+
+In F2.2 zo getest: de dump bevatte 23 tabellen, en de hersteltest gaf 112 offers, 18
+postcoderegels en 2 migraties terug. Een echte herstelling (`pg_restore --clean --if-exists -d
+autowascenter_new`) gebeurt met de API gestopt. De `backup`-service, de offsite bestemming
+(B11) en de bewaartermijnen (B12) zijn **open beslissingen**. Klantgegevens worden nooit
+automatisch verwijderd.

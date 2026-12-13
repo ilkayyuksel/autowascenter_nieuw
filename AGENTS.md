@@ -31,8 +31,10 @@ use the editor.
 
 ## Project architecture
 - Use TanStack file routes for Autowascenter pages and shared React presentation modules in `src/components/autowas`; keeps page composition and navigation independently maintainable.
-- Keep site service rules and SEO in `src/lib/autowas.ts`, and booking catalog, quote calculations, mock zones and combination rules in `src/lib/booking.ts`; pure shared logic keeps UI and tests consistent.
-- Keep this phase frontend-only with ephemeral demo state, no authentication, persistence or payments; external production integrations are intentionally deferred.
+- Keep site service rules and SEO in `src/lib/autowas.ts`. The booking catalogue (cents incl. VAT), quote calculation, combination rules, on-site minimum, postcode zones, duration precedence and status transitions live once in `packages/domain/src` (pure TypeScript, no dependencies); `src/lib/booking.ts` is a thin adapter that keeps its exports and euro amounts. Website and backend must never get a second implementation.
+- Keep the website on ephemeral demo state, without authentication, persistence or payments, until a phase wires it to the API; external production integrations are intentionally deferred.
+- Keep the backend in `backend/` with its own npm `package.json`, Drizzle schema in schema `app` under `backend/src/db/schema`, and migrations in `backend/drizzle/` (generated `0000`, hand-written `0001` for exclusion and triggers); the root `drizzle/` stays Lovable's. The catalogue seed only inserts missing rows and never overwrites admin changes; durations and detailing work hours are never seeded.
+- Keep PostgreSQL on the Compose `internal` network without host ports in `deploy/compose.yaml`; only `deploy/compose.local.yaml` binds `127.0.0.1:55432`. Passwords live only in the ignored `deploy/.env` and `backend/.env`.
 - Define the automotive palette and responsive composition in semantic CSS tokens in `src/styles.css`; avoids divergent page styling.
 - Mark example offers, generated imagery and demo account/admin interactions visibly; no simulated content should be mistaken for live business data.
 
@@ -47,7 +49,7 @@ use the editor.
 - Share detailing service prices with `src/lib/booking.ts` on regional pages; consistent tariffs avoid conflicting prices.
 - Keep the shared page intro in `src/components/autowas/page-intro.tsx`; avoids cyclic imports between public pages, commercial UI and regional pages.
 
-- Treat the uploaded price board as the pricing source in `autowas.ts` and `booking.ts`; do not invent scaling factors or round listed tariffs.
+- Treat the uploaded price board as the pricing source in `autowas.ts` and `packages/domain/src/initial-catalog.ts`; do not invent scaling factors or round listed tariffs.
 - Centralize ephemeral portal fixtures in `portal.ts` and service presentation defaults in `service-content.ts`; one fixture source prevents divergent demo values.
 - Use shared schemas in `demo-validation.ts` for booking/profile/admin input; future API handlers must reuse validation server-side.
 - Keep carwash formulas in `components/autowas/formulas.tsx`; shared homepage and carwash presentation prevents circular imports.
