@@ -7,6 +7,7 @@ import {
   index,
   integer,
   jsonb,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -68,8 +69,17 @@ export const bookingRequests = app.table(
     totalCents: integer("total_cents"),
     /** Concrete price set by staff; required (with customer agreement) before confirmation. */
     finalPriceCents: integer("final_price_cents"),
-    /** When the customer agreed to the final price (recorded by staff). */
+    /** When staff last set the final price (F2.4). */
+    finalPriceSetAt: timestamp("final_price_set_at", { withTimezone: true }),
+    /**
+     * Catalogue price of this request when the final price was set (domain `PriceBasis`). Before
+     * confirmation the server recalculates it; a difference blocks confirmation (F2.4).
+     */
+    finalPriceBasis: jsonb("final_price_basis"),
+    /** When the customer agreed to the final price. */
     customerAgreedAt: timestamp("customer_agreed_at", { withTimezone: true }),
+    /** The amount the customer agreed to; must equal the final price (F2.4). */
+    customerAgreedPriceCents: integer("customer_agreed_price_cents"),
     totalDurationMinutes: integer("total_duration_minutes"),
     scheduledStartAt: timestamp("scheduled_start_at", { withTimezone: true }),
     scheduledEndAt: timestamp("scheduled_end_at", { withTimezone: true }),
@@ -119,6 +129,14 @@ export const bookingRequests = app.table(
     check(
       "booking_requests_confirmed_complete",
       sql`${t.status} NOT IN ('confirmed', 'completed') OR (${t.scheduledStartAt} IS NOT NULL AND ${t.totalDurationMinutes} IS NOT NULL AND ${t.finalPriceCents} IS NOT NULL AND ${t.customerAgreedAt} IS NOT NULL)`,
+    ),
+    check(
+      "booking_requests_final_price_set_at",
+      sql`(${t.finalPriceCents} IS NULL) = (${t.finalPriceSetAt} IS NULL)`,
+    ),
+    check(
+      "booking_requests_agreement_matches_final_price",
+      sql`(${t.customerAgreedAt} IS NULL) = (${t.customerAgreedPriceCents} IS NULL) AND (${t.customerAgreedPriceCents} IS NULL OR ${t.customerAgreedPriceCents} = ${t.finalPriceCents})`,
     ),
     check(
       "booking_requests_cancelled_at",
@@ -209,3 +227,24 @@ export const idempotencyKeys = app.table("idempotency_keys", {
   response: jsonb("response"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Per-day counters for abuse limits (F2.4), e.g. at most 20 stored booking requests per client
+ * address and day. `subject` is an HMAC of the normalised address, never the address itself.
+ * Incremented with INSERT … ON CONFLICT inside the request transaction, so concurrent requests
+ * count correctly and a rolled-back request does not count. Never purged automatically.
+ */
+export const requestQuotas = app.table(
+  "request_quotas",
+  {
+    scope: text("scope").notNull(),
+    subject: text("subject").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    count: integer("count").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.scope, t.subject, t.day] }),
+    check("request_quotas_count_positive", sql`${t.count} > 0`),
+  ],
+);

@@ -27,6 +27,7 @@ import {
 import { registerShutdown } from "../src/server.ts";
 import { describeEnv, readEnv, serverConfig } from "../src/config/env.ts";
 import { adminUrl, createTestDatabase, tomorrow, withDatabase } from "./helpers.ts";
+import { issueFormToken } from "../src/http/abuse.ts";
 
 let t: Awaited<ReturnType<typeof createTestDatabase>>;
 let appDb: ReturnType<typeof createDatabase>;
@@ -38,6 +39,8 @@ const config: BuildAppOptions["config"] = {
   logLevel: "silent",
   corsOrigins: ["http://127.0.0.1:3100"],
   trustProxy: false,
+  // The daily limit has its own tests below; the shared app must not run into it.
+  abuse: { bookingRequestsPerDay: 10_000 },
 };
 const generous = {
   default: { max: 10_000, timeWindow: "1 minute" },
@@ -124,9 +127,32 @@ const quote = (body: Json) => call("POST", "/api/v1/quotes", body);
 
 describe("server", () => {
   test("configuration: validated, empty means unset, secrets never described", () => {
+    const signing = { REQUEST_SIGNING_SECRET: "s".repeat(32) };
     const config = serverConfig(
-      readEnv({ NODE_ENV: "production", CORS_ORIGIN: "", TRUST_PROXY: "", PORT: "3001" }),
+      readEnv({
+        ...signing,
+        NODE_ENV: "production",
+        CORS_ORIGIN: "",
+        TRUST_PROXY: "",
+        PORT: "3001",
+      }),
     );
+    // F2.4: production refuses to start without the signing secret, and never describes it.
+    assert.throws(
+      () => serverConfig(readEnv({ NODE_ENV: "production" })),
+      /REQUEST_SIGNING_SECRET/,
+    );
+    // Migrations and the seed read the same environment without needing the API secret.
+    assert.equal(readEnv({ NODE_ENV: "production" }).REQUEST_SIGNING_SECRET, undefined);
+    assert.throws(() => readEnv({ REQUEST_SIGNING_SECRET: "too-short" }), /32 characters/);
+    assert.deepEqual(config.abuse, {
+      signingSecret: "s".repeat(32),
+      bookingRequestsPerDay: 20,
+      minFillSeconds: 3,
+      timingAction: "log",
+      formTokenMaxAgeSeconds: 86400,
+    });
+    assert.doesNotMatch(JSON.stringify(describeEnv(readEnv(signing))), /ssssssss/);
     assert.deepEqual(config.corsOrigins, []);
     assert.equal(config.trustProxy, false);
     assert.deepEqual(
@@ -135,7 +161,7 @@ describe("server", () => {
       ["https://a.example", "http://127.0.0.1:3100"],
     );
     assert.throws(
-      () => readEnv({ NODE_ENV: "production", CORS_ORIGIN: "*" }),
+      () => readEnv({ ...signing, NODE_ENV: "production", CORS_ORIGIN: "*" }),
       /not allowed in production/,
     );
     assert.throws(() => readEnv({ TRUST_PROXY: "true" }), /IP addresses/);
@@ -1237,5 +1263,203 @@ describe("rate limiting", () => {
     for (let i = 0; i < 5; i++)
       assert.equal((await call("GET", "/health/live", undefined, {}, limited)).status, 200);
     await limited.close();
+  });
+});
+
+describe("abuse protection (F2.4)", () => {
+  const secret = "test-signing-secret-of-at-least-32-chars";
+  const appWith = (abuse: NonNullable<BuildAppOptions["config"]["abuse"]>) =>
+    buildApp({
+      config: { ...config, abuse: { signingSecret: secret, ...abuse } },
+      database: appDb,
+      logger: false,
+      rateLimits: generous,
+    });
+  const post = (
+    target: FastifyInstance,
+    body: Json,
+    remoteAddress: string,
+    headers: Record<string, string> = {},
+  ) =>
+    target
+      .inject({
+        method: "POST",
+        url: "/api/v1/booking-requests",
+        payload: body,
+        remoteAddress,
+        headers: { "idempotency-key": randomUUID(), ...headers },
+      })
+      .then((r) => ({
+        status: r.statusCode,
+        json: JSON.parse(r.body) as Json,
+        headers: r.headers,
+      }));
+
+  test("daily limit per client: exact, not bypassed by headers, IPv6 per /64", async () => {
+    const limited = await appWith({ bookingRequestsPerDay: 2 });
+    try {
+      const ip = "198.51.100.7";
+      assert.equal((await post(limited, bookingBody(), ip)).status, 201);
+      assert.equal(
+        (await post(limited, bookingBody({ website: "bot" }), ip)).status,
+        201,
+        "honeypot",
+      );
+      assert.equal(
+        (await post(limited, bookingBody(), ip)).status,
+        201,
+        "honeypot hits do not count",
+      );
+      const third = await post(limited, bookingBody(), ip);
+      assert.equal(third.status, 429);
+      assert.equal(third.json["error"].code, "DAILY_LIMIT_REACHED");
+      assert.ok(Number(third.headers["retry-after"]) > 0);
+      assert.equal(third.json["error"].retryAfterSeconds, Number(third.headers["retry-after"]));
+      const spoofed = await post(limited, bookingBody(), ip, { "x-forwarded-for": "203.0.113.50" });
+      assert.equal(spoofed.status, 429, "X-Forwarded-For is ignored without TRUST_PROXY");
+      assert.equal(
+        (await post(limited, bookingBody(), "203.0.113.9")).status,
+        201,
+        "another client",
+      );
+
+      assert.equal((await post(limited, bookingBody(), "2001:db8:1:2::1")).status, 201);
+      assert.equal((await post(limited, bookingBody(), "2001:db8:1:2::2")).status, 201);
+      assert.equal(
+        (await post(limited, bookingBody(), "2001:db8:1:2:ffff::9")).status,
+        429,
+        "same /64",
+      );
+      assert.equal((await post(limited, bookingBody(), "2001:db8:1:3::1")).status, 201);
+
+      const subjects = await t.pool.query(`SELECT subject FROM app.request_quotas`);
+      for (const { subject } of subjects.rows)
+        assert.doesNotMatch(subject, /198\.51|203\.0|2001/, "only HMACs are stored");
+    } finally {
+      await limited.close();
+    }
+  });
+
+  test("signed form tokens: issued by the server, checked for form, age and signature", async () => {
+    const issued = await call("POST", "/api/v1/form-tokens", { form: "booking-request" });
+    assert.equal(issued.status, 200);
+    assert.equal(issued.headers["cache-control"], "no-store");
+    assert.equal(issued.json["data"].form, "booking-request");
+    assert.match(issued.json["data"].formToken, /^[\w-]+\.[\w-]+$/);
+    assert.ok(Date.parse(issued.json["data"].expiresAt) > Date.parse(issued.json["data"].issuedAt));
+    assert.equal((await call("POST", "/api/v1/form-tokens", { form: "admin" })).status, 400);
+
+    // Default (F2.1): a missing or too fast token is only logged, the request is stored.
+    const logged = await book(bookingBody({ formToken: issued.json["data"].formToken }));
+    assert.equal(logged.status, 201);
+
+    const strict = await appWith({ timingAction: "reject", minFillSeconds: 3 });
+    try {
+      const ip = "192.0.2.10";
+      const reason = async (body: Json) => {
+        const response = await post(strict, body, ip);
+        return response.status === 422 ? response.json["error"].reason : response.status;
+      };
+      const tenSecondsAgo = new Date(Date.now() - 10_000);
+      assert.equal(await reason(bookingBody()), "missing");
+      assert.equal(
+        await reason(bookingBody({ formToken: issueFormToken(secret, "booking-request") })),
+        "too_fast",
+      );
+      assert.equal(
+        await reason(bookingBody({ formToken: issueFormToken(secret, "contact", tenSecondsAgo) })),
+        "wrong_form",
+      );
+      assert.equal(
+        await reason(
+          bookingBody({
+            formToken: issueFormToken(
+              "another-secret-of-32-characters-x",
+              "booking-request",
+              tenSecondsAgo,
+            ),
+          }),
+        ),
+        "invalid",
+      );
+      assert.equal(
+        await reason(
+          bookingBody({
+            formToken: issueFormToken(
+              secret,
+              "booking-request",
+              new Date(Date.now() - 25 * 3600_000),
+            ),
+          }),
+        ),
+        "expired",
+      );
+      assert.equal(
+        await reason(
+          bookingBody({ formToken: issueFormToken(secret, "booking-request", tenSecondsAgo) }),
+        ),
+        201,
+      );
+
+      const contact = await strict.inject({
+        method: "POST",
+        url: "/api/v1/enquiries/contact",
+        remoteAddress: ip,
+        headers: { "idempotency-key": randomUUID() },
+        payload: {
+          name: "Sam",
+          email: "sam@example.be",
+          phone: "",
+          subject: "Vraag",
+          message: "Hallo daar",
+          formToken: issueFormToken(secret, "contact", tenSecondsAgo),
+        },
+      });
+      assert.equal(contact.statusCode, 201, contact.body);
+      const early = await strict.inject({
+        method: "POST",
+        url: "/api/v1/enquiries/contact",
+        remoteAddress: ip,
+        headers: { "idempotency-key": randomUUID() },
+        payload: {
+          name: "Sam",
+          email: "sam@example.be",
+          phone: "",
+          subject: "Vraag",
+          message: "Hallo daar",
+        },
+      });
+      assert.equal(early.statusCode, 422);
+      assert.equal(JSON.parse(early.body).error.code, "FORM_CHECK_FAILED");
+    } finally {
+      await strict.close();
+    }
+  });
+
+  test("no request field or header turns a caller into a customer or staff member", async () => {
+    const response = await book(bookingBody(), {
+      ...key(),
+      authorization: "Bearer forged",
+      "x-customer-id": randomUUID(),
+      "x-staff-member-id": randomUUID(),
+      "x-principal": "staff",
+    });
+    assert.equal(response.status, 201);
+    const [stored] = await t.db
+      .select()
+      .from(bookingRequests)
+      .where(eq(bookingRequests.reference, response.json["data"].reference));
+    assert.equal(stored?.customerId, null);
+    const events = await t.pool.query(
+      `SELECT actor FROM app.booking_status_events WHERE booking_request_id = $1`,
+      [stored!.id],
+    );
+    assert.deepEqual(events.rows, [{ actor: "guest" }]);
+    for (const url of [
+      "/api/v1/admin/booking-requests/x/transitions",
+      "/api/v1/me/booking-requests/x/cancel",
+    ]) {
+      assert.equal((await call("POST", url, {})).status, 404);
+    }
   });
 });

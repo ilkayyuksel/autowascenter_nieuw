@@ -282,6 +282,9 @@ export async function api<T>(path: string, init: RequestInit & { token?: string 
 | `CORS_ORIGIN` | alleen dev | kommagescheiden allowlist |
 | `UPLOAD_DIR` | ja | `/data/uploads` (volume) |
 | `LOG_LEVEL` | nee | `info` |
+| `REQUEST_SIGNING_SECRET` | productie (API) | F2.4 · ≥ 32 tekens; ondertekent formuliertokens en IP-subjects van de daglimiet |
+| `BOOKING_REQUESTS_PER_IP_PER_DAY` | nee | F2.4 · `20` |
+| `FORM_MIN_FILL_SECONDS` / `FORM_TIMING_ACTION` / `FORM_TOKEN_MAX_AGE_HOURS` | nee | F2.4 · `3` / `log` (of `reject`) / `24` |
 
 De API faalt bij het opstarten als een verplichte variabele ontbreekt. Een geheime waarde
 wordt nooit gelogd.
@@ -429,4 +432,20 @@ Migraties draaien apart: `docker compose -f deploy/compose.yaml run --rm migrate
 Clerk en klantlogin, admin-API, koppeling van portaal en adminpaneel, e-mail, betalingen,
 beschikbaarheidskalender, de route `/api/*` in de bestaande Caddy en elke productie-deploy.
 De website gebruikt de API nog niet (de wizard blijft demo-state tot een volgende fase).
-Rate limits zijn in-memory (één API-proces); de daglimiet uit het ontwerp ontbreekt nog.
+Rate limits zijn in-memory (één API-proces); de daglimiet uit het ontwerp ontbreekt nog (sinds F2.4 aanwezig, §13).
+
+## 13. Implementatie F2.4: levenscyclus, planning en hardening
+
+| Onderdeel | Locatie |
+|---|---|
+| Levenscyclusservice (principal → actor, geen HTTP) | `backend/src/services/booking-lifecycle.service.ts` |
+| Transacties, locks, audit | `backend/src/repositories/booking-requests.ts` (`transitionBookingRequest`, `recordFinalPrice`, `recordCustomerAgreement`, `scheduleAndConfirm`, daglimiet in `createBookingRequest`) |
+| Pure regels | `packages/domain/src/schedule.ts` (`scheduleWindowProblem`, `agreement_price_mismatch`), `price-basis.ts` |
+| Misbruik (HMAC-tokens, IP-subject) | `backend/src/http/abuse.ts`; route `POST /api/v1/form-tokens` |
+| Migraties | `backend/drizzle/0002_f24_lifecycle.sql`, `0003_f24_integrity.sql` |
+| Tests | `backend/test/lifecycle.test.ts` (20, tijdelijke PostgreSQL-databank) en uitbreidingen in de drie bestaande testbestanden |
+
+De regels staan in `BOOKING_DOMAIN_RULES.md` §13, de foutcodes in `API_SPECIFICATION.md` §8,
+de databankwijzigingen in `DATABASE_DESIGN.md` §12 en de beveiliging in
+`AUTHENTICATION_AND_SECURITY.md` §9. Nog steeds niet gebouwd: Clerk, login, admin-API,
+koppeling van website en portaal, e-mail, betalingen en deployment.

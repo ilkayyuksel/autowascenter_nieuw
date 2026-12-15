@@ -211,6 +211,85 @@ export function fromDomainError(error: DomainError): ApiError {
         409,
         "SCHEDULE_CONFLICT",
         "Dit tijdvak overlapt met een andere afspraak.",
+        {
+          extra: details["reference"] ? { reference: details["reference"] } : {},
+        },
+      );
+    // ---- Lifecycle (F2.4); reached through the F3 customer and admin routes ----------------
+    case "UNAUTHENTICATED":
+      return new ApiError(401, "UNAUTHENTICATED", "Meld je eerst aan.");
+    case "FORBIDDEN":
+      return new ApiError(403, "FORBIDDEN", "Je hebt geen toegang tot deze actie.");
+    case "USE_SCHEDULE":
+      return new ApiError(
+        409,
+        "INVALID_TRANSITION",
+        "Bevestigen gebeurt door een tijdvak in te plannen.",
+      );
+    case "INVALID_STATE":
+      return new ApiError(409, "INVALID_STATE", "Dit kan niet meer in de huidige status.");
+    case "NOT_STARTED":
+      return new ApiError(
+        409,
+        "NOT_STARTED",
+        "Een afspraak kan pas na de start als afgewerkt worden gemarkeerd.",
+      );
+    case "REASON_REQUIRED":
+      return new ApiError(400, "VALIDATION_ERROR", "Geef een reden voor de annulering.", {
+        fields: { reason: "Verplicht." },
+      });
+    case "NOTE_REQUIRED":
+      return new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Noteer hoe de klant akkoord gaf (telefoon, e-mail, …).",
+        { fields: { note: "Verplicht." } },
+      );
+    case "FINAL_PRICE_MISSING":
+      return new ApiError(422, "FINAL_PRICE_MISSING", "Er is nog geen eindprijs vastgelegd.");
+    case "FINAL_PRICE_CHANGED":
+      return new ApiError(
+        409,
+        "FINAL_PRICE_CHANGED",
+        "De eindprijs is intussen gewijzigd. Bekijk de nieuwe prijs en geef opnieuw akkoord.",
+        { extra: { finalPriceCents: details["finalPriceCents"] } },
+      );
+    case "CONFIRMATION_BLOCKED":
+      return new ApiError(
+        422,
+        "CONFIRMATION_BLOCKED",
+        "De afspraak kan nog niet bevestigd worden: eindprijs, akkoord van de klant of starttijdstip ontbreekt.",
+        { extra: { problems: error.details } },
+      );
+    case "PRICE_REVIEW_REQUIRED":
+      return new ApiError(
+        409,
+        "PRICE_REVIEW_REQUIRED",
+        "De catalogusprijs is gewijzigd sinds de eindprijs werd vastgelegd. Controleer de eindprijs opnieuw.",
+        { extra: { currentBasis: details["currentBasis"] } },
+      );
+    case "WORK_HOURS_NOT_CONFIGURED":
+      return new ApiError(
+        422,
+        "WORK_HOURS_NOT_CONFIGURED",
+        "Voor die dag zijn nog geen detailingwerkuren ingesteld.",
+      );
+    case "SCHEDULE_OUTSIDE_WORK_HOURS":
+      return new ApiError(
+        422,
+        "SCHEDULE_OUTSIDE_WORK_HOURS",
+        "De afspraak past niet binnen de detailingwerkuren van die dag.",
+      );
+    case "SCHEDULE_CLOSED_DAY":
+      return new ApiError(422, "SCHEDULE_CLOSED_DAY", "Op die dag wordt er niet gedetaild.");
+    case "SCHEDULE_BLOCKED":
+      return new ApiError(422, "SCHEDULE_BLOCKED", "Het tijdvak valt in een geblokkeerde periode.");
+    case "DAILY_LIMIT_REACHED":
+      return new ApiError(
+        429,
+        "DAILY_LIMIT_REACHED",
+        "Vandaag kwamen er al te veel aanvragen van deze verbinding. Probeer het morgen opnieuw of neem contact op.",
+        { extra: { retryAfterSeconds: details["retryAfterSeconds"] } },
       );
     default:
       return new ApiError(500, "INTERNAL_ERROR", "Er ging iets mis. Probeer het later opnieuw.");

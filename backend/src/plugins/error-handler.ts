@@ -58,6 +58,13 @@ export const errorHandlerPlugin = fp(
         );
       }
       if (apiError.statusCode === 503) reply.header("retry-after", "30");
+      const retryAfter = apiError.extra?.["retryAfterSeconds"];
+      if (
+        apiError.statusCode === 429 &&
+        typeof retryAfter === "number" &&
+        !reply.hasHeader("retry-after")
+      )
+        reply.header("retry-after", String(retryAfter));
       return send(reply, request, apiError);
     });
 

@@ -2,8 +2,9 @@
  * Fastify application factory. Builds a fully configured app without listening, so tests use
  * `app.inject()` and the server entry (server.ts) only adds `listen` and shutdown handling.
  */
+import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
-import type { ServerConfig } from "./config/env.ts";
+import { defaultAbuseConfig, type AbuseConfig, type ServerConfig } from "./config/env.ts";
 import type { createDatabase } from "./db/client.ts";
 import { databasePlugin } from "./plugins/database.ts";
 import { errorHandlerPlugin } from "./plugins/error-handler.ts";
@@ -14,7 +15,10 @@ import { healthRoutes } from "./routes/health.ts";
 import { publicRoutes } from "./routes/public.ts";
 
 export interface BuildAppOptions {
-  config: Pick<ServerConfig, "logLevel" | "corsOrigins" | "trustProxy">;
+  config: Pick<ServerConfig, "logLevel" | "corsOrigins" | "trustProxy"> & {
+    /** Daily limit, form timing and signing secret; defaults from F2.1 (see config/env.ts). */
+    abuse?: Partial<AbuseConfig>;
+  };
   /** Connection string of the application role, or an existing database handle (tests). */
   databaseUrl?: string;
   database?: ReturnType<typeof createDatabase>;
@@ -54,6 +58,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.removeContentTypeParser("text/plain");
 
   const limits: RateLimits = { ...defaultRateLimits, ...options.rateLimits };
+  const abuse: AbuseConfig = { ...defaultAbuseConfig, ...options.config.abuse };
+  // Production requires REQUEST_SIGNING_SECRET (config/env.ts). Elsewhere a random secret per
+  // process: form tokens and daily-limit keys then only hold until the next restart.
+  const signingSecret = abuse.signingSecret ?? randomBytes(32).toString("base64url");
+  if (!abuse.signingSecret)
+    app.log.warn("REQUEST_SIGNING_SECRET missing: using a per-process secret");
 
   await app.register(errorHandlerPlugin);
   await app.register(requestContextPlugin);
@@ -65,7 +75,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(healthRoutes);
-  await app.register(publicRoutes(limits), { prefix: "/api/v1" });
+  await app.register(publicRoutes(limits, { ...abuse, signingSecret }), { prefix: "/api/v1" });
   // F3: Clerk authentication adds `/api/v1/me/*` and `/api/v1/admin/*` here, each behind a
   // guard on the whole prefix. Until then those paths do not exist (404).
 

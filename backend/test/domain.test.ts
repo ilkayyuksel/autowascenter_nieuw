@@ -21,6 +21,11 @@ import {
   totalDuration,
   type Catalog,
   type DurationEntry,
+  actorTypes,
+  priceBasis,
+  samePriceBasis,
+  scheduleWindowProblem,
+  type BookingStatus,
 } from "../../packages/domain/src/index.ts";
 
 const catalog = initialCatalog;
@@ -411,5 +416,140 @@ test("confirmation needs durations, a final price, customer agreement and a futu
       "customer_agreement_missing",
       "start_in_past",
     ],
+  );
+});
+
+// ---- F2.4 -------------------------------------------------------------------------------------
+
+test("status transitions: the complete matrix per actor (BOOKING_DOMAIN_RULES §5)", () => {
+  const staff: Record<BookingStatus, BookingStatus[]> = {
+    requested: ["under_review", "accepted", "cancelled"],
+    under_review: ["accepted", "cancelled"],
+    accepted: ["confirmed", "cancelled"],
+    confirmed: ["accepted", "completed", "cancelled"],
+    completed: [],
+    cancelled: [],
+  };
+  const customer: Record<BookingStatus, BookingStatus[]> = {
+    requested: ["cancelled"],
+    under_review: ["cancelled"],
+    accepted: ["cancelled"],
+    confirmed: [],
+    completed: [],
+    cancelled: [],
+  };
+  for (const actor of actorTypes) {
+    for (const from of bookingStatuses) {
+      for (const to of bookingStatuses) {
+        const expected =
+          actor === "staff"
+            ? staff[from].includes(to)
+            : actor === "customer"
+              ? customer[from].includes(to)
+              : false; // guests and the system never change a status
+        assert.equal(canTransition(from, to, actor), expected, `${actor}: ${from} → ${to}`);
+      }
+    }
+  }
+  for (const status of bookingStatuses) {
+    assert.equal(canTransition(status, status, "staff"), false, "no transition to the same status");
+  }
+});
+
+test("schedule window: work hours must be configured and contain the whole appointment", () => {
+  const week = [
+    { weekday: 1, closed: false, startsAt: "08:00:00", endsAt: "18:00:00" },
+    { weekday: 2, closed: true, startsAt: null, endsAt: null },
+  ];
+  const monday = "2027-03-15";
+  const tuesday = "2027-03-16";
+  const wednesday = "2027-03-17";
+  const at = (date: string, time: string) => ({ date, time });
+  assert.equal(scheduleWindowProblem(at(monday, "08:00:00"), at(monday, "18:00:00"), week), null);
+  assert.equal(scheduleWindowProblem(at(monday, "09:30"), at(monday, "12:00"), week), null);
+  assert.equal(
+    scheduleWindowProblem(at(monday, "07:59:59"), at(monday, "10:00:00"), week),
+    "outside_work_hours",
+  );
+  assert.equal(
+    scheduleWindowProblem(at(monday, "16:00:00"), at(monday, "18:00:01"), week),
+    "outside_work_hours",
+  );
+  assert.equal(
+    scheduleWindowProblem(at(monday, "16:00:00"), at(tuesday, "01:00:00"), week),
+    "outside_work_hours",
+    "an appointment stays within one working day",
+  );
+  assert.equal(
+    scheduleWindowProblem(at(tuesday, "09:00"), at(tuesday, "10:00"), week),
+    "closed_day",
+  );
+  assert.equal(
+    scheduleWindowProblem(at(wednesday, "09:00"), at(wednesday, "10:00"), week),
+    "work_hours_not_configured",
+    "a weekday without configuration is never treated as open",
+  );
+  assert.equal(
+    scheduleWindowProblem(at(monday, "09:00"), at(monday, "10:00"), []),
+    "work_hours_not_configured",
+  );
+});
+
+test("price basis: equal only for the same lines, zone, fee and total", () => {
+  const selection = {
+    services: ["interior", "exterior"],
+    vehicle: "suv",
+    location: "on_site" as const,
+    zone: "cities",
+  };
+  const base = priceBasis(quote(catalog, selection));
+  assert.deepEqual(base, {
+    priceKind: "exact",
+    totalCents: 31800,
+    servicesSubtotalCents: 28800,
+    travelFeeCents: 3000,
+    zone: "cities",
+    lines: [
+      { service: "exterior", priceKind: "exact", amountCents: 8900 },
+      { service: "interior", priceKind: "exact", amountCents: 19900 },
+    ],
+    notOffered: [],
+  });
+  assert.ok(
+    samePriceBasis(
+      base,
+      priceBasis(quote(catalog, { ...selection, services: ["exterior", "interior"] })),
+    ),
+  );
+  assert.ok(!samePriceBasis(base, priceBasis(quote(catalog, { ...selection, zone: "central" }))));
+  const raised: Catalog = {
+    ...catalog,
+    offers: catalog.offers.map((o) =>
+      o.service === "interior" && o.vehicle === "suv" && o.location === "on_site"
+        ? { ...o, amountCents: 21900 }
+        : o,
+    ),
+  };
+  assert.ok(!samePriceBasis(base, priceBasis(quote(raised, selection))));
+  assert.ok(!samePriceBasis(null, base), "a missing stored basis never matches");
+  const camper = priceBasis(quote(catalog, { ...selection, vehicle: "camper" }));
+  assert.equal(camper.totalCents, null);
+  assert.ok(samePriceBasis(camper, camper));
+});
+
+test("confirmation: the agreement must be for the current final price", () => {
+  const now = new Date("2027-03-01T10:00:00Z");
+  const ok = {
+    missingDurations: [],
+    finalPriceCents: 30000,
+    customerAgreedAt: now,
+    customerAgreedPriceCents: 30000,
+    startAt: new Date("2027-03-02T09:00:00Z"),
+    now,
+  };
+  assert.deepEqual(confirmationProblems(ok), []);
+  assert.deepEqual(
+    confirmationProblems({ ...ok, customerAgreedPriceCents: 28000 }).map((p) => p.code),
+    ["agreement_price_mismatch"],
   );
 });

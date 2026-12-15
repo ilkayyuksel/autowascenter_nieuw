@@ -36,7 +36,7 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | 409 | `PRICE_CHANGED` | `expectedTotalCents` wijkt af van de serverberekening; niets opgeslagen, met `expectedTotalCents` en de nieuwe `quote` (§5.4b) |
 | 409 | `IDEMPOTENCY_CONFLICT` | dezelfde `Idempotency-Key` met een andere inhoud, of voor een ander formulier |
 | 409 | `DUPLICATE_REQUEST` | dezelfde aanvraag (zelfde e-mail, locatie, postcode, voertuig, diensten, data en periode) binnen 10 minuten met een andere key; met `reference` van de eerste |
-| 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` | gereserveerd voor admin (F3); de foutafhandeling kent ze al |
+| 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` | gereserveerd voor admin (F3); de foutafhandeling kent ze al. Alle levenscycluscodes staan in §8 |
 | 413 | `PAYLOAD_TOO_LARGE` | body > 32 kB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | geen `application/json` |
 | 422 | `INVALID_SERVICE_COMBINATION` | meer dan één polijstbehandeling, extra zonder hoofdbehandeling op locatie, of coating op locatie zonder overdekte garage; met `violations` |
@@ -44,8 +44,10 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | 422 | `SERVICE_NOT_OFFERED` | dienst bestaat niet, is niet boekbaar, of heeft geen beschikbare prijs voor dit voertuig en deze locatie |
 | 422 | `OUTSIDE_SERVICE_AREA` | geldige postcode, maar geen actieve zone: op locatie niet mogelijk, het Detailcenter wel |
 | 422 | `DATE_OUT_OF_RANGE` · `DATE_CLOSED` · `DATE_BLOCKED` | voorkeursdatum in het verleden of verder dan `maxPreferenceDaysAhead`, op een gesloten dag, of in een volledige-dagblokkade |
+| 422 | `FORM_CHECK_FAILED` | alleen als `FORM_TIMING_ACTION=reject`: formuliertoken ontbreekt, is ongeldig, verlopen, voor een ander formulier, of het formulier is sneller dan `FORM_MIN_FILL_SECONDS` ingediend; met `reason` (§2.4) |
 | 422 | `DURATION_NOT_CONFIGURED` | alleen bij **bevestigen/inplannen** (admin, F3) zonder ingestelde duur. Een publieke aanvraag wordt hierdoor **nooit** geweigerd: ontbrekende duur wordt `NULL` opgeslagen |
 | 429 | `RATE_LIMITED` | met header `Retry-After` en `retryAfterSeconds` |
+| 429 | `DAILY_LIMIT_REACHED` | meer dan `BOOKING_REQUESTS_PER_IP_PER_DAY` (standaard 20) opgeslagen aanvragen vandaag vanaf dit IP; met `Retry-After` tot middernacht (Europe/Brussels) en `retryAfterSeconds` (§2.4) |
 | 500 | `INTERNAL_ERROR` | onverwachte fout; details alleen in de serverlog |
 | 503 | `SERVICE_UNAVAILABLE` | databank onbereikbaar; met `Retry-After: 30` |
 
@@ -84,6 +86,7 @@ Er bestaat **geen** endpoint voor carwashreservaties, beschikbare tijdsloten of 
 
 | Methode | Endpoint | Body | Response | Limiet per IP |
 |---|---|---|---|---|
+| POST | `/form-tokens` | `{form: "booking-request"\|"contact"\|"business-quote"\|"gift-card"}` | `200 {data:{form, formToken, issuedAt, expiresAt}}` (`no-store`); slaat niets op | 60/min |
 | POST | `/quotes` | `QuoteInput` (§5.2) | `200 {data: Quote}`; regels die niet kloppen staan in `violations`, de status blijft `200`. Onbekend voertuig: `400`. Niets wordt opgeslagen | 60/min |
 | POST | `/booking-requests` | `BookingRequestInput` (§5.1) + `Idempotency-Key` | `201 {data: BookingRequest}` · `200` bij een herhaalde key met dezelfde inhoud · `400`/`409`/`422` | 5 per 10 min |
 | POST | `/enquiries/contact` | `contactSchema` (`src/lib/commercial.ts`): `{name,email,phone,subject,message}` | `201 {data:{reference,type,status,createdAt,message}}` · `200` bij replay | 5 per 10 min (gedeeld door de drie formulieren) |
@@ -100,9 +103,40 @@ Gemeenschappelijk voor alle POST's die iets opslaan:
   `booking_requests.idempotency_key`, formulieren in `idempotency_keys` (scope
   `enquiry:<type>`, sha-256 van de inhoud, opgeslagen response).
 - Geen e-mail, geen betaling. Opgeslagen formulieren krijgen status `new` in `enquiries`.
+- Optioneel veld `formToken` (string, max. 512) in de body: zie §2.4.
 - Algemene limiet voor alle andere routes: 120/min per IP. Limieten zijn in-memory (één
   API-proces); achter Caddy telt het echte client-IP pas als `TRUST_PROXY` op het Caddy-netwerk
   staat.
+
+### 2.4 Misbruikbeveiliging (F2.4)
+
+**Daglimiet.** Bovenop de limiet van 5 per 10 minuten mag één IP per kalenderdag
+(Europe/Brussels) hoogstens `BOOKING_REQUESTS_PER_IP_PER_DAY` (standaard 20) aanvragen
+**opslaan**. De teller staat in PostgreSQL (`app.request_quotas`) en wordt in dezelfde
+transactie als de aanvraag verhoogd: gelijktijdige requests kunnen de limiet niet overschrijden,
+en een geweigerde of ongeldige aanvraag telt niet mee. Een honeypot-treffer, een replay met
+dezelfde `Idempotency-Key` of een validatiefout tellen niet. Het IP komt uit de socket (of uit
+Caddy als `TRUST_PROXY` correct staat), nooit uit een header die de client kiest; een IPv6-adres
+telt per /64. Bewaard wordt alleen een HMAC van het adres, geen IP.
+
+**Minimale invultijd.** De browser vraagt bij het openen van een formulier `POST /form-tokens`
+en stuurt de `formToken` mee bij het indienen. Het token is door de server ondertekend
+(HMAC-SHA256 met `REQUEST_SIGNING_SECRET`) en bevat het formulier en het uitgiftemoment; een
+door de browser gemeten `startedAt` wordt niet vertrouwd. Bij het indienen controleert de
+server:
+
+| `reason` | Betekenis |
+|---|---|
+| `missing` | geen token |
+| `invalid` | handtekening of formaat klopt niet |
+| `wrong_form` | token voor een ander formulier |
+| `expired` | ouder dan `FORM_TOKEN_MAX_AGE_HOURS` (24 uur) |
+| `too_fast` | sneller ingediend dan `FORM_MIN_FILL_SECONDS` (3 s, F2.1 §5.2) |
+
+Standaard (`FORM_TIMING_ACTION=log`) wordt een afwijking alleen gelogd (`spam.form_timing`)
+en gaat de aanvraag door, zodat de huidige website zonder token blijft werken. Met `reject`
+volgt `422 FORM_CHECK_FAILED`. Overschakelen naar `reject` is een beslissing voor wanneer de
+website het token meestuurt (F3).
 
 ## 3. Klantendpoints (`/me`, Clerk-token verplicht)
 
@@ -565,5 +599,34 @@ export const bookingRequestInput = z.object({
 | lookup met `municipality` | zonder `municipality`, met `locations` | er is geen gemeentetabel; geen verzonnen data |
 | `vehicle.customerVehicleId` | niet aanwezig | klantvoertuigen komen met de klantlogin (F3) |
 | — | extra: `GET /service-categories`, `GET /combination-rules`, `INVALID_POSTCODE`, `POSTCODE_REQUIRED` (violation) | nodig voor de wizard en voor duidelijke foutmeldingen |
-| daglimiet 20 aanvragen per IP | niet geïmplementeerd; 5 per 10 min | volgt met een gedeelde limiter (Redis of PostgreSQL) wanneer nodig |
+| daglimiet 20 aanvragen per IP | F2.4: geïmplementeerd in PostgreSQL (§2.4), naast 5 per 10 min | — |
+| `startedAt` uit de browser | F2.4: door de server ondertekend `formToken` (§2.4) | een tijdstip van de browser is niet te vertrouwen |
 | statuslabel "ontvangen" als status | status `requested`, label `Ontvangen` | statusenum en overgangen uit F2.2 blijven de bron |
+
+## 8. Levenscyclus van een aanvraag (F2.4, servicelaag, nog geen HTTP)
+
+F2.4 bouwt de statusovergangen, eindprijs, akkoord, inplanning en annulering als domeinservice
+(`backend/src/services/booking-lifecycle.service.ts`). Er is **geen** HTTP-endpoint dat ze
+aanroept; de `/me`- en `/admin`-routes van §3 en §4 komen met Clerk in F3 en gebruiken dan
+deze service en deze foutcodes:
+
+| HTTP | code | Wanneer |
+|---|---|---|
+| 401 | `UNAUTHENTICATED` | gast probeert een levenscyclusactie |
+| 403 | `FORBIDDEN` | klant op een staffactie, of staff zonder actieve `staff_members`-rij |
+| 404 | `NOT_FOUND` | aanvraag bestaat niet of is van een andere klant |
+| 400 | `VALIDATION_ERROR` | staffannulering zonder `reason`, door staff geregistreerd akkoord zonder `note`, ongeldige starttijd; met `fields` |
+| 409 | `VERSION_CONFLICT` | `expectedVersion` klopt niet meer (gelijktijdige wijziging, dubbele klik) |
+| 409 | `INVALID_TRANSITION` | overgang niet toegestaan voor deze actor; `confirmed` kan alleen via inplannen |
+| 409 | `INVALID_STATE` | eindprijs of akkoord wijzigen na bevestiging |
+| 409 | `NOT_STARTED` | afwerken vóór de starttijd |
+| 409 | `FINAL_PRICE_CHANGED` | klant gaat akkoord met een bedrag dat niet (meer) de eindprijs is; met `finalPriceCents` |
+| 409 | `PRICE_REVIEW_REQUIRED` | de catalogusprijs is gewijzigd sinds de eindprijs werd vastgelegd; met `currentBasis` |
+| 409 | `SCHEDULE_CONFLICT` | overlap met een andere bevestigde afspraak; met `reference` |
+| 422 | `FINAL_PRICE_MISSING` | akkoord zonder eindprijs |
+| 422 | `SELECTION_INVALID` | een behandeling wordt niet meer aangeboden of de combinatie is niet meer geldig |
+| 422 | `DURATION_NOT_CONFIGURED` | minstens één behandeling zonder duur |
+| 422 | `CONFIRMATION_BLOCKED` | eindprijs of akkoord ontbreekt, akkoord op een ander bedrag, of start in het verleden; met `problems` |
+| 422 | `WORK_HOURS_NOT_CONFIGURED` · `SCHEDULE_CLOSED_DAY` · `SCHEDULE_OUTSIDE_WORK_HOURS` · `SCHEDULE_BLOCKED` | werkuren voor die weekdag niet ingesteld, gesloten, buiten de uren, of in een blokkade |
+
+De volgorde van de controles en de regels staan in `BOOKING_DOMAIN_RULES.md` §13.

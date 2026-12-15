@@ -15,6 +15,20 @@
       "when": 1797196322269,
       "tag": "0001_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797203659472,
+      "tag": "0002_f24_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797203672228,
+      "tag": "0003_f24_integrity",
+      "breakpoints": true
     }
   ]
 }

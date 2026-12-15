@@ -128,6 +128,12 @@ services:
       DATABASE_URL: postgres://aw_new_app:${AW_APP_PASSWORD:-}@postgres:5432/autowascenter_new
       # Same origin behind Caddy needs no CORS; overlays may set an allowlist.
       CORS_ORIGIN: ${API_CORS_ORIGIN:-}
+      # HMAC secret for form start tokens and daily-limit keys; required in production (F2.4).
+      REQUEST_SIGNING_SECRET: ${AW_REQUEST_SIGNING_SECRET:-}
+      # Abuse limits from docs/AUTHENTICATION_AND_SECURITY.md §5.2; override in deploy/.env.
+      BOOKING_REQUESTS_PER_IP_PER_DAY: ${AW_BOOKING_REQUESTS_PER_IP_PER_DAY:-20}
+      FORM_MIN_FILL_SECONDS: ${AW_FORM_MIN_FILL_SECONDS:-3}
+      FORM_TIMING_ACTION: ${AW_FORM_TIMING_ACTION:-log}
     depends_on:
       postgres:
         condition: service_healthy

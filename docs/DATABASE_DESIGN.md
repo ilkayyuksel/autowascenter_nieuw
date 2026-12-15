@@ -759,7 +759,7 @@ npm run db:migrate       # past openstaande migraties toe met DATABASE_MIGRATOR_
 |---|---|---|
 | `aw_new_owner` | image (`POSTGRES_USER`) | superuser; alleen voor initialisatie, onderhoud, back-up en herstel |
 | `aw_new_migrator` | `deploy/postgres/init/01-roles.sh` | `CONNECT`, `TEMPORARY`, `CREATE` op de databank; eigenaar van schema's `app` en `drizzle` |
-| `aw_new_app` | idem | na elke migratie (`DB_APP_ROLE`): `USAGE` op `app`, `SELECT/INSERT/UPDATE/DELETE` op de tabellen, `USAGE/SELECT` op de sequences. Geen DDL, geen `TRUNCATE`, geen UPDATE/DELETE op `booking_status_events` en `audit_log`, geen toegang tot `drizzle` |
+| `aw_new_app` | idem | na elke migratie (`DB_APP_ROLE`): `USAGE` op `app`, `SELECT/INSERT/UPDATE/DELETE` op de tabellen, `USAGE/SELECT` op de sequences. Geen DDL, geen `TRUNCATE`, geen UPDATE/DELETE op `booking_status_events` en `audit_log`, sinds F2.4 ook geen DELETE op `booking_requests` en `booking_request_items`, geen toegang tot `drizzle` |
 
 - `REVOKE ALL ON DATABASE … FROM PUBLIC` en `REVOKE ALL ON SCHEMA public FROM PUBLIC`.
 - Authenticatie `scram-sha-256`, ook lokaal in de container.
@@ -804,3 +804,80 @@ postcoderegels en 2 migraties terug. Een echte herstelling (`pg_restore --clean 
 autowascenter_new`) gebeurt met de API gestopt. De `backup`-service, de offsite bestemming
 (B11) en de bewaartermijnen (B12) zijn **open beslissingen**. Klantgegevens worden nooit
 automatisch verwijderd.
+
+## 12. Implementatie F2.4
+
+### 12.1 Migraties
+
+| Bestand | Soort | Inhoud |
+|---|---|---|
+| `0002_f24_lifecycle.sql` | gegenereerd (`drizzle-kit generate --name f24_lifecycle`), met een handmatige backfill | kolommen `final_price_set_at`, `final_price_basis`, `customer_agreed_price_cents` op `booking_requests`; tabel `request_quotas`; twee CHECKs |
+| `0003_f24_integrity.sql` | handgeschreven (`--custom`) | append-only historiek ook tegen DELETE via cascade, onveranderlijke snapshots, `updated_at`-trigger op `request_quotas` |
+
+Beide zijn additief: geen kolom of rij wordt verwijderd. De backfill vult de nieuwe kolommen
+voor bestaande rijen in (`final_price_set_at = updated_at` waar een eindprijs bestaat,
+`customer_agreed_price_cents = final_price_cents` waar een akkoord bestaat), zodat de CHECKs
+op bestaande data slagen. `drizzle-kit check` is groen; `npm run db:migrate` is idempotent
+(twee keer gedraaid op de lokale databank).
+
+### 12.2 Nieuwe kolommen en constraints
+
+| Tabel.kolom | Type | Betekenis |
+|---|---|---|
+| `booking_requests.final_price_set_at` | timestamptz | moment waarop staff de eindprijs vastlegde |
+| `booking_requests.final_price_basis` | jsonb | de catalogusprijs (soort, totaal, subtotaal, verplaatsing, zone, lijnen) op dat moment; bevestigen vergelijkt ze met de actuele berekening |
+| `booking_requests.customer_agreed_price_cents` | integer | het bedrag waarmee de klant akkoord ging |
+
+| CHECK | Regel |
+|---|---|
+| `booking_requests_final_price_set_at` | eindprijs en `final_price_set_at` zijn samen ingevuld of samen leeg |
+| `booking_requests_agreement_matches_final_price` | `customer_agreed_at` en `customer_agreed_price_cents` samen ingevuld of samen leeg, en een akkoord is altijd voor de huidige eindprijs |
+
+Bestaande regels uit F2.2 blijven: `confirmed`/`completed` vereisen start, einde, eindprijs en
+akkoord; de exclusieconstraint `booking_requests_no_overlap` (`tstzrange`, alleen
+`confirmed`/`completed`) blijft de laatste verdediging tegen dubbele planning.
+
+### 12.3 `request_quotas`
+
+| Kolom | Type |
+|---|---|
+| `scope` | text (`booking_request`) |
+| `subject` | text: HMAC-SHA256 van het IP (IPv6 per /64), nooit het adres zelf |
+| `day` | date (Europe/Brussels) |
+| `count` | integer, CHECK `> 0` |
+| `updated_at` | timestamptz (trigger) |
+
+Primaire sleutel `(scope, subject, day)`. De teller gaat omhoog met `INSERT … ON CONFLICT DO
+UPDATE … RETURNING count` in de transactie van de aanvraag; de rijvergrendeling maakt dat
+gelijktijdig. Oude rijen worden niet automatisch gewist (geen automatische verwijdering, §8 van
+de opdracht); opruimen is een bewuste onderhoudsstap
+(`DELETE FROM app.request_quotas WHERE day < current_date - 30` als eigenaar).
+
+### 12.4 Triggers
+
+| Trigger | Tabel | Werking |
+|---|---|---|
+| `booking_status_events_append_only` | `booking_status_events` | nu `BEFORE UPDATE OR DELETE` (was alleen UPDATE en DELETE via de app-rol); geldt voor alle rollen. Een aanvraag met historiek kan dus niet verwijderd worden, ook niet via `ON DELETE CASCADE` |
+| `booking_requests_snapshot_immutable` | `booking_requests` | `app.protect_columns()`: referentie, aanmaakmoment, locatie, postcode, zone, voertuig, voorkeuren, alle snapshotbedragen, `price_kind`, idempotency-key en fingerprint kunnen niet meer wijzigen (`23001 restrict_violation`) |
+| `booking_request_items_snapshot_immutable` | `booking_request_items` | idem voor dienst, naam, rol, prijssoort, bedrag en volgorde; `duration_minutes` mag wel (wordt bij bevestigen ingevuld) |
+| `booking_request_items_no_delete` | `booking_request_items` | geen DELETE |
+| `request_quotas_set_updated_at` | `request_quotas` | `updated_at` |
+
+`audit_log` behoudt zijn `action`-CHECK (`create`, `update`, `delete`, `transition`); de
+levenscyclus schrijft `transition` of `update` met de soort wijziging in `after.change` en de
+actor in `after.actor`.
+
+### 12.5 Terugdraaien
+
+Er is geen automatische down-migratie. Handmatig, als eigenaar en met de API gestopt:
+`0003` terugdraaien = de vier nieuwe triggers en `app.protect_columns()` droppen en de
+oorspronkelijke append-only-trigger herstellen; `0002` terugdraaien = de twee CHECKs, de drie
+kolommen en `request_quotas` droppen en de twee rijen uit `drizzle.__drizzle_migrations`
+verwijderen. Dat laatste verliest de eindprijsbasis en de akkoordbedragen; maak eerst een
+back-up (§11.7).
+
+### 12.6 Privacy
+
+Omdat historiek niet te verwijderen is, kan een aanvraag niet zomaar gewist worden. Een
+wisverzoek (GDPR) wordt een bewuste onderhoudsprocedure die persoonsgegevens anonimiseert in
+plaats van rijen te verwijderen; die procedure moet nog beslist worden (open beslissing B12).

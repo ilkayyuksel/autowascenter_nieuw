@@ -274,9 +274,9 @@ boekhouding bestaan.
 | Maatregel | Status |
 |---|---|
 | Rate limits per IP: aanvragen 5/10 min, formulieren 5/10 min, quotes en postcode-lookup 60/min, rest 120/min; `429 RATE_LIMITED` + `Retry-After` | geïmplementeerd (`backend/src/plugins/rate-limit.ts`) |
-| Daglimiet 20 aanvragen per IP | **nog niet**; volgt met een gedeelde store |
+| Daglimiet 20 aanvragen per IP | **F2.4: geïmplementeerd** in PostgreSQL (`request_quotas`), zie §9 |
 | Honeypot `website` op aanvragen en formulieren (stil `201`, niets opgeslagen) | geïmplementeerd |
-| Minimale invultijd (`startedAt`) | **nog niet**: het veld zou het strikte schema breken zolang de website het niet meestuurt |
+| Minimale invultijd (`startedAt`) | **F2.4: geïmplementeerd** met een door de server ondertekend `formToken`, standaard alleen loggen, zie §9 |
 | `Idempotency-Key` verplicht; replay `200`; andere inhoud `409 IDEMPOTENCY_CONFLICT` (in F2.1 `IDEMPOTENCY_MISMATCH` genoemd) | geïmplementeerd; bij aanvragen tellen de vingerafdruk én de overige snapshotvelden (namen, telefoon, adres, notities, garage, merk/model) |
 | Fingerprint + 10 minuten → `409 DUPLICATE_REQUEST` met referentie | geïmplementeerd, met een advisory lock tegen gelijktijdige duplicaten |
 | Strikte schema's: geen `customerId`, `totalCents`, `status` of `role` in een body | geïmplementeerd |
@@ -286,3 +286,48 @@ boekhouding bestaan.
 | Veilige fouten met `requestId`; 5xx alleen in de log; geredigeerde persoonsgegevens | geïmplementeerd |
 | API als `aw_new_app` (alleen DML); migraties apart als `aw_new_migrator` | geïmplementeerd; de tests draaien de API als een tijdelijke rol met dezelfde rechten |
 | Clerk, `/me/*`, `/admin/*`, guards | F3; de principal is in F2.3 altijd `guest` |
+
+## 9. Implementatiestatus F2.4
+
+### 9.1 Autorisatiegrens
+
+- De levenscyclus (`backend/src/services/booking-lifecycle.service.ts`) neemt een `Principal`
+  (`guest`, `customer` met `customerId`, `staff` met `staffMemberId` en rol). Gast →
+  `UNAUTHENTICATED`; klant op een staffactie → `FORBIDDEN`; klant op andermans aanvraag →
+  `NOT_FOUND` (bestaan wordt niet onthuld).
+- De repository controleert binnen de transactie opnieuw dat een staff-ID een **actieve**
+  `staff_members`-rij heeft (`FOR SHARE`). Een vervalste of gedeactiveerde staff-ID kan dus
+  niets wijzigen, ook niet als een toekomstige route een fout maakt.
+- In F2.4 maakt de request-context **altijd** een gast. Geen header, cookie of body kan een klant
+  of staff worden (getest met `authorization`, `x-customer-id`, `x-staff-member-id`, `x-principal`). Er is geen
+  admin-endpoint, geen eigen login, geen wachtwoord en geen hardgecodeerd admin-ID.
+- **Testprincipal:** de tests roepen de service rechtstreeks aan met een zelfgemaakte principal
+  en staff-rijen in een tijdelijke databank. Die principal bestaat alleen in testcode; de
+  HTTP-laag heeft geen pad om hem te maken. F3 vervangt de gast door de geverifieerde
+  Clerk-principal (§2.3), zonder de service te wijzigen.
+- Elke wijziging bewaart wie ze deed: `booking_status_events.actor`, `staff_member_id` of
+  `customer_id`, en `audit_log.staff_member_id` (klant-ID in `after.actor`).
+
+### 9.2 Misbruikbeveiliging
+
+| Maatregel | Werking |
+|---|---|
+| Daglimiet | `BOOKING_REQUESTS_PER_IP_PER_DAY` (standaard 20) opgeslagen aanvragen per IP per kalenderdag (Europe/Brussels), geteld in PostgreSQL in de transactie van de aanvraag: correct bij gelijktijdigheid en over herstarts heen. Subject = HMAC van het IP (IPv6 per /64); geen IP in de databank. Andere headers, een andere `Idempotency-Key` of een andere inhoud omzeilen de limiet niet. `429 DAILY_LIMIT_REACHED` + `Retry-After` |
+| Minimale invultijd | `POST /form-tokens` geeft een HMAC-ondertekend token met formulier en uitgiftemoment. De server meet zelf de tijd tot het indienen; een tijd van de browser wordt niet vertrouwd. `FORM_MIN_FILL_SECONDS` (3, uit F2.1 §5.2), `FORM_TOKEN_MAX_AGE_HOURS` (24, aanname, instelbaar) |
+| Actie bij een te snel formulier | `FORM_TIMING_ACTION=log` (standaard): alleen `spam.form_timing` in de log. `reject`: `422 FORM_CHECK_FAILED`. **Beleidsbeslissing open:** naar `reject` gaan zodra de website het token meestuurt |
+| Honeypot, idempotency, fingerprint, rate limits | ongewijzigd uit F2.3 |
+
+### 9.3 Nieuw secret
+
+`REQUEST_SIGNING_SECRET` (minstens 32 tekens) ondertekent formuliertokens en de IP-subjects.
+In productie start de API niet zonder (`serverConfig`); migratie en seed hebben het niet nodig.
+In ontwikkeling maakt de API zonder secret een willekeurig secret per proces (met een
+waarschuwing in de log). Compose leest het uit `AW_REQUEST_SIGNING_SECRET` in het genegeerde
+`deploy/.env`; de startlog toont alleen `present`/`missing`. Een nieuw secret maakt open
+formuliertokens ongeldig en begint de daglimiet van die dag opnieuw te tellen.
+
+### 9.4 Databank als laatste verdediging
+
+Append-only historiek voor alle rollen, onveranderlijke snapshots, geen DELETE op aanvragen voor
+de app-rol, CHECKs op eindprijs en akkoord, en de exclusieconstraint tegen overlap
+(`DATABASE_DESIGN.md` §12).

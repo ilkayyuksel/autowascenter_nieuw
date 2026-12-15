@@ -47,6 +47,7 @@ export type ConfirmationProblem =
   | { code: "duration_not_configured"; services: string[] }
   | { code: "final_price_missing" }
   | { code: "customer_agreement_missing" }
+  | { code: "agreement_price_mismatch" }
   | { code: "start_in_past" };
 
 /**
@@ -57,6 +58,8 @@ export function confirmationProblems(input: {
   missingDurations: readonly string[];
   finalPriceCents: number | null;
   customerAgreedAt: Date | null;
+  /** The amount the customer agreed to; an agreement only counts for the current final price. */
+  customerAgreedPriceCents?: number | null;
   startAt: Date;
   now: Date;
 }): ConfirmationProblem[] {
@@ -66,9 +69,49 @@ export function confirmationProblems(input: {
   }
   if (input.finalPriceCents === null) problems.push({ code: "final_price_missing" });
   if (input.customerAgreedAt === null) problems.push({ code: "customer_agreement_missing" });
+  else if (
+    input.customerAgreedPriceCents !== undefined &&
+    input.finalPriceCents !== null &&
+    input.customerAgreedPriceCents !== input.finalPriceCents
+  ) {
+    problems.push({ code: "agreement_price_mismatch" });
+  }
   if (input.startAt.getTime() <= input.now.getTime()) problems.push({ code: "start_in_past" });
   return problems;
 }
 
 export const scheduledEnd = (startAt: Date, minutes: number) =>
   new Date(startAt.getTime() + minutes * 60_000);
+
+/** A moment as wall-clock date and time in the business time zone. */
+export interface LocalMoment {
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:MM or HH:MM:SS */
+  time: string;
+}
+
+export type ScheduleWindowProblem =
+  "work_hours_not_configured" | "closed_day" | "outside_work_hours";
+
+const fullTime = (time: string) => (time.length === 5 ? `${time}:00` : time);
+
+/**
+ * Whether an appointment from `start` to `end` fits the detailing work hours of its day. A weekday
+ * without configured work hours is "not configured", never "open": a definitive appointment is only
+ * possible on hours the owner has set. An appointment stays within one working day.
+ */
+export function scheduleWindowProblem(
+  start: LocalMoment,
+  end: LocalMoment,
+  workHours: readonly WorkHoursDay[],
+): ScheduleWindowProblem | null {
+  const day = workHours.find((row) => row.weekday === isoWeekday(start.date));
+  if (!day) return "work_hours_not_configured";
+  if (day.closed) return "closed_day";
+  if (!day.startsAt || !day.endsAt) return "work_hours_not_configured";
+  if (end.date !== start.date) return "outside_work_hours";
+  if (fullTime(start.time) < fullTime(day.startsAt) || fullTime(end.time) > fullTime(day.endsAt))
+    return "outside_work_hours";
+  return null;
+}

@@ -48,6 +48,19 @@ const schema = z
       .string()
       .regex(/^[0-9a-f.:/,\s]+$/i, "must list IP addresses or CIDR ranges")
       .optional(),
+    /**
+     * Secret for HMACs: signed form start tokens and the pseudonymous client key of the daily
+     * limit. At least 32 characters; required by the API server in production (F2.4).
+     */
+    REQUEST_SIGNING_SECRET: z.string().min(32, "must be at least 32 characters").optional(),
+    /** Stored booking requests per client address and calendar day (F2.1: 20). */
+    BOOKING_REQUESTS_PER_IP_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(20),
+    /** Minimum seconds between form start and submission (F2.1: 3). 0 disables the check. */
+    FORM_MIN_FILL_SECONDS: z.coerce.number().int().min(0).max(3600).default(3),
+    /** What a failed timing check does. F2.1: log only, never refuse ("log"). */
+    FORM_TIMING_ACTION: z.enum(["log", "reject"]).default("log"),
+    /** Lifetime of a signed form start token. */
+    FORM_TOKEN_MAX_AGE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === "production" && env.CORS_ORIGIN.includes("*")) {
@@ -88,9 +101,32 @@ export interface ServerConfig {
   logLevel: Env["LOG_LEVEL"];
   corsOrigins: string[];
   trustProxy: string | false;
+  abuse: AbuseConfig;
 }
 
+/** Abuse protection beyond the per-route rate limits (F2.4). */
+export interface AbuseConfig {
+  /** null: a random secret per process (development and tests only). */
+  signingSecret: string | null;
+  bookingRequestsPerDay: number;
+  minFillSeconds: number;
+  timingAction: "log" | "reject";
+  formTokenMaxAgeSeconds: number;
+}
+
+export const defaultAbuseConfig: AbuseConfig = {
+  signingSecret: null,
+  bookingRequestsPerDay: 20,
+  minFillSeconds: 3,
+  timingAction: "log",
+  formTokenMaxAgeSeconds: 24 * 3600,
+};
+
 export function serverConfig(env: Env): ServerConfig {
+  // Only the API server needs the secret; migrations and the seed run without it.
+  if (env.NODE_ENV === "production" && !env.REQUEST_SIGNING_SECRET) {
+    throw new Error("Invalid environment: REQUEST_SIGNING_SECRET: is required in production");
+  }
   return {
     nodeEnv: env.NODE_ENV,
     host: env.HOST,
@@ -98,6 +134,13 @@ export function serverConfig(env: Env): ServerConfig {
     logLevel: env.LOG_LEVEL,
     corsOrigins: env.CORS_ORIGIN,
     trustProxy: env.TRUST_PROXY?.trim() || false,
+    abuse: {
+      signingSecret: env.REQUEST_SIGNING_SECRET ?? null,
+      bookingRequestsPerDay: env.BOOKING_REQUESTS_PER_IP_PER_DAY,
+      minFillSeconds: env.FORM_MIN_FILL_SECONDS,
+      timingAction: env.FORM_TIMING_ACTION,
+      formTokenMaxAgeSeconds: env.FORM_TOKEN_MAX_AGE_HOURS * 3600,
+    },
   };
 }
 
@@ -108,6 +151,9 @@ export function describeEnv(env: Env) {
     databaseUrl: env.DATABASE_URL ? "present" : "missing",
     corsOrigins: env.CORS_ORIGIN.length,
     trustProxy: env.TRUST_PROXY ? "configured" : "off",
+    requestSigningSecret: env.REQUEST_SIGNING_SECRET ? "present" : "missing",
+    bookingRequestsPerDay: env.BOOKING_REQUESTS_PER_IP_PER_DAY,
+    formTiming: `${env.FORM_TIMING_ACTION} < ${env.FORM_MIN_FILL_SECONDS}s`,
   };
 }
 

@@ -2,8 +2,11 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { honeypotTriggered, idempotencyKey, parseInput } from "../http/validation.ts";
 import { ApiError } from "../http/errors.ts";
 import type { RateLimits } from "../plugins/rate-limit.ts";
+import type { AbuseConfig } from "../config/env.ts";
+import { checkFormToken, clientSubject, issueFormToken, type FormName } from "../http/abuse.ts";
 import {
   bookingRequestInput,
+  formTokenInput,
   postcodeQuery,
   pricesQuery,
   quoteInput,
@@ -67,8 +70,35 @@ function honeypotResponse(request: FastifyRequest, reply: FastifyReply, kind: st
     .send({ data: { reference: null, message: "Bedankt, we hebben je aanvraag ontvangen." } });
 }
 
+/**
+ * Minimum fill time (F2.1 §5.2, F2.4): a submission without a valid, old enough start token is
+ * logged as suspicious. With FORM_TIMING_ACTION=reject it is refused with 422 instead; the
+ * default follows F2.1 ("gelogd en niet geweigerd"). Never personal data in the log line.
+ */
+function enforceFormTiming(
+  request: FastifyRequest,
+  abuse: AbuseConfig & { signingSecret: string },
+  form: FormName,
+  token: unknown,
+) {
+  const { result, elapsedSeconds } = checkFormToken(abuse.signingSecret, token, form, {
+    minFillSeconds: abuse.minFillSeconds,
+    maxAgeSeconds: abuse.formTokenMaxAgeSeconds,
+  });
+  if (result === "ok" || result === "disabled") return;
+  request.log.warn({ form, result, elapsedSeconds }, "spam.form_timing");
+  if (abuse.timingAction === "reject") {
+    throw new ApiError(
+      422,
+      "FORM_CHECK_FAILED",
+      "We konden je formulier niet verwerken. Laad de pagina opnieuw en probeer het nog eens.",
+      { extra: { reason: result } },
+    );
+  }
+}
+
 export const publicRoutes =
-  (limits: RateLimits): FastifyPluginAsync =>
+  (limits: RateLimits, abuse: AbuseConfig & { signingSecret: string }): FastifyPluginAsync =>
   async (app) => {
     app.addHook("onSend", async (request, reply, payload) => {
       if (request.method !== "GET" && !reply.hasHeader("cache-control"))
@@ -123,6 +153,22 @@ export const publicRoutes =
       return { data: await calculateQuote(app.db, input) };
     });
 
+    // ---- Form start tokens (minimum fill time) ----------------------------------------------
+    app.post("/form-tokens", { config: { rateLimit: limits.quotes } }, async (request) => {
+      const { form } = parseInput(formTokenInput, request.body);
+      const issuedAt = new Date();
+      return {
+        data: {
+          form,
+          formToken: issueFormToken(abuse.signingSecret, form, issuedAt),
+          issuedAt: issuedAt.toISOString(),
+          expiresAt: new Date(
+            issuedAt.getTime() + abuse.formTokenMaxAgeSeconds * 1000,
+          ).toISOString(),
+        },
+      };
+    });
+
     // ---- Booking requests ------------------------------------------------------------------
     app.post(
       "/booking-requests",
@@ -132,9 +178,15 @@ export const publicRoutes =
           return honeypotResponse(request, reply, "booking_request");
         const key = idempotencyKey(request.headers);
         const input = postcodeAware(() => parseInput(bookingRequestInput, request.body));
+        enforceFormTiming(request, abuse, "booking-request", input.formToken);
         const { created, view } = await submitBookingRequest(app.db, input, {
           principal: request.principal,
           idempotencyKey: key,
+          // request.ip honours X-Forwarded-For only from TRUST_PROXY; a client cannot pick it.
+          dailyQuota: {
+            subject: clientSubject(abuse.signingSecret, request.ip),
+            max: abuse.bookingRequestsPerDay,
+          },
         });
         request.log.info(
           {
@@ -156,7 +208,8 @@ export const publicRoutes =
         if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) {
           throw new ApiError(400, "VALIDATION_ERROR", "Stuur de gegevens als JSON-object.");
         }
-        const { website: _honeypot, ...body } = request.body as Record<string, unknown>;
+        const { website: _honeypot, formToken, ...body } = request.body as Record<string, unknown>;
+        enforceFormTiming(request, abuse, enquiryForms[kind], formToken);
         const result = await submitEnquiry(app.db, kind, body, {
           idempotencyKey: key,
           principal: request.principal,
@@ -167,6 +220,11 @@ export const publicRoutes =
         );
         return reply.status(result.replayed ? 200 : 201).send({ data: result.data });
       });
+    const enquiryForms: Record<EnquiryKind, FormName> = {
+      contact: "contact",
+      business_quote: "business-quote",
+      gift_card: "gift-card",
+    };
     enquiryRoute("/enquiries/contact", "contact");
     enquiryRoute("/enquiries/business-quote", "business_quote");
     enquiryRoute("/enquiries/gift-card", "gift_card");

@@ -115,6 +115,7 @@ describe("migrations", () => {
         "postcode_zone_rules",
         "promotion_services",
         "promotions",
+        "request_quotas",
         "service_categories",
         "service_durations",
         "service_offers",
@@ -141,7 +142,7 @@ describe("migrations", () => {
     const { rows } = await t.pool.query(
       `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`,
     );
-    assert.equal(rows[0].n, 2);
+    assert.equal(rows[0].n, 4);
   });
 });
 
@@ -699,6 +700,20 @@ describe("booking requests", () => {
 });
 
 describe("status history and confirmation", () => {
+  // F2.4: a definitive appointment needs configured detailing work hours. These tests are about
+  // other rules, so every day is open all day here; the work-hours rules have their own tests
+  // (test/lifecycle.test.ts).
+  before(async () => {
+    await t.db.delete(detailingWorkHours);
+    await t.db.insert(detailingWorkHours).values(
+      [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+        weekday,
+        opensAt: "00:00",
+        closesAt: "23:59:59",
+      })),
+    );
+  });
+
   test("every transition is recorded; optimistic locking and transition rules apply", async () => {
     const { id } = await createBookingRequest(t.db, guestRequest());
     const staff = { type: "staff" as const, staffMemberId: staffId };
@@ -895,8 +910,21 @@ describe("status history and confirmation", () => {
       stored?.events.map((e) => e.toStatus),
       ["requested", "accepted", "confirmed"],
     );
-    const audits = await t.db.select().from(auditLog).where(eq(auditLog.entityId, id));
-    assert.equal(audits.length, 2);
+    const audits = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.entityId, id))
+      .orderBy(auditLog.id);
+    // F2.4: status changes and the confirmation are audited too, not only the price changes.
+    assert.deepEqual(
+      audits.map((a) => [a.action, (a.after as { change: string }).change, a.staffMemberId]),
+      [
+        ["transition", "status", staffId],
+        ["update", "final_price", staffId],
+        ["update", "final_price", staffId],
+        ["transition", "schedule_confirm", staffId],
+      ],
+    );
     await rejectsWith(
       t.pool.query(`DELETE FROM app.audit_log WHERE entity_id = $1`, [id]),
       "23001",
@@ -1042,12 +1070,18 @@ describe("status history and confirmation", () => {
     start.setUTCHours(9, 0, 0, 0);
     const localDay = start.toISOString().slice(0, 10);
     const weekday = ((start.getUTCDay() + 6) % 7) + 1;
-    await t.db.insert(detailingWorkHours).values({ weekday, closed: true });
+    await t.db
+      .update(detailingWorkHours)
+      .set({ closed: true, opensAt: null, closesAt: null })
+      .where(eq(detailingWorkHours.weekday, weekday));
     await expectDomainError(
       scheduleAndConfirm(t.db, { id, expectedVersion: 3, startAt: start, staffMemberId: staffId }),
       "SCHEDULE_CLOSED_DAY",
     );
-    await t.db.delete(detailingWorkHours);
+    await t.db
+      .update(detailingWorkHours)
+      .set({ closed: false, opensAt: "00:00", closesAt: "23:59:59" })
+      .where(eq(detailingWorkHours.weekday, weekday));
     await t.db.insert(blockedPeriods).values({
       startsOn: localDay,
       endsOn: localDay,
@@ -1093,6 +1127,13 @@ describe("least privilege", () => {
         await rejectsWith(app.query(`DROP TABLE app.service_offers`), "42501");
         await rejectsWith(app.query(`TRUNCATE app.service_offers`), "42501");
         await rejectsWith(app.query(`DELETE FROM app.booking_status_events`), "42501");
+        // F2.4: requests and their items are never deleted by the application.
+        await rejectsWith(app.query(`DELETE FROM app.booking_requests`), "42501");
+        await rejectsWith(app.query(`DELETE FROM app.booking_request_items`), "42501");
+        await app.query(
+          `INSERT INTO app.request_quotas (scope, subject, day, count) VALUES ('test', 'x', current_date, 1)
+           ON CONFLICT (scope, subject, day) DO UPDATE SET count = app.request_quotas.count + 1`,
+        );
         await rejectsWith(app.query(`UPDATE app.audit_log SET action = 'update'`), "42501");
         await rejectsWith(app.query(`SELECT * FROM drizzle.__drizzle_migrations`), "42501");
       } finally {

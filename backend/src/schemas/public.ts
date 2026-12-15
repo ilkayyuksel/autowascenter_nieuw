@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { locationTypes } from "../../../packages/domain/src/index.ts";
+import { formNames } from "../http/abuse.ts";
 
 export const slug = z.string().regex(/^[a-z0-9-]{2,40}$/, "Ongeldige code.");
 export const postcode = z
@@ -59,6 +60,8 @@ export const bookingRequestInput = z
     expectedTotalCents: z.number().int().nonnegative().nullable(),
     /** Honeypot; handled before validation. */
     website: z.string().max(0).optional(),
+    /** Signed start token from POST /form-tokens (minimum fill time, F2.4). */
+    formToken: z.string().max(512).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -95,3 +98,5 @@ export const giftCardInput = z
     phone: z.string().optional(),
   })
   .strict();
+
+export const formTokenInput = z.object({ form: z.enum(formNames, "Onbekend formulier.") }).strict();

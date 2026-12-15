@@ -13,7 +13,8 @@ export async function runMigrations(pool: pg.Pool): Promise<void> {
 
 /**
  * Least privilege for the application role: data access in schema `app` only. No DDL, no
- * TRUNCATE, and no UPDATE/DELETE on the append-only history tables. Idempotent.
+ * TRUNCATE, no UPDATE/DELETE on the append-only history tables and no DELETE of booking requests or
+ * their items. Idempotent.
  */
 export async function grantApplicationRole(pool: pg.Pool, role: string): Promise<void> {
   const name = roleName.parse(role);
@@ -21,6 +22,8 @@ export async function grantApplicationRole(pool: pg.Pool, role: string): Promise
     `GRANT USAGE ON SCHEMA app TO ${name}`,
     `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO ${name}`,
     `REVOKE UPDATE, DELETE, TRUNCATE ON app.booking_status_events, app.audit_log FROM ${name}`,
+    // Requests and their items are never deleted by the application (F2.4).
+    `REVOKE DELETE ON app.booking_requests, app.booking_request_items FROM ${name}`,
     `REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA app FROM ${name}`,
     `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA app TO ${name}`,
   ];

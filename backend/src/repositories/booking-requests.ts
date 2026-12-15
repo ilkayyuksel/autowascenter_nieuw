@@ -13,14 +13,18 @@ import {
   isoWeekday,
   locationTypes,
   preferredDateProblem,
+  priceBasis,
   quote,
   resolveDuration,
   resolveZone,
+  samePriceBasis,
   scheduledEnd,
+  scheduleWindowProblem,
   selectionViolations,
   totalDuration,
   type ActorType,
   type BookingStatus,
+  type PriceBasis,
 } from "../../../packages/domain/src/index.ts";
 import { bookingCustomerSchema } from "../../../src/lib/demo-validation.ts";
 import type { Database, Executor } from "../db/client.ts";
@@ -33,6 +37,7 @@ import {
   businessSettings,
   detailingWorkHours,
   services,
+  staffMembers,
   travelZones,
   vehicleCategories,
 } from "../db/schema/index.ts";
@@ -97,6 +102,12 @@ export interface CreateBookingRequestOptions {
    * own calculation differs, nothing is stored and PRICE_CHANGED carries the new quote.
    */
   expectedTotalCents?: number | null;
+  /**
+   * At most `max` stored requests per subject (an HMAC of the client address) and calendar day in
+   * the business time zone. Counted in this transaction, so parallel requests count correctly and
+   * a request that fails later does not count.
+   */
+  dailyQuota?: { subject: string; max: number };
   /** Reject the same request (same fingerprint) submitted again within this many minutes. */
   duplicateWindowMinutes?: number;
 }
@@ -228,6 +239,8 @@ export async function createBookingRequest(
 
       const entries = await loadDurationEntries(tx);
       const duration = totalDuration(entries, services, vehicle.slug, input.location);
+
+      if (options.dailyQuota) await countDailyQuota(tx, options.dailyQuota, now, settings.timezone);
 
       const reference = await nextReference(tx, now, settings.timezone);
       const [request] = await tx
@@ -400,6 +413,43 @@ async function assertPreferredDates(
   }
 }
 
+async function countDailyQuota(
+  tx: Executor,
+  quota: { subject: string; max: number },
+  now: Date,
+  timeZone: string,
+) {
+  const day = localDate(now, timeZone);
+  // The row lock of the upsert serialises parallel requests of the same subject.
+  const result = await tx.execute<{ count: number }>(sql`
+    INSERT INTO app.request_quotas (scope, subject, day, count)
+    VALUES ('booking_request', ${quota.subject}, ${day}, 1)
+    ON CONFLICT (scope, subject, day) DO UPDATE SET count = app.request_quotas.count + 1
+    RETURNING count`);
+  const count = Number(result.rows[0]?.count ?? 0);
+  if (count > quota.max) {
+    throw new DomainError("DAILY_LIMIT_REACHED", "Daily limit of booking requests reached", {
+      max: quota.max,
+      retryAfterSeconds: secondsUntilLocalMidnight(now, timeZone),
+    });
+  }
+}
+
+/** Seconds until the next calendar day in the business time zone (at least 60). */
+function secondsUntilLocalMidnight(now: Date, timeZone: string) {
+  const [h, m, s] = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  })
+    .format(now)
+    .split(":")
+    .map(Number);
+  return Math.max(60, 86_400 - ((h ?? 0) * 3600 + (m ?? 0) * 60 + (s ?? 0)));
+}
+
 async function nextReference(tx: Executor, now: Date, timeZone: string) {
   const result = await tx.execute<{ value: string }>(
     sql`SELECT nextval('app.booking_reference_seq')::text AS value`,
@@ -443,13 +493,35 @@ function lookup(map: Map<string, string>, key: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Status changes
+// Status changes, final price, customer agreement and scheduling (F2.2, completed in F2.4)
+//
+// Every function runs in one transaction: lock the request (SELECT … FOR UPDATE), check the actor,
+// the version and the rule, write the change, the status event and an audit_log row. Nothing is
+// half-written. The HTTP-free service layer (services/booking-lifecycle.service.ts) maps an
+// authenticated principal to an Actor; these functions check it again against the database.
 // ---------------------------------------------------------------------------
 
 export type Actor =
   { type: "staff"; staffMemberId: string } | { type: "customer"; customerId: string };
 
+/** Statuses in which the final price and the customer agreement may still change. */
+const priceEditableStatuses: readonly BookingStatus[] = ["requested", "under_review", "accepted"];
+
+type RequestRow = typeof bookingRequests.$inferSelect;
+
+/** A staff actor must be an active staff member at the moment of the action. */
+async function assertActor(tx: Executor, actor: Actor) {
+  if (actor.type !== "staff") return;
+  const [staff] = await tx
+    .select({ id: staffMembers.id, active: staffMembers.active })
+    .from(staffMembers)
+    .where(eq(staffMembers.id, actor.staffMemberId))
+    .for("share");
+  if (!staff?.active) throw new DomainError("FORBIDDEN", "Not an active staff member");
+}
+
 async function lockRequest(tx: Executor, id: string, expectedVersion: number, actor: Actor) {
+  await assertActor(tx, actor);
   const [row] = await tx
     .select()
     .from(bookingRequests)
@@ -472,9 +544,59 @@ const actorColumns = (actor: Actor) =>
     ? { actor: "staff" as ActorType, staffMemberId: actor.staffMemberId, customerId: null }
     : { actor: "customer" as ActorType, customerId: actor.customerId, staffMemberId: null };
 
+/** One audit_log row per change, in the same transaction. Customer actions name the customer. */
+async function audit(
+  tx: Executor,
+  input: {
+    actor: Actor;
+    entityId: string;
+    /** One of the actions allowed by audit_log_action: status changes are "transition". */
+    action: "transition" | "update";
+    /** What changed, e.g. "cancel", "final_price"; stored in `after.change`. */
+    change: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+    requestId?: string | undefined;
+  },
+) {
+  await tx.insert(auditLog).values({
+    staffMemberId: input.actor.type === "staff" ? input.actor.staffMemberId : null,
+    entity: "booking_request",
+    entityId: input.entityId,
+    action: input.action,
+    before: input.before,
+    after: {
+      change: input.change,
+      ...input.after,
+      ...(input.actor.type === "customer"
+        ? { actor: "customer", customerId: input.actor.customerId }
+        : { actor: "staff" }),
+    },
+    requestId: input.requestId ?? null,
+  });
+}
+
+async function recordEvent(
+  tx: Executor,
+  row: RequestRow,
+  to: BookingStatus,
+  actor: Actor,
+  note: string | null,
+) {
+  await tx.insert(bookingStatusEvents).values({
+    bookingRequestId: row.id,
+    fromStatus: row.status,
+    toStatus: to,
+    note,
+    ...actorColumns(actor),
+  });
+}
+
+const trimmed = (value: string | undefined) => value?.trim() || null;
+
 /**
  * Moves a request to another status (not to `confirmed`: use scheduleAndConfirm). Lock, check the
- * version and the transition rule, update and record the event in one transaction.
+ * actor, the version and the transition rule, update, record the event and the audit row.
  */
 export async function transitionBookingRequest(
   db: Database,
@@ -485,11 +607,13 @@ export async function transitionBookingRequest(
     actor: Actor;
     note?: string;
     now?: Date;
+    requestId?: string;
   },
 ) {
   if (input.to === "confirmed")
     throw new DomainError("USE_SCHEDULE", "Confirm through scheduleAndConfirm");
   const now = input.now ?? new Date();
+  const note = trimmed(input.note);
   return db.transaction(async (tx) => {
     const row = await lockRequest(tx, input.id, input.expectedVersion, input.actor);
     if (!canTransition(row.status, input.to, input.actor.type)) {
@@ -498,12 +622,14 @@ export async function transitionBookingRequest(
         to: input.to,
       });
     }
-    if (input.to === "cancelled" && input.actor.type === "staff" && !input.note?.trim()) {
+    if (input.to === "cancelled" && input.actor.type === "staff" && !note) {
       throw new DomainError("REASON_REQUIRED", "Staff must give a cancellation reason");
     }
     if (input.to === "completed" && (!row.scheduledStartAt || now < row.scheduledStartAt)) {
       throw new DomainError("NOT_STARTED", "An appointment can only be completed after it started");
     }
+    // Rescheduling (confirmed → accepted) releases the slot. A cancelled appointment keeps its
+    // times for history; the exclusion constraint ignores cancelled rows, so capacity is free.
     const rescheduling = row.status === "confirmed" && input.to === "accepted";
     const [updated] = await tx
       .update(bookingRequests)
@@ -511,11 +637,7 @@ export async function transitionBookingRequest(
         status: input.to,
         version: row.version + 1,
         ...(input.to === "cancelled"
-          ? {
-              cancelledAt: now,
-              cancelledByActor: input.actor.type,
-              cancellationReason: input.note?.trim() || null,
-            }
+          ? { cancelledAt: now, cancelledByActor: input.actor.type, cancellationReason: note }
           : {}),
         ...(rescheduling ? { scheduledStartAt: null, scheduledEndAt: null } : {}),
       })
@@ -525,20 +647,72 @@ export async function transitionBookingRequest(
         status: bookingRequests.status,
         version: bookingRequests.version,
       });
-    await tx.insert(bookingStatusEvents).values({
-      bookingRequestId: row.id,
-      fromStatus: row.status,
-      toStatus: input.to,
-      note: input.note?.trim() || null,
-      ...actorColumns(input.actor),
+    await recordEvent(tx, row, input.to, input.actor, note);
+    await audit(tx, {
+      actor: input.actor,
+      entityId: row.id,
+      action: "transition",
+      change: input.to === "cancelled" ? "cancel" : rescheduling ? "reschedule" : "status",
+      before: {
+        status: row.status,
+        version: row.version,
+        scheduledStartAt: row.scheduledStartAt,
+        scheduledEndAt: row.scheduledEndAt,
+      },
+      after: {
+        status: input.to,
+        version: row.version + 1,
+        note,
+        ...(rescheduling ? { scheduledStartAt: null, scheduledEndAt: null } : {}),
+      },
+      requestId: input.requestId,
     });
     return updated;
   });
 }
 
 /**
- * Staff record the concrete final price and, separately, when the customer agreed to it. Changing
- * the price without a new agreement clears the agreement.
+ * The current catalogue price and rule check of a stored request: the same domain functions as at
+ * submission, with today's catalogue. The on-site minimum is not re-checked: once a concrete final
+ * price is agreed, the indicative minimum no longer decides.
+ */
+async function currentPricing(tx: Executor, row: RequestRow, serviceSlugs: string[]) {
+  const catalog = await loadCatalog(tx);
+  const [vehicle] = await tx
+    .select({ slug: vehicleCategories.slug })
+    .from(vehicleCategories)
+    .where(eq(vehicleCategories.id, row.vehicleCategoryId));
+  if (!vehicle) throw new Error("Vehicle category of request not found");
+  const zone = row.location === "on_site" ? resolveZone(catalog, row.postcode ?? "") : null;
+  const selection = {
+    services: serviceSlugs,
+    vehicle: vehicle.slug,
+    location: row.location,
+    zone: zone?.slug ?? null,
+    coveredGarage: row.coveredGarage,
+  };
+  const violations = selectionViolations(catalog, selection).filter(
+    (v) => v.code !== "on_site_minimum_not_met",
+  );
+  return { vehicle: vehicle.slug, violations, basis: priceBasis(quote(catalog, selection)) };
+}
+
+async function requestItems(tx: Executor, requestId: string) {
+  return tx
+    .select()
+    .from(bookingRequestItems)
+    .where(eq(bookingRequestItems.bookingRequestId, requestId))
+    .orderBy(asc(bookingRequestItems.sortOrder));
+}
+
+/**
+ * Staff set the concrete final price. The server stores the current catalogue price of the request
+ * with it (price basis), so a later catalogue change is detected before confirmation.
+ *
+ * Agreement: `customerAgreedAt` records that the customer agreed to exactly this amount (e.g. by
+ * phone). With `null`, an earlier agreement survives only when it was for this same amount; any
+ * other amount needs a new agreement. A from-price or price on request is never copied into the
+ * final price: staff always enter it.
  */
 export async function recordFinalPrice(
   db: Database,
@@ -548,46 +722,160 @@ export async function recordFinalPrice(
     finalPriceCents: number;
     customerAgreedAt: Date | null;
     staffMemberId: string;
+    note?: string;
     requestId?: string;
+    now?: Date;
   },
 ) {
   if (!Number.isSafeInteger(input.finalPriceCents) || input.finalPriceCents < 0) {
     throw new DomainError("VALIDATION_FAILED", "Final price must be whole, non-negative cents");
   }
+  const now = input.now ?? new Date();
+  const actor: Actor = { type: "staff", staffMemberId: input.staffMemberId };
   return db.transaction(async (tx) => {
-    const row = await lockRequest(tx, input.id, input.expectedVersion, {
-      type: "staff",
-      staffMemberId: input.staffMemberId,
-    });
-    if (!["requested", "under_review", "accepted"].includes(row.status)) {
+    const row = await lockRequest(tx, input.id, input.expectedVersion, actor);
+    if (!priceEditableStatuses.includes(row.status)) {
       throw new DomainError("INVALID_STATE", `Final price cannot change in status ${row.status}`);
     }
+    const items = await requestItems(tx, row.id);
+    const { basis } = await currentPricing(
+      tx,
+      row,
+      items.map((i) => i.serviceSlug),
+    );
+    const keepAgreement =
+      input.customerAgreedAt === null &&
+      row.customerAgreedAt !== null &&
+      row.customerAgreedPriceCents === input.finalPriceCents;
+    const agreedAt = input.customerAgreedAt ?? (keepAgreement ? row.customerAgreedAt : null);
     const [updated] = await tx
       .update(bookingRequests)
       .set({
         finalPriceCents: input.finalPriceCents,
-        customerAgreedAt: input.customerAgreedAt,
+        finalPriceSetAt: now,
+        finalPriceBasis: basis,
+        customerAgreedAt: agreedAt,
+        customerAgreedPriceCents: agreedAt ? input.finalPriceCents : null,
         version: row.version + 1,
       })
       .where(eq(bookingRequests.id, row.id))
       .returning({ id: bookingRequests.id, version: bookingRequests.version });
-    await tx.insert(auditLog).values({
-      staffMemberId: input.staffMemberId,
-      entity: "booking_request",
+    await audit(tx, {
+      actor,
       entityId: row.id,
       action: "update",
-      before: { finalPriceCents: row.finalPriceCents, customerAgreedAt: row.customerAgreedAt },
-      after: { finalPriceCents: input.finalPriceCents, customerAgreedAt: input.customerAgreedAt },
-      requestId: input.requestId ?? null,
+      change: "final_price",
+      before: {
+        finalPriceCents: row.finalPriceCents,
+        finalPriceBasis: row.finalPriceBasis,
+        customerAgreedAt: row.customerAgreedAt,
+        customerAgreedPriceCents: row.customerAgreedPriceCents,
+      },
+      after: {
+        finalPriceCents: input.finalPriceCents,
+        finalPriceBasis: basis,
+        customerAgreedAt: agreedAt,
+        customerAgreedPriceCents: agreedAt ? input.finalPriceCents : null,
+        note: trimmed(input.note),
+      },
+      requestId: input.requestId,
     });
     return updated;
   });
 }
 
 /**
- * accepted → confirmed with a concrete time slot. Durations are resolved again from the current
- * configuration; the slot may not fall on a closed day, in a blocked period or overlap another
- * confirmed appointment (exclusion constraint, also under concurrency).
+ * The customer agrees to the final price. `agreedPriceCents` is the amount the customer was shown:
+ * if staff changed the final price in the meantime, nothing is stored (FINAL_PRICE_CHANGED), so an
+ * agreement always refers to the current amount. A customer agrees on their own request; staff may
+ * record an agreement given by phone or e-mail, with a note saying how.
+ */
+export async function recordCustomerAgreement(
+  db: Database,
+  input: {
+    id: string;
+    expectedVersion: number;
+    agreedPriceCents: number;
+    actor: Actor;
+    note?: string;
+    requestId?: string;
+    now?: Date;
+  },
+) {
+  const now = input.now ?? new Date();
+  const note = trimmed(input.note);
+  return db.transaction(async (tx) => {
+    const row = await lockRequest(tx, input.id, input.expectedVersion, input.actor);
+    if (!priceEditableStatuses.includes(row.status)) {
+      throw new DomainError("INVALID_STATE", `Agreement cannot change in status ${row.status}`);
+    }
+    if (row.finalPriceCents === null) {
+      throw new DomainError("FINAL_PRICE_MISSING", "There is no final price to agree to yet");
+    }
+    if (input.agreedPriceCents !== row.finalPriceCents) {
+      throw new DomainError("FINAL_PRICE_CHANGED", "The final price changed", {
+        finalPriceCents: row.finalPriceCents,
+      });
+    }
+    if (input.actor.type === "staff" && !note) {
+      throw new DomainError("NOTE_REQUIRED", "Say how the customer agreed (phone, e-mail, …)");
+    }
+    const [updated] = await tx
+      .update(bookingRequests)
+      .set({
+        customerAgreedAt: now,
+        customerAgreedPriceCents: row.finalPriceCents,
+        version: row.version + 1,
+      })
+      .where(eq(bookingRequests.id, row.id))
+      .returning({ id: bookingRequests.id, version: bookingRequests.version });
+    await audit(tx, {
+      actor: input.actor,
+      entityId: row.id,
+      action: "update",
+      change: "customer_agreement",
+      before: {
+        customerAgreedAt: row.customerAgreedAt,
+        customerAgreedPriceCents: row.customerAgreedPriceCents,
+      },
+      after: { customerAgreedAt: now, customerAgreedPriceCents: row.finalPriceCents, note },
+      requestId: input.requestId,
+    });
+    return updated;
+  });
+}
+
+/** Wall-clock date and time of a moment in a time zone. */
+function localMoment(moment: Date, timeZone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(moment)
+      .map((p) => [p.type, p.value]),
+  );
+  return {
+    date: `${parts["year"]}-${parts["month"]}-${parts["day"]}`,
+    time: `${parts["hour"]}:${parts["minute"]}:${parts["second"]}`,
+  };
+}
+
+/**
+ * accepted → confirmed with a concrete time slot. All of these hold, or nothing changes:
+ * 1. the selected treatments are still valid with today's catalogue;
+ * 2. the current price is calculated again and equals the basis of the final price;
+ * 3. a concrete final price exists, 4. the customer agreed to exactly that amount;
+ * 5. every treatment has a configured duration (end = start + sum);
+ * 6. the slot lies in the future, 7. within the detailing work hours of its day;
+ * 8. it does not touch a blocked period or another confirmed appointment (one team, on site or
+ *    not). The exclusion constraint stays the last line of defence under concurrency.
  */
 export async function scheduleAndConfirm(
   db: Database,
@@ -598,12 +886,16 @@ export async function scheduleAndConfirm(
     staffMemberId: string;
     note?: string;
     now?: Date;
+    requestId?: string;
   },
 ) {
   const now = input.now ?? new Date();
+  if (Number.isNaN(input.startAt.getTime())) {
+    throw new DomainError("VALIDATION_FAILED", "startAt is not a valid moment");
+  }
   try {
     return await db.transaction(async (tx) => {
-      // Serialises scheduling so that blocked-period checks and the insert see the same calendar.
+      // Serialises scheduling so that the calendar checks and the update see the same state.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('app.booking_schedule'))`);
       const actor: Actor = { type: "staff", staffMemberId: input.staffMemberId };
       const row = await lockRequest(tx, input.id, input.expectedVersion, actor);
@@ -611,29 +903,26 @@ export async function scheduleAndConfirm(
         throw new DomainError(
           "INVALID_TRANSITION",
           `Cannot confirm a request in status ${row.status}`,
+          { from: row.status, to: "confirmed" },
         );
       }
-      const [vehicle] = await tx
-        .select({ slug: vehicleCategories.slug })
-        .from(vehicleCategories)
-        .where(eq(vehicleCategories.id, row.vehicleCategoryId));
-      if (!vehicle) throw new Error("Vehicle category of request not found");
-      const items = await tx
-        .select()
-        .from(bookingRequestItems)
-        .where(eq(bookingRequestItems.bookingRequestId, row.id))
-        .orderBy(asc(bookingRequestItems.sortOrder));
+      const items = await requestItems(tx, row.id);
+      const slugs = items.map((i) => i.serviceSlug);
+      const current = await currentPricing(tx, row, slugs);
+      if (current.violations.length > 0) {
+        throw new DomainError(
+          "SELECTION_INVALID",
+          "The selection no longer matches the catalogue",
+          current.violations,
+        );
+      }
       const entries = await loadDurationEntries(tx);
-      const total = totalDuration(
-        entries,
-        items.map((i) => i.serviceSlug),
-        vehicle.slug,
-        row.location,
-      );
+      const total = totalDuration(entries, slugs, current.vehicle, row.location);
       const problems = confirmationProblems({
         missingDurations: total.missing,
         finalPriceCents: row.finalPriceCents,
         customerAgreedAt: row.customerAgreedAt,
+        customerAgreedPriceCents: row.customerAgreedPriceCents,
         startAt: input.startAt,
         now,
       });
@@ -643,18 +932,42 @@ export async function scheduleAndConfirm(
           : "CONFIRMATION_BLOCKED";
         throw new DomainError(code, "Request cannot be confirmed yet", problems);
       }
+      if (!samePriceBasis(row.finalPriceBasis as PriceBasis | null, current.basis)) {
+        throw new DomainError(
+          "PRICE_REVIEW_REQUIRED",
+          "The catalogue price changed since the final price was set",
+          { finalPriceBasis: row.finalPriceBasis, currentBasis: current.basis },
+        );
+      }
       const minutes = total.minutes ?? 0;
       const endAt = scheduledEnd(input.startAt, minutes);
 
       const [settings] = await tx.select().from(businessSettings).where(eq(businessSettings.id, 1));
       const timeZone = settings?.timezone ?? "Europe/Brussels";
-      const startDay = localDate(input.startAt, timeZone);
-      const [workDay] = await tx
-        .select()
-        .from(detailingWorkHours)
-        .where(eq(detailingWorkHours.weekday, isoWeekday(startDay)));
-      if (workDay?.closed)
+      const workHours = (await tx.select().from(detailingWorkHours)).map((h) => ({
+        weekday: h.weekday,
+        closed: h.closed,
+        startsAt: h.opensAt,
+        endsAt: h.closesAt,
+      }));
+      const windowProblem = scheduleWindowProblem(
+        localMoment(input.startAt, timeZone),
+        localMoment(endAt, timeZone),
+        workHours,
+      );
+      if (windowProblem === "closed_day")
         throw new DomainError("SCHEDULE_CLOSED_DAY", "Detailing is closed on that day");
+      if (windowProblem === "work_hours_not_configured")
+        throw new DomainError(
+          "WORK_HOURS_NOT_CONFIGURED",
+          "No detailing work hours are configured for that day",
+          { weekday: isoWeekday(localMoment(input.startAt, timeZone).date) },
+        );
+      if (windowProblem === "outside_work_hours")
+        throw new DomainError(
+          "SCHEDULE_OUTSIDE_WORK_HOURS",
+          "The appointment does not fit within the detailing work hours of that day",
+        );
 
       const blocked = await tx.execute(sql`
         SELECT 1 FROM app.blocked_periods b
@@ -669,8 +982,23 @@ export async function scheduleAndConfirm(
       if (blocked.rows.length > 0)
         throw new DomainError("SCHEDULE_BLOCKED", "The slot overlaps a blocked period");
 
+      // Explicit check for a clear error; the exclusion constraint enforces it again.
+      const overlapping = await tx.execute<{ reference: string }>(sql`
+        SELECT reference FROM app.booking_requests
+        WHERE status IN ('confirmed', 'completed') AND id <> ${row.id}
+          AND tstzrange(scheduled_start_at, scheduled_end_at, '[)')
+              && tstzrange(${input.startAt.toISOString()}::timestamptz, ${endAt.toISOString()}::timestamptz, '[)')
+        LIMIT 1`);
+      if (overlapping.rows.length > 0) {
+        throw new DomainError(
+          "SCHEDULE_CONFLICT",
+          "The slot overlaps another confirmed appointment",
+          { reference: overlapping.rows[0]?.reference },
+        );
+      }
+
       for (const item of items) {
-        const resolved = resolveDuration(entries, item.serviceSlug, vehicle.slug, row.location);
+        const resolved = resolveDuration(entries, item.serviceSlug, current.vehicle, row.location);
         await tx
           .update(bookingRequestItems)
           .set({ durationMinutes: resolved?.minutes ?? null })
@@ -692,12 +1020,24 @@ export async function scheduleAndConfirm(
           version: bookingRequests.version,
           scheduledEndAt: bookingRequests.scheduledEndAt,
         });
-      await tx.insert(bookingStatusEvents).values({
-        bookingRequestId: row.id,
-        fromStatus: row.status,
-        toStatus: "confirmed",
-        note: input.note?.trim() || null,
-        ...actorColumns(actor),
+      const note = trimmed(input.note);
+      await recordEvent(tx, row, "confirmed", actor, note);
+      await audit(tx, {
+        actor,
+        entityId: row.id,
+        action: "transition",
+        change: "schedule_confirm",
+        before: { status: row.status, version: row.version },
+        after: {
+          status: "confirmed",
+          version: row.version + 1,
+          scheduledStartAt: input.startAt,
+          scheduledEndAt: endAt,
+          totalDurationMinutes: minutes,
+          finalPriceCents: row.finalPriceCents,
+          note,
+        },
+        requestId: input.requestId,
       });
       return updated;
     });

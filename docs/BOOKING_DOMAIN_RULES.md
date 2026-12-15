@@ -1,4 +1,4 @@
-# Bedrijfsregels boekingsdomein — Autowascenter (F2.1)
+# Bedrijfsregels boekingsdomein — Autowascenter (F2.1, levenscyclus geïmplementeerd in F2.4)
 
 Dit document legt vast wat de huidige code **werkelijk** doet: welke regels er gelden en
 waar ze staan. Het beschrijft ook hoe de backend die regels overneemt. Bij elke regel staat
@@ -147,8 +147,12 @@ minimum      = op locatie en geen on_request: subtotal ≥ on_site_minimum_cents
 - **De server berekent altijd opnieuw.** Een bedrag uit de client wordt nooit opgeslagen.
 - **Snapshot:** bij het aanmaken worden de lijnen, zone, toeslag, het minimum en het totaal
   met de aanvraag opgeslagen. Latere prijswijzigingen veranderen een bestaande aanvraag niet.
-- **Vanaf of op aanvraag concreet maken:** de admin vult `final_price_cents` in bij het
-  aanvaarden of bevestigen. Het oorspronkelijke snapshot blijft bewaard.
+- **Eindprijs (F2.4):** staff vult `final_price_cents` **altijd** expliciet in, ook bij een
+  exacte prijs. Een vanafprijs of prijs op aanvraag wordt nooit automatisch de eindprijs. Bij het
+  vastleggen bewaart de server de toen geldende catalogusprijs van de aanvraag
+  (`final_price_basis`). Het oorspronkelijke snapshot blijft ongewijzigd (databanktrigger).
+- **Akkoord (F2.4):** een akkoord geldt voor één bedrag (`customer_agreed_price_cents` =
+  `final_price_cents`, afgedwongen door een CHECK). Wijzigt de eindprijs, dan vervalt het akkoord.
 - **Promoties** worden niet toegepast tot B9 beslist is.
 
 ## 4. Statusmodel
@@ -190,7 +194,7 @@ stateDiagram-v2
 | — → `requested` | gast, klant | volledige validatie §2.3–2.5, quote zonder violations |
 | `requested` → `under_review` | staff | — |
 | `requested`/`under_review` → `accepted` | staff | bij `on_request` of `from` mag `final_price_cents` al ingevuld worden (niet verplicht) |
-| `accepted` → `confirmed` | staff | `scheduled_start_at` gezet; **alle items hebben een opgeloste duur** (anders 422 `DURATION_NOT_CONFIGURED`); eind = start + totale duur; geen overlap (exclusie) en geen blokkade; niet in het verleden; `final_price_cents` verplicht als `price_kind ≠ exact` (B16) |
+| `accepted` → `confirmed` | staff | de 8 voorwaarden van §13.3: geldige behandelingen, actuele prijs = basis van de eindprijs, eindprijs, akkoord op dat bedrag, alle duren ingesteld, starttijd in de toekomst, binnen de detailingwerkuren, geen blokkade en geen andere bevestigde afspraak |
 | `confirmed` → `accepted` | staff | herplannen: wist `scheduled_*` in dezelfde transactie |
 | `confirmed` → `completed` | staff | `now() ≥ scheduled_start_at` |
 | `*` → `cancelled` | klant: alleen eigen aanvraag in `requested`/`under_review`/`accepted` (= huidige `cancelOwn`: niet na afronding); staff: alles behalve `completed` | reden verplicht bij staff |
@@ -332,7 +336,7 @@ Ze worden allemaal opgeslagen als `enquiries` met de status `new → in_progress
 | B3 | Clerk-tokens zonder netwerk verifiëren (`verifyToken` + `CLERK_JWT_KEY` + `authorizedParties`) | **Ja** |
 | B4 | Adminrechten uit de tabel `staff_members` (rollen owner/staff), niet uit Clerk-metadata | **Ja** |
 | B5 | Capaciteit 1: bevestigde afspraken mogen nooit overlappen, ook niet op locatie. Reistijd telt voorlopig niet mee | Ja voor nu; uitbreidbaar met `resource_id` |
-| B6 | Binnen welke uren mag een detailingafspraak ingepland worden: de openingsuren of aparte werkuren? | Aparte werkuren-tabel zodra de eigenaar ze kent; tot dan controleert staff manueel |
+| B6 | Binnen welke uren mag een detailingafspraak ingepland worden: de openingsuren of aparte werkuren? | **F2.4:** aparte `detailing_work_hours`; een weekdag zonder instelling is "niet ingesteld" en blokkeert bevestigen (`WORK_HOURS_NOT_CONFIGURED`). De eigenaar vult ze in via het adminpaneel (F3) |
 | B7 | Mag een klant een **bevestigde** afspraak online annuleren, en tot hoeveel uur vooraf? | Voorlopig niet online (via contact); de regel later instellen in `business_settings` |
 | B8 | Eén tabel `enquiries` voor contact, offerte en cadeaubon | **Ja** (één inbox, zoals de admin-demo) |
 | B9 | Promoties toepassen in quotes? Hoe, en op welke prijs (DC/OL, vanaf)? | Pas na een aparte uitwerking; tot dan alleen tonen |
@@ -342,6 +346,101 @@ Ze worden allemaal opgeslagen als `enquiries` met de status `new → in_progress
 | B13 | CAPTCHA (Turnstile) | Niet bij de start; alleen bij spam |
 | B14 | Zones op basis van configureerbare postcoderegels (geen afstandsberekening); de zone "Tot 10 km" krijgt nu postcode 9100 via een regel, zonder bewering dat 9100 binnen 10 km ligt | **Ja**, zoals nu; de demo-instelling "Gratis kilometers" verdwijnt |
 | B15 | Voorkeursdatum op een volledig geblokkeerde dag (vakantie): weigeren of toestaan met een waarschuwing? | Weigeren met een veldfout ("we zijn gesloten op …"); daarvoor geeft `/opening-hours` de gesloten dagen terug |
-| B16 | Bevestigen vereist een concrete eindprijs als de aanvraag "vanaf" of "op aanvraag" is | **Ja** (`final_price_cents`) |
+| B16 | Bevestigen vereist een concrete eindprijs als de aanvraag "vanaf" of "op aanvraag" is | **F2.4: altijd** een expliciete eindprijs met akkoord van de klant, ook bij een exacte prijs |
 | B17 | Totale duur = som van de diensten (één team, na elkaar) | Ja; anders een duurmodel per pakket |
 | B18 | Open punten uit F1.5: het e-mailadres `info@autowascenter.be` bevestigen; formule Compleet "Stofzuigen, ook de koffer" tegenover "Kofferruimte op aanvraag" | Eigenaar |
+
+## 13. Implementatie F2.4: levenscyclus en planning
+
+### 13.1 Waar de regels staan
+
+| Laag | Bestand | Taak |
+|---|---|---|
+| Domein (puur) | `packages/domain/src/booking-status.ts` | overgangstabel per actor (`canTransition`) |
+| | `packages/domain/src/schedule.ts` | `confirmationProblems` (duur, eindprijs, akkoord op dat bedrag, start in de toekomst), `scheduleWindowProblem` (werkuren) |
+| | `packages/domain/src/price-basis.ts` | `priceBasis`, `samePriceBasis`: is de catalogusprijs gewijzigd? |
+| Service | `backend/src/services/booking-lifecycle.service.ts` | de enige ingang: `changeStatus`, `reschedule`, `setFinalPrice`, `agreeToFinalPrice`, `scheduleAppointment`, `completeAppointment`, `cancelBookingRequest`, `bookingHistory`. Vertaalt een principal naar een actor |
+| Repository | `backend/src/repositories/booking-requests.ts` | één transactie per actie: lock, actor- en versiecontrole, regel, wijziging, statusevent en auditregel |
+| Databank | migraties `0002`, `0003` | CHECKs op eindprijs en akkoord, append-only historiek, onveranderlijke snapshots, overlap-exclusie (sinds `0001`) |
+
+HTTP-routes wijzigen nooit zelf een status. In F2.4 bestaat er geen route die de service aanroept;
+F3 voegt de Clerk-beveiligde `/me`- en `/admin`-routes toe.
+
+### 13.2 Statusovergangen (volledig, getest per paar)
+
+| Van \ naar | under_review | accepted | confirmed | completed | cancelled |
+|---|---|---|---|---|---|
+| `requested` | staff | staff | — | — | staff (reden), klant (eigen) |
+| `under_review` | — | staff | — | — | staff (reden), klant (eigen) |
+| `accepted` | — | — | staff via inplannen | — | staff (reden), klant (eigen) |
+| `confirmed` | — | staff (herplannen) | — | staff, na de start | staff (reden) |
+| `completed`, `cancelled` | — | — | — | — | — |
+
+- Gasten en `system` wijzigen nooit een status. Een overgang naar dezelfde status bestaat niet.
+- Elke actie gebruikt `expectedVersion`: twee gelijktijdige identieke acties geven één wijziging
+  en één `VERSION_CONFLICT`; een herhaling met de nieuwe versie is `INVALID_TRANSITION`.
+- Elke wijziging schrijft in **dezelfde transactie** een `booking_status_events`-rij (van, naar,
+  actor, staff- of klant-ID, notitie) en een `audit_log`-rij (`action` `transition` of
+  `update`, `after.change`: `status`, `reschedule`, `cancel`, `schedule_confirm`,
+  `final_price`, `customer_agreement`). Faalt de audit, dan wijzigt er niets (getest).
+- Historiek is append-only: `booking_status_events` en `audit_log` weigeren UPDATE en DELETE,
+  ook voor de eigenaarsrol. Een aanvraag kan daardoor niet verwijderd worden (de cascade raakt de
+  historiek). De app-rol heeft bovendien geen DELETE-recht op aanvragen en items.
+
+### 13.3 Definitief bevestigen (`accepted → confirmed`)
+
+In één transactie, onder een advisory lock op de agenda, in deze volgorde:
+
+| # | Voorwaarde | Fout |
+|---|---|---|
+| 1 | De behandelingen zijn met de **huidige** catalogus nog geldig (aangeboden, combinaties, zone; het minimum op locatie telt niet meer zodra een concrete eindprijs is afgesproken) | 422 `SELECTION_INVALID` |
+| 2–6 | Alle duren ingesteld · eindprijs aanwezig · akkoord van de klant · akkoord op precies die eindprijs · start in de toekomst | 422 `DURATION_NOT_CONFIGURED` (met de ontbrekende diensten) of 422 `CONFIRMATION_BLOCKED` (met `problems`) |
+| 7 | De huidige prijs wordt opnieuw berekend en moet gelijk zijn aan de basis van de eindprijs | 409 `PRICE_REVIEW_REQUIRED` |
+| 8 | Weekdag heeft ingestelde werkuren · niet gesloten · begin én einde binnen de uren van **dezelfde** dag | 422 `WORK_HOURS_NOT_CONFIGURED` · `SCHEDULE_CLOSED_DAY` · `SCHEDULE_OUTSIDE_WORK_HOURS` |
+| 9 | Geen overlap met een blokkade (hele dag of tijdvak) | 422 `SCHEDULE_BLOCKED` |
+| 10 | Geen overlap met een andere bevestigde of afgewerkte afspraak, Detailcenter én op locatie samen (één team) | 409 `SCHEDULE_CONFLICT` (met referentie); de exclusieconstraint blijft de laatste verdediging |
+
+Daarna: eind = start + Σ duur (voorrang voertuig + locatie → voertuig → locatie →
+dienststandaard), de opgeloste duur per item wordt ingevuld, status `confirmed`.
+
+### 13.4 Prijswijziging tussen aanvraag en afspraak
+
+1. De aanvraag bewaart het snapshot van wat de klant zag; dat verandert nooit meer.
+2. Staff legt de eindprijs vast; de server bewaart de toen geldende catalogusprijs als basis.
+3. De klant gaat akkoord met **dat bedrag** (`agreedPriceCents`). Heeft staff de prijs intussen
+   gewijzigd, dan volgt `409 FINAL_PRICE_CHANGED` en wordt niets opgeslagen.
+4. Wijzigt de catalogus nog vóór het inplannen, dan blokkeert bevestigen met
+   `PRICE_REVIEW_REQUIRED`. Staff legt de eindprijs opnieuw vast: hetzelfde bedrag behoudt het
+   akkoord (expliciete beslissing, in de audit), een ander bedrag vraagt een nieuw akkoord.
+5. Elke eindprijs staat met zijn basis in `audit_log`; de oude prijs wordt dus nooit stilzwijgend
+   als actuele prijs bevestigd.
+
+### 13.5 Annuleren, herplannen, afwerken
+
+- Klant (na Clerk-verificatie, F3): eigen aanvraag in `requested`, `under_review` of
+  `accepted`; reden optioneel. Een bevestigde afspraak niet (`INVALID_TRANSITION`, B7).
+- Staff: alles behalve `completed`/`cancelled`, reden verplicht (`REASON_REQUIRED`).
+- Een geannuleerde afspraak behoudt haar tijden voor de historiek, maar telt niet meer mee voor de
+  capaciteit: het tijdvak is meteen opnieuw te gebruiken (getest). Herplannen
+  (`confirmed → accepted`) wist het tijdvak en behoudt eindprijs en akkoord.
+- Afwerken kan pas vanaf de starttijd (`NOT_STARTED`).
+
+### 13.6 Foutcodes van de levenscyclus
+
+`UNAUTHENTICATED` (gast) · `FORBIDDEN` (klant op een staffactie, inactieve of onbekende
+staff) · `NOT_FOUND` (andermans aanvraag) · `VERSION_CONFLICT` · `INVALID_TRANSITION` ·
+`INVALID_STATE` (prijs of akkoord na bevestiging) · `REASON_REQUIRED` · `NOTE_REQUIRED` (staff
+registreert een akkoord zonder te noteren hoe) · `FINAL_PRICE_MISSING` · `FINAL_PRICE_CHANGED`
+· `SELECTION_INVALID` · `DURATION_NOT_CONFIGURED` · `CONFIRMATION_BLOCKED` ·
+`PRICE_REVIEW_REQUIRED` · `WORK_HOURS_NOT_CONFIGURED` · `SCHEDULE_CLOSED_DAY` ·
+`SCHEDULE_OUTSIDE_WORK_HOURS` · `SCHEDULE_BLOCKED` · `SCHEDULE_CONFLICT` · `NOT_STARTED`.
+De HTTP-statussen staan in `API_SPECIFICATION.md` §8.
+
+### 13.7 Beperkingen en open beslissingen
+
+- Een afspraak moet binnen één werkdag passen. Een behandeling die langer duurt dan één werkdag
+  kan nu niet bevestigd worden; dat vraagt een beslissing (meerdaagse afspraken).
+- Zolang de eigenaar geen detailingwerkuren invult, kan niets bevestigd worden. Dat is bewust:
+  geen verzonnen beschikbaarheid.
+- Een blokkade aanmaken neemt nog niet dezelfde agenda-lock; dat komt met de admin-API (F3), die
+  ook moet weigeren een blokkade over een bevestigde afspraak te leggen.

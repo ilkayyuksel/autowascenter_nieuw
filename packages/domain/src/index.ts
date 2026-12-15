@@ -7,6 +7,7 @@ export * from "./catalog.ts";
 export * from "./initial-catalog.ts";
 export * from "./zones.ts";
 export * from "./pricing.ts";
+export * from "./price-basis.ts";
 export * from "./rules.ts";
 export * from "./durations.ts";
 export * from "./booking-status.ts";

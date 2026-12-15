@@ -25,7 +25,13 @@ export const statusLabels = {
 export async function submitBookingRequest(
   db: Database,
   input: BookingRequestInput,
-  context: { principal: Principal; idempotencyKey: string; now?: Date },
+  context: {
+    principal: Principal;
+    idempotencyKey: string;
+    /** Daily limit per client (HMAC subject); see http/abuse.ts. */
+    dailyQuota?: { subject: string; max: number };
+    now?: Date;
+  },
 ) {
   // Only a verified session may link a request to a customer (F3). Never from the body.
   const customerId = context.principal.kind === "customer" ? context.principal.customerId : null;
@@ -55,6 +61,7 @@ export async function submitBookingRequest(
       {
         expectedTotalCents: input.expectedTotalCents,
         duplicateWindowMinutes: DUPLICATE_WINDOW_MINUTES,
+        ...(context.dailyQuota ? { dailyQuota: context.dailyQuota } : {}),
       },
     );
     const view = await presentBookingRequest(db, created.id);
