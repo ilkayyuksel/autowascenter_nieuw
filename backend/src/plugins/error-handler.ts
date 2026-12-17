@@ -58,6 +58,8 @@ export const errorHandlerPlugin = fp(
         );
       }
       if (apiError.statusCode === 503) reply.header("retry-after", "30");
+      // RFC 6750: a 401 names the scheme, never why the token failed.
+      if (apiError.statusCode === 401) reply.header("www-authenticate", 'Bearer realm="api"');
       const retryAfter = apiError.extra?.["retryAfterSeconds"];
       if (
         apiError.statusCode === 429 &&

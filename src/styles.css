@@ -687,3 +687,12 @@ nav.aw-quickbar { display: none; }
   .aw-bk-review > div { gap: 4px 12px; }
 }
 @media (max-width: 640px) { .aw-bk-actions > span:empty { display: none; } }
+
+/* Account (F3.1): Clerk sign-in state in the header and the sign-in/sign-up pages. */
+.aw-account { display: flex; align-items: center; gap: 10px; }
+.aw-account .aw-btn { gap: 6px; }
+.aw-account--mobile { flex-direction: column; align-items: stretch; margin-top: 4px; }
+.aw-account__status { margin: 0; color: var(--muted-foreground); font-size: .92rem; overflow-wrap: anywhere; }
+.aw-auth { display: flex; justify-content: center; min-height: 420px; }
+.aw-auth__notice { max-width: 560px; margin: 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius-lg, 5px); background: var(--secondary); color: var(--foreground); }
+@media (max-width: 1040px) { .aw-header__actions > .aw-account { display: none; } }

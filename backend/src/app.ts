@@ -4,14 +4,19 @@
  */
 import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
+import type { TokenVerifier } from "./auth/clerk-verifier.ts";
+import type { IdentityProvider } from "./auth/identity.ts";
 import { defaultAbuseConfig, type AbuseConfig, type ServerConfig } from "./config/env.ts";
 import type { createDatabase } from "./db/client.ts";
+import { authPlugin } from "./plugins/auth.ts";
 import { databasePlugin } from "./plugins/database.ts";
 import { errorHandlerPlugin } from "./plugins/error-handler.ts";
 import { defaultRateLimits, rateLimitPlugin, type RateLimits } from "./plugins/rate-limit.ts";
 import { generateRequestId, requestContextPlugin } from "./plugins/request-context.ts";
 import { securityPlugin } from "./plugins/security.ts";
+import { adminRoutes } from "./routes/admin.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { meRoutes } from "./routes/me.ts";
 import { publicRoutes } from "./routes/public.ts";
 
 export interface BuildAppOptions {
@@ -25,6 +30,11 @@ export interface BuildAppOptions {
   rateLimits?: Partial<RateLimits>;
   /** Replaces the JSON logger, e.g. `false` in tests. */
   logger?: boolean;
+  /**
+   * Clerk (F3.1): the session token verifier and the Backend API lookup. Omitted or null:
+   * authentication is off (bearer tokens get 401) and account linking answers 503.
+   */
+  auth?: { verifier?: TokenVerifier | null; identity?: IdentityProvider | null };
 }
 
 /** Fields that are never written to the log (security doc §5.6). */
@@ -74,10 +84,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ...(options.databaseUrl ? { connectionString: options.databaseUrl } : {}),
   });
 
+  // After rate limiting (a flood of bad tokens is limited first) and the database (roles).
+  await app.register(authPlugin, { verifier: options.auth?.verifier ?? null });
+
   await app.register(healthRoutes);
   await app.register(publicRoutes(limits, { ...abuse, signingSecret }), { prefix: "/api/v1" });
-  // F3: Clerk authentication adds `/api/v1/me/*` and `/api/v1/admin/*` here, each behind a
-  // guard on the whole prefix. Until then those paths do not exist (404).
+  // Each behind a guard on the whole prefix (routes/me.ts, routes/admin.ts).
+  await app.register(meRoutes(options.auth?.identity ?? null), { prefix: "/api/v1/me" });
+  await app.register(adminRoutes, { prefix: "/api/v1/admin" });
 
   return app;
 }

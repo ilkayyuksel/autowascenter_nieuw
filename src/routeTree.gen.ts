@@ -20,6 +20,8 @@ import { Route as ExclusieveDetailingRouteImport } from './routes/exclusieve-det
 import { Route as OverOnsRouteImport } from './routes/over-ons'
 import { Route as DetailingIndexRouteImport } from './routes/detailing.index'
 import { Route as DetailingStadRouteImport } from './routes/detailing.$stad'
+import { Route as SignInSplatRouteImport } from './routes/sign-in.$'
+import { Route as SignUpSplatRouteImport } from './routes/sign-up.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -76,6 +78,16 @@ const DetailingStadRoute = DetailingStadRouteImport.update({
   path: '/detailing/$stad',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SignInSplatRoute = SignInSplatRouteImport.update({
+  id: '/sign-in/$',
+  path: '/sign-in/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignUpSplatRoute = SignUpSplatRouteImport.update({
+  id: '/sign-up/$',
+  path: '/sign-up/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -88,6 +100,8 @@ export interface FileRoutesByFullPath {
   '/exclusieve-detailing': typeof ExclusieveDetailingRoute
   '/over-ons': typeof OverOnsRoute
   '/detailing/$stad': typeof DetailingStadRoute
+  '/sign-in/$': typeof SignInSplatRoute
+  '/sign-up/$': typeof SignUpSplatRoute
   '/detailing/': typeof DetailingIndexRoute
 }
 export interface FileRoutesByTo {
@@ -101,6 +115,8 @@ export interface FileRoutesByTo {
   '/exclusieve-detailing': typeof ExclusieveDetailingRoute
   '/over-ons': typeof OverOnsRoute
   '/detailing/$stad': typeof DetailingStadRoute
+  '/sign-in/$': typeof SignInSplatRoute
+  '/sign-up/$': typeof SignUpSplatRoute
   '/detailing': typeof DetailingIndexRoute
 }
 export interface FileRoutesById {
@@ -115,6 +131,8 @@ export interface FileRoutesById {
   '/exclusieve-detailing': typeof ExclusieveDetailingRoute
   '/over-ons': typeof OverOnsRoute
   '/detailing/$stad': typeof DetailingStadRoute
+  '/sign-in/$': typeof SignInSplatRoute
+  '/sign-up/$': typeof SignUpSplatRoute
   '/detailing/': typeof DetailingIndexRoute
 }
 export interface FileRouteTypes {
@@ -130,6 +148,8 @@ export interface FileRouteTypes {
     | '/exclusieve-detailing'
     | '/over-ons'
     | '/detailing/$stad'
+    | '/sign-in/$'
+    | '/sign-up/$'
     | '/detailing/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -143,6 +163,8 @@ export interface FileRouteTypes {
     | '/exclusieve-detailing'
     | '/over-ons'
     | '/detailing/$stad'
+    | '/sign-in/$'
+    | '/sign-up/$'
     | '/detailing'
   id:
     | '__root__'
@@ -156,6 +178,8 @@ export interface FileRouteTypes {
     | '/exclusieve-detailing'
     | '/over-ons'
     | '/detailing/$stad'
+    | '/sign-in/$'
+    | '/sign-up/$'
     | '/detailing/'
   fileRoutesById: FileRoutesById
 }
@@ -170,6 +194,8 @@ export interface RootRouteChildren {
   ExclusieveDetailingRoute: typeof ExclusieveDetailingRoute
   OverOnsRoute: typeof OverOnsRoute
   DetailingStadRoute: typeof DetailingStadRoute
+  SignInSplatRoute: typeof SignInSplatRoute
+  SignUpSplatRoute: typeof SignUpSplatRoute
   DetailingIndexRoute: typeof DetailingIndexRoute
 }
 
@@ -252,6 +278,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DetailingStadRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sign-in/$': {
+      id: '/sign-in/$'
+      path: '/sign-in/$'
+      fullPath: '/sign-in/$'
+      preLoaderRoute: typeof SignInSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-up/$': {
+      id: '/sign-up/$'
+      path: '/sign-up/$'
+      fullPath: '/sign-up/$'
+      preLoaderRoute: typeof SignUpSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -266,6 +306,8 @@ const rootRouteChildren: RootRouteChildren = {
   ExclusieveDetailingRoute: ExclusieveDetailingRoute,
   OverOnsRoute: OverOnsRoute,
   DetailingStadRoute: DetailingStadRoute,
+  SignInSplatRoute: SignInSplatRoute,
+  SignUpSplatRoute: SignUpSplatRoute,
   DetailingIndexRoute: DetailingIndexRoute,
 }
 export const routeTree = rootRouteImport

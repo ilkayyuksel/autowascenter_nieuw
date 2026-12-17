@@ -63,3 +63,4 @@ use the editor.
 - Keep the self-hosted stack under Compose project `autowascenter-new` in `deploy/`, without host ports in `compose.yaml`; it must never collide with the existing `autowascenter` production stack or start a second Caddy.
 - Treat a missing treatment duration as not configured, never as a default value; see `docs/ARCHITECTURE.md`.
 - Use Clerk via `ClerkProvider` without a global `clerkMiddleware()` when authentication is added; public pages must render without a Clerk secret.
+- Clerk (F3.1): the website gets only the publishable key, at runtime from `src/lib/clerk-config.ts`; the API verifies tokens in `backend/src/auth/` and takes roles only from active `staff_members` rows through `auth/permissions.ts`, never from token claims, metadata or request data; customer linking requires Clerk's verified primary e-mail address.

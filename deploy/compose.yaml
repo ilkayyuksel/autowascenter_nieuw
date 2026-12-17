@@ -53,6 +53,9 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "3000"
+      # F3.1: only Clerk's PUBLIC key, read at runtime (never a build argument). No secret here.
+      CLERK_PUBLISHABLE_KEY: ${AW_CLERK_PUBLISHABLE_KEY:-}
+      CLERK_TELEMETRY_DISABLED: "1"
     # No ports here: reachable only on the project network (and, with the ingress overlay,
     # from the existing Caddy).
     healthcheck:
@@ -134,6 +137,13 @@ services:
       BOOKING_REQUESTS_PER_IP_PER_DAY: ${AW_BOOKING_REQUESTS_PER_IP_PER_DAY:-20}
       FORM_MIN_FILL_SECONDS: ${AW_FORM_MIN_FILL_SECONDS:-3}
       FORM_TIMING_ACTION: ${AW_FORM_TIMING_ACTION:-log}
+      # Clerk (F3.1): networkless token verification with the instance's PEM public key, the exact
+      # issuer and the website origins (azp). The secret key only serves customer linking and the
+      # owner bootstrap. Empty = authentication off (every bearer token gets 401).
+      CLERK_JWT_KEY: ${AW_CLERK_JWT_KEY:-}
+      CLERK_ISSUER: ${AW_CLERK_ISSUER:-}
+      CLERK_AUTHORIZED_PARTIES: ${AW_CLERK_AUTHORIZED_PARTIES:-}
+      CLERK_SECRET_KEY: ${AW_CLERK_SECRET_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

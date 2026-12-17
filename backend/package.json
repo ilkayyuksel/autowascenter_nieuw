@@ -15,9 +15,11 @@
     "db:check": "drizzle-kit check",
     "db:migrate": "node --env-file-if-exists=.env src/scripts/migrate.ts",
     "db:seed": "node --env-file-if-exists=.env src/scripts/seed.ts",
-    "test": "node --env-file-if-exists=.env --test --test-concurrency=1 \"test/**/*.test.ts\""
+    "test": "node --env-file-if-exists=.env --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "admin:bootstrap-owner": "node --env-file-if-exists=.env src/scripts/bootstrap-owner.ts"
   },
   "dependencies": {
+    "@clerk/backend": "3.39.1",
     "@fastify/cors": "11.4.3",
     "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "11.3.0",

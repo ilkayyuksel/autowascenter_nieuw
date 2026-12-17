@@ -2,15 +2,21 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import fp from "fastify-plugin";
 
+export type StaffRole = "owner" | "staff";
+
 /**
- * Who is calling. In F2.3 every request is a guest: there is no login yet, and a customer or
- * staff identity is never taken from a header or body. F3 replaces `resolvePrincipal` with
- * Clerk token verification (customer → customers.clerk_user_id, staff → staff_members).
+ * Who is calling. Every request starts as a guest; only plugins/auth.ts replaces that, after it
+ * verified a Clerk session token (F3.1). The kind then comes from the database, never from the
+ * token, a header or a body:
+ * - `staff`: an active `staff_members` row for the Clerk user; `role` "owner" is the owner.
+ * - `customer`: a `customers` row linked to the Clerk user.
+ * - `user`: a verified Clerk user without either (yet); GET /me links or creates the customer.
  */
 export type Principal =
   | { kind: "guest" }
+  | { kind: "user"; clerkUserId: string }
   | { kind: "customer"; customerId: string; clerkUserId: string }
-  | { kind: "staff"; staffMemberId: string; role: "owner" | "staff" };
+  | { kind: "staff"; staffMemberId: string; role: StaffRole; clerkUserId?: string };
 
 const safeRequestId = /^[A-Za-z0-9._-]{8,64}$/;
 

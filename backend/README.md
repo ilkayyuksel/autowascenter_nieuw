@@ -44,6 +44,8 @@ curl -X POST http://127.0.0.1:3001/api/v1/quotes -H "content-type: application/j
 | `src/repositories/` | catalogue loader and transactional booking-request functions |
 | `test/` | `node --test` suites: domain rules, PostgreSQL integration, HTTP API |
 
-No authentication yet: every request is a guest, and there are no customer or admin endpoints
-(Clerk follows in F3). See `docs/DATABASE_DESIGN.md`, `docs/BACKEND_ARCHITECTURE.md` §12 and
-`docs/AUTHENTICATION_AND_SECURITY.md` §8.
+Authentication (F3.1): Clerk session tokens are verified networkless (`src/auth/`,
+`src/plugins/auth.ts`); without a token a request is a guest. Customer endpoints live under
+`/api/v1/me`, the admin guard under `/api/v1/admin` (CRUD follows in F3.2). The first owner is
+created locally with `npm run admin:bootstrap-owner`. See `docs/AUTHENTICATION_AND_SECURITY.md`
+§10–§16, `docs/API_SPECIFICATION.md` §9 and `docs/BACKEND_ARCHITECTURE.md` §14.

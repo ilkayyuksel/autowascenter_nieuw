@@ -302,13 +302,14 @@ describe("server", () => {
     assert.match(String(preflight.headers["access-control-allow-headers"]), /Idempotency-Key/);
   });
 
-  test("no admin or customer endpoints exist before authentication (F3)", async () => {
-    for (const url of [
-      "/api/v1/admin/booking-requests",
-      "/api/v1/admin/prices",
-      "/api/v1/me",
-      "/api/v1/me/booking-requests",
-    ]) {
+  test("customer and admin endpoints require authentication; admin CRUD does not exist yet (F3.1)", async () => {
+    for (const url of ["/api/v1/me", "/api/v1/me/booking-requests", "/api/v1/admin/session"]) {
+      const response = await call("GET", url);
+      assert.equal(response.status, 401, url);
+      assert.equal(response.json["error"].code, "UNAUTHENTICATED", url);
+    }
+    // The admin CRUD API follows in F3.2.
+    for (const url of ["/api/v1/admin/booking-requests", "/api/v1/admin/prices"]) {
       assert.equal((await call("GET", url)).status, 404, url);
     }
   });
@@ -1437,9 +1438,16 @@ describe("abuse protection (F2.4)", () => {
   });
 
   test("no request field or header turns a caller into a customer or staff member", async () => {
+    // F3.1: a bearer token that cannot be verified is refused, never treated as a guest.
+    const before = await count("booking_requests");
+    const forged = await book(bookingBody(), { ...key(), authorization: "Bearer forged" });
+    assert.equal(forged.status, 401);
+    assert.equal(forged.json["error"].code, "UNAUTHENTICATED");
+    assert.equal(forged.headers["www-authenticate"], 'Bearer realm="api"');
+    assert.equal(await count("booking_requests"), before);
+
     const response = await book(bookingBody(), {
       ...key(),
-      authorization: "Bearer forged",
       "x-customer-id": randomUUID(),
       "x-staff-member-id": randomUUID(),
       "x-principal": "staff",

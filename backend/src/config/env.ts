@@ -25,6 +25,15 @@ const originList = z
     "must be a comma-separated list of origins such as https://autowascenter.be",
   );
 
+/** PEM public key; a .env file or Compose may carry the line breaks as literal "\n". */
+const pemPublicKey = z
+  .string()
+  .transform((value) => value.replace(/\\n/g, "\n").trim())
+  .refine(
+    (value) => /^-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----$/.test(value),
+    "must be the PEM public key (-----BEGIN PUBLIC KEY----- … -----END PUBLIC KEY-----)",
+  );
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -61,8 +70,68 @@ const schema = z
     FORM_TIMING_ACTION: z.enum(["log", "reject"]).default("log"),
     /** Lifetime of a signed form start token. */
     FORM_TOKEN_MAX_AGE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+    /**
+     * Clerk (F3.1). Without CLERK_JWT_KEY authentication is off: the public API works and every
+     * bearer token gets 401. The PEM key is public; the secret key only serves the Backend API
+     * lookups (customer linking, owner bootstrap) and is never sent to the website.
+     */
+    CLERK_JWT_KEY: pemPublicKey.optional(),
+    /** Frontend API URL of the Clerk instance (the exact `iss` of its session tokens). */
+    CLERK_ISSUER: z
+      .string()
+      .regex(/^https:\/\/[a-z0-9.-]+$/i, "must be https://<frontend-api-host> without a path")
+      .optional(),
+    /** Website origins allowed in the token's `azp` claim. */
+    CLERK_AUTHORIZED_PARTIES: originList.optional(),
+    /** Only when a JWT template sets `aud`; Clerk session tokens have none. */
+    CLERK_AUDIENCE: z
+      .string()
+      .transform((value) =>
+        value
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
+      )
+      .optional(),
+    CLERK_SECRET_KEY: z
+      .string()
+      .regex(/^sk_(test|live)_[A-Za-z0-9]+$/, "must be a Clerk secret key (sk_test_… or sk_live_…)")
+      .optional(),
   })
   .superRefine((env, ctx) => {
+    const clerkParts = [env.CLERK_JWT_KEY, env.CLERK_ISSUER, env.CLERK_AUTHORIZED_PARTIES];
+    if (clerkParts.some((part) => part !== undefined)) {
+      for (const [name, part] of [
+        ["CLERK_JWT_KEY", env.CLERK_JWT_KEY],
+        ["CLERK_ISSUER", env.CLERK_ISSUER],
+        ["CLERK_AUTHORIZED_PARTIES", env.CLERK_AUTHORIZED_PARTIES],
+      ] as const) {
+        if (part === undefined || (Array.isArray(part) && part.length === 0)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [name],
+            message: "required together with the other CLERK_ settings",
+          });
+        }
+      }
+    }
+    if (env.CLERK_AUTHORIZED_PARTIES?.includes("*")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["CLERK_AUTHORIZED_PARTIES"],
+        message: "'*' is not allowed",
+      });
+    }
+    if (
+      env.NODE_ENV === "production" &&
+      env.CLERK_AUTHORIZED_PARTIES?.some((origin) => !origin.startsWith("https://"))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["CLERK_AUTHORIZED_PARTIES"],
+        message: "must be https:// in production",
+      });
+    }
     if (env.NODE_ENV === "production" && env.CORS_ORIGIN.includes("*")) {
       ctx.addIssue({
         code: "custom",
@@ -102,6 +171,35 @@ export interface ServerConfig {
   corsOrigins: string[];
   trustProxy: string | false;
   abuse: AbuseConfig;
+  auth: AuthConfig;
+}
+
+/** Clerk settings of the API (F3.1). */
+export interface AuthConfig {
+  /** null: authentication not configured (all bearer tokens get 401). */
+  verifier: {
+    jwtKey: string;
+    issuer: string;
+    authorizedParties: string[];
+    audience: string[];
+  } | null;
+  /** Backend API key for customer linking and the owner bootstrap; null: those return 503. */
+  secretKey: string | null;
+}
+
+export function authConfig(env: Env): AuthConfig {
+  return {
+    verifier:
+      env.CLERK_JWT_KEY && env.CLERK_ISSUER && env.CLERK_AUTHORIZED_PARTIES?.length
+        ? {
+            jwtKey: env.CLERK_JWT_KEY,
+            issuer: env.CLERK_ISSUER,
+            authorizedParties: env.CLERK_AUTHORIZED_PARTIES,
+            audience: env.CLERK_AUDIENCE ?? [],
+          }
+        : null,
+    secretKey: env.CLERK_SECRET_KEY ?? null,
+  };
 }
 
 /** Abuse protection beyond the per-route rate limits (F2.4). */
@@ -134,6 +232,7 @@ export function serverConfig(env: Env): ServerConfig {
     logLevel: env.LOG_LEVEL,
     corsOrigins: env.CORS_ORIGIN,
     trustProxy: env.TRUST_PROXY?.trim() || false,
+    auth: authConfig(env),
     abuse: {
       signingSecret: env.REQUEST_SIGNING_SECRET ?? null,
       bookingRequestsPerDay: env.BOOKING_REQUESTS_PER_IP_PER_DAY,
@@ -154,6 +253,13 @@ export function describeEnv(env: Env) {
     requestSigningSecret: env.REQUEST_SIGNING_SECRET ? "present" : "missing",
     bookingRequestsPerDay: env.BOOKING_REQUESTS_PER_IP_PER_DAY,
     formTiming: `${env.FORM_TIMING_ACTION} < ${env.FORM_MIN_FILL_SECONDS}s`,
+    clerkAuth: env.CLERK_JWT_KEY ? "configured" : "disabled",
+    clerkAuthorizedParties: env.CLERK_AUTHORIZED_PARTIES?.length ?? 0,
+    clerkSecretKey: env.CLERK_SECRET_KEY
+      ? env.CLERK_SECRET_KEY.startsWith("sk_live_")
+        ? "present (production instance)"
+        : "present (development instance)"
+      : "missing",
   };
 }
 

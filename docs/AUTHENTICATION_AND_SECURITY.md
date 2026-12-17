@@ -1,7 +1,8 @@
-# Authenticatie en beveiliging — Autowascenter (F2.1 ontwerp)
+# Authenticatie en beveiliging — Autowascenter (F2.1 ontwerp, F3.1 geïmplementeerd)
 
-Status: **ontwerp**. Clerk is in F2.1 niet geconfigureerd en er zijn geen sleutels
-aangemaakt. Uitgangspunt blijft `docs/ARCHITECTURE.md`: `ClerkProvider` in de frontend,
+Status: §1–§7 zijn het F2.1-ontwerp. **Clerk is sinds F3.1 geïmplementeerd** (§10–§16); waar het
+ontwerp afwijkt, geldt §10 en verder. Er zijn nog geen echte Clerk-sleutels in de repository of
+in een gedeelde configuratie. Uitgangspunt blijft `docs/ARCHITECTURE.md`: `ClerkProvider` in de frontend,
 **geen** globale `clerkMiddleware()`, en de publieke site rendert zonder Clerk-secret.
 
 ## 1. Rollen
@@ -331,3 +332,260 @@ formuliertokens ongeldig en begint de daglimiet van die dag opnieuw te tellen.
 Append-only historiek voor alle rollen, onveranderlijke snapshots, geen DELETE op aanvragen voor
 de app-rol, CHECKs op eindprijs en akkoord, en de exclusieconstraint tegen overlap
 (`DATABASE_DESIGN.md` §12).
+
+## 10. Implementatie F3.1: Clerk
+
+### 10.1 Uitgangspunt uit de eerdere proef
+
+De Clerk-proef van F0 (`@clerk/tanstack-react-start` 1.7.32, `@clerk/backend` 3.39.0, 10/10
+verificatietests) liet zien dat Clerks globale servermiddleware (`clerkMiddleware()`) elke
+publieke pagina liet falen zonder secret (500) en bij een development-instantie elk eerste bezoek
+omleidde (307). F3.1 volgt daarom variant B van die proef:
+
+- website: alleen `ClerkProvider`, **geen** `clerkMiddleware()`; `src/start.ts` (foutpagina +
+  CSRF-bescherming voor serverfuncties) is ongewijzigd;
+- API: eigen verificatie met `verifyToken` en `CLERK_JWT_KEY`, zonder netwerk per request.
+
+Versies (exact gepind, ouder dan 24 uur volgens `bunfig.toml`): `@clerk/tanstack-react-start`
+1.7.33 en `@clerk/backend` 3.39.1. Dat is de patchrelease van dezelfde major als in de proef, en
+boven het minimum 3.36.0 dat Clerk voor netwerkloze verificatie met 3072-bit-sleutels vraagt.
+
+### 10.2 Tokenvalidatie in de API
+
+`backend/src/auth/clerk-verifier.ts` + `backend/src/plugins/auth.ts` (één `onRequest`-hook,
+na de rate limit):
+
+| Controle | Door | Fout |
+|---|---|---|
+| `Authorization: Bearer <token>`; ander formaat of meerdere tokens | plugin | 401 |
+| Compact JWS, ≤ 8 kB | verifier | 401 `malformed` |
+| Sessietoken (header `cat` van Clerk-sessietokens; geen JWT-template, OAuth- of M2M-token) | verifier | 401 `not-a-session-token` |
+| RS256-handtekening met de PEM-sleutel (`CLERK_JWT_KEY`) | `verifyToken` | 401 `token-invalid-signature` / `token-invalid-algorithm` |
+| `exp`, `nbf`, `iat` met 5 s speling | `verifyToken` | 401 `token-expired`, `token-not-active-yet` |
+| `iss` = `CLERK_ISSUER` (verifyToken controleert `iss` **alleen** als de issuer wordt meegegeven; wij geven hem altijd mee) | `verifyToken` | 401 `token-invalid-issuer` |
+| `azp` aanwezig en in `CLERK_AUTHORIZED_PARTIES` | `verifyToken` + verifier | 401 |
+| `aud` als `CLERK_AUDIENCE` is ingesteld (verifyToken slaat dit over als het token geen `aud` heeft; de verifier eist het dan zelf) | verifier | 401 `aud-missing` |
+| `sub` = `user_…`, `sid` = `sess_…` | verifier | 401 |
+
+- Een ongeldig token valt **nooit** terug op gast, ook niet op publieke routes.
+- Uit het token wordt alleen `sub` (Clerk-user-ID) en `sid` gebruikt. Rollen, metadata,
+  organisatieclaims of e-mail in het token worden genegeerd.
+- Logs: alleen `auth.rejected` met de korte reden. De `authorization`-header wordt geredigeerd;
+  token, claims en sleutels komen nooit in een log of response.
+- Zonder `CLERK_JWT_KEY` staat authenticatie uit: gasten werken, elk token krijgt 401, en de
+  API logt bij het opstarten een waarschuwing.
+
+### 10.3 Principals
+
+| Kind | Hoe | Mag |
+|---|---|---|
+| `guest` | geen token | publieke API |
+| `user` | geldig token, geen klantrecord en geen actieve staff | `GET /me` (maakt of koppelt het klantrecord) |
+| `customer` | geldig token + `customers.clerk_user_id` | eigen profiel en eigen aanvragen |
+| `staff` (rol `staff`) | geldig token + actieve `staff_members`-rij | zie §10.5 |
+| `staff` (rol `owner`) | idem met `role = 'owner'` | alles |
+
+Een inactieve staff-rij geeft geen adminrechten; die persoon is gewoon klant. Repositories
+controleren binnen hun transactie opnieuw dat een staff-ID actief is (`FOR SHARE`), en
+staffbeheer leest de rol van de handelende owner opnieuw uit de databank.
+
+### 10.4 Frontend
+
+| Onderdeel | Bestand |
+|---|---|
+| Publishable key, **runtime** uit `CLERK_PUBLISHABLE_KEY` via een serverfunctie (Lovable-preview: `VITE_CLERK_PUBLISHABLE_KEY`); alleen een geldige `pk_test_`/`pk_live_` wordt doorgegeven | `src/lib/clerk-config.ts` |
+| `ClerkProvider` (zonder middleware, telemetrie uit, Autowascenter-kleuren) en context "auth aan/uit" | `src/components/autowas/auth.tsx`, `src/routes/__root.tsx` |
+| `/sign-in/*` en `/sign-up/*` (catch-all voor Clerks tussenstappen, `noindex`, niet in de sitemap) | `src/routes/sign-in.$.tsx`, `sign-up.$.tsx` |
+| Header: "Inloggen" of Clerks `UserButton` (profiel, afmelden); mobiel menu: status "Aangemeld als …" en "Afmelden" | `AccountMenu`, `MobileAccountMenu` |
+
+- Zonder publishable key rendert de site precies zoals vroeger: geen accountmenu, en
+  `/sign-in` meldt dat inloggen nog niet beschikbaar is.
+- Alle publieke pagina's (home, carwash, exclusieve detailing, stadspagina's, bedrijven,
+  cadeaubon, contact, over ons) blijven publiek en renderen op de server zonder Clerk. Getest met
+  en zonder sleutel: alle routes 200, een onbekende stad 404.
+- Prijs van deze keuze: de server kent de aanmeldstatus niet; de knoppen verschijnen pas in de
+  browser.
+- `/account` en `/admin` blijven demo's tot F4. UI tonen of verbergen is nooit autorisatie.
+
+### 10.5 Rollen en rechten
+
+Eén bron: `backend/src/auth/permissions.ts` (`authorize(principal, permission)`).
+
+| Recht | Staff | Owner |
+|---|---|---|
+| `bookings:read`: aanvragen bekijken | ✔ | ✔ |
+| `bookings:manage`: statussen, eindprijs, inplannen, annuleren (volgens `BOOKING_DOMAIN_RULES.md` §13) | ✔ | ✔ |
+| `schedule:read`, `schedule:blocks:manage`: agenda en blokkades | ✔ | ✔ |
+| `customers:read`: klantgegevens nodig voor het werk | ✔ | ✔ |
+| `enquiries:read`, `enquiries:manage`: contact-, offerte- en cadeaubonaanvragen | ✔ | ✔ |
+| `catalog:manage`: diensten en prijzen | ✘ | ✔ |
+| `durations:manage`: behandelingsduur | ✘ | ✔ |
+| `work_hours:manage`: (detailing)werkuren | ✘ | ✔ |
+| `zones:manage`, `promotions:manage`, `gallery:manage` | ✘ | ✔ |
+| `settings:manage`: instellingen | ✘ | ✔ |
+| `staff:manage`: staff beheren | ✘ | ✔ |
+| `audit:read`: auditlog | ✘ | ✔ |
+
+Regels voor staffbeheer (`backend/src/services/staff.service.ts`, nog zonder HTTP-endpoint):
+
+- alleen een actieve owner;
+- nooit de eigen rol of toegang (geen self-promotion, geen zelfbuitensluiting);
+- altijd minstens één actieve owner;
+- optimistische versie, advisory lock, auditregel per wijziging;
+- een staff-lid toevoegen vereist een bestaande Clerk-gebruiker met geverifieerd primair adres.
+
+Niet toegestaan als bron van rechten: claims of metadata in het token, Clerk public metadata,
+velden of headers in de request, e-mailadressen, en "iedereen die ingelogd is".
+
+Beveiligingsinstellingen en credentials (Clerk-sleutels, databankwachtwoorden, signing secret)
+zijn **geen** applicatierecht: ze bestaan alleen als omgevingsvariabelen op de server en kunnen
+door geen enkele rol via de API gewijzigd worden.
+
+## 11. Klantidentiteit en gastaanvragen
+
+`backend/src/services/customer-account.service.ts` + `repositories/customers.ts`, bij de eerste
+`GET /me` (of een andere `/me`-aanroep):
+
+1. Bestaat er een klantrecord met deze Clerk-user-ID? Dan dat record (geen Clerk-call).
+2. Zo niet: de API haalt de gebruiker server-side op via de Clerk Backend API
+   (`CLERK_SECRET_KEY`). Alleen het **primaire** adres telt, en alleen als Clerk het als
+   `verified` meldt. Anders `403 EMAIL_NOT_VERIFIED` en er gebeurt niets. Een geblokkeerd of
+   vergrendeld account geeft `403 ACCOUNT_DISABLED`; een gebruiker die Clerk niet kent `401`.
+3. Niet-gekoppelde, niet-geanonimiseerde klantrecords met exact dat genormaliseerde adres
+   (`lower(trim())`):
+   - precies één: dat record wordt gekoppeld (`linked`); bestaande naam en telefoon blijven;
+   - geen: nieuw record met naam uit Clerk (`created`);
+   - meerdere: **geen** automatische koppeling, nieuw record (`created_unlinked`); de auditregel
+     telt de kandidaten, staff lost het op.
+4. Gastaanvragen (`booking_requests.customer_id IS NULL`) met hetzelfde adres in
+   `contact_email` worden aan de klant gekoppeld, behalve bij `created_unlinked`.
+5. Nooit op naam of telefoon.
+
+Gelijktijdigheid: alles in één transactie met een advisory lock per Clerk-gebruiker (twee
+tabbladen, dubbele klik) en per e-mailadres (twee accounts met hetzelfde adres); kandidaten
+`FOR UPDATE`; de unieke index op `clerk_user_id` is de laatste verdediging. Getest met acht
+gelijktijdige eerste aanmeldingen van twee gebruikers: één record per gebruiker, één koppeling,
+elke aanvraag één keer gekoppeld.
+
+**Restrisico (bewust aanvaard, ontwerp F2.1 optie B):** een gast kan een verkeerd e-mailadres
+intikken. De eigenaar van dat adres ziet die aanvraag dan na aanmelding. Het adres is wel door
+Clerk geverifieerd, dus niemand kan zich andermans aanvragen toe-eigenen. Gastaanvragen die
+**na** de eerste aanmelding met hetzelfde adres binnenkomen, worden niet automatisch
+nagekoppeld; aangemeld aanvragen koppelt ze meteen (F4 kan een expliciete "koppel"-actie toevoegen).
+
+Wat een klant mag wijzigen (`PATCH /me`): voornaam, familienaam en telefoon, met dezelfde
+validatie als de website (`bookingCustomerSchema`). Het e-mailadres wijzigt alleen in Clerk.
+
+## 12. Eerste owner (bootstrap)
+
+Er is geen endpoint en geen UI om iemand admin te maken. De eerste owner ontstaat via een
+bewuste lokale beheeractie:
+
+```bash
+cd backend
+# 1. Registreer jezelf op de website (/sign-up) en bevestig je e-mailadres.
+# 2. Zoek je user-ID (user_…) in het Clerk Dashboard → Users.
+npm run admin:bootstrap-owner -- --clerk-user-id user_XXXX --display-name "Naam" --confirm user_XXXX
+```
+
+- Vereist `DATABASE_URL` en `CLERK_SECRET_KEY` in `backend/.env`. Op de server:
+  `docker compose -f deploy/compose.yaml run --rm api node src/scripts/bootstrap-owner.ts …`.
+- Werkt alleen zolang er **geen actieve owner** bestaat (advisory lock; twee gelijktijdige
+  pogingen geven precies één owner). Daarna: `OWNER_EXISTS`, er verandert niets.
+- De Clerk-gebruiker moet bestaan, mag niet geblokkeerd of vergrendeld zijn en moet een
+  geverifieerd primair e-mailadres hebben.
+- `--confirm` herhaalt de user-ID, zodat een geplakt commando niet per ongeluk draait.
+- Bestaat er al een staff-rij voor die gebruiker (bijvoorbeeld een gedeactiveerde owner), dan
+  wordt die opnieuw actieve owner. Dit is ook de noodprocedure als er geen actieve owner meer is.
+- Auditregel met `actor: "bootstrap-cli"`.
+
+## 13. Omgevingsvariabelen
+
+| Variabele | Waar | Geheim? | Betekenis |
+|---|---|---|---|
+| `CLERK_PUBLISHABLE_KEY` | web (runtime) | nee | `pk_test_…`/`pk_live_…`; in Compose `AW_CLERK_PUBLISHABLE_KEY` |
+| `VITE_CLERK_PUBLISHABLE_KEY` | `.env.local` voor `bun run dev` / Lovable | nee | zelfde sleutel voor de Vite-dev-server |
+| `CLERK_TELEMETRY_DISABLED` | web | nee | `1` |
+| `CLERK_JWT_KEY` | API | nee (publieke sleutel), wel configuratie | PEM-sleutel, op één regel met `\n` |
+| `CLERK_ISSUER` | API | nee | Frontend API URL, `https://<naam>.clerk.accounts.dev` |
+| `CLERK_AUTHORIZED_PARTIES` | API | nee | origins van de website, kommagescheiden; `*` verboden; https in productie |
+| `CLERK_AUDIENCE` | API | nee | optioneel, alleen bij een JWT-template met `aud` |
+| `CLERK_SECRET_KEY` | API (+ bootstrap) | **ja** | `sk_test_…`; nooit in de website, Git, logs of build-argumenten |
+
+- De drie verificatievariabelen staan er samen of geen enkele; anders start de API niet.
+- De startlog toont alleen `clerkAuth: configured|disabled`, het aantal origins en
+  `clerkSecretKey: present (development instance)|missing`, nooit een waarde.
+- Docker: alle waarden komen als runtime-omgeving uit het genegeerde `deploy/.env`. De web-image
+  heeft geen build-argumenten en bevat geen Clerk-waarde; de clientbundle is gescand op
+  `sk_`-sleutels en PEM-blokken (geen treffers).
+
+## 14. Lokale configuratie van een Clerk Development Instance
+
+1. Maak in het Clerk Dashboard een **aparte** applicatie (development instance) voor de nieuwe
+   site. Gebruik niet de Auth0-tenant of iets van de oude productie.
+2. *User & authentication*: e-mailadres verplicht en **verificatie verplicht**. Voornaam en
+   familienaam optioneel (de API vult niets in als ze ontbreken). Voor beheerders later MFA.
+3. *Paths*: sign-in URL `/sign-in`, sign-up URL `/sign-up` (de componenten gebruiken
+   `routing="path"`).
+4. *API keys*: kopieer
+   - de publishable key naar `.env.local` (`VITE_CLERK_PUBLISHABLE_KEY`) en/of
+     `deploy/.env` (`AW_CLERK_PUBLISHABLE_KEY`);
+   - de secret key naar `backend/.env` (`CLERK_SECRET_KEY`) en/of `deploy/.env`;
+   - "Show JWT public key → PEM Public Key" naar `CLERK_JWT_KEY` (één regel, `\n`);
+   - de Frontend API URL naar `CLERK_ISSUER`.
+5. `CLERK_AUTHORIZED_PARTIES`: de origin(s) waarop je de site opent, bv.
+   `http://localhost:8080,http://127.0.0.1:3100`.
+6. Herstart API en website. Controle: de startlog toont `clerkAuth: "configured"`, en de header
+   toont "Inloggen".
+7. Registreer, bevestig je e-mailadres en voer de bootstrap (§12) uit.
+
+Zet nooit een sleutel in de chat, in Git of in een gedeelde map; alleen in de genegeerde
+`.env`-bestanden.
+
+## 15. Webhooks: beoordeling (bewust niet gebouwd in F3.1)
+
+Webhooks zijn in F3.1 **niet nodig**:
+
+- De koppeling gebeurt op het moment dat het telt (eerste `/me`), met een directe, server-side
+  opvraging bij Clerk. Clerk noemt webhooks zelf "eventually consistent": ze kunnen laat, dubbel
+  of in de verkeerde volgorde aankomen.
+- Geen enkele beveiligingsbeslissing hangt van Clerk-data in onze databank af; rollen staan in
+  `staff_members`, en elk request wordt met het token geverifieerd.
+- Een webhook vraagt een publiek endpoint, een extra secret en een tunnel om lokaal te testen.
+
+Wat later wel nuttig is: een gewijzigd e-mailadres en een verwijderd account. Ontwerp voor
+F4 of later:
+
+- `POST /api/webhooks/clerk`, publiek maar alleen met een geldige Svix-handtekening
+  (`verifyWebhook` uit `@clerk/backend/webhooks`, `CLERK_WEBHOOK_SIGNING_SECRET`);
+- tabel `processed_webhook_events (svix_id PK, type, received_at)`: een dubbel event wordt
+  genegeerd;
+- per klant de `updated_at` van de Clerk-gebruiker bewaren, zodat een ouder event nooit
+  nieuwere gegevens overschrijft;
+- `user.deleted`: alleen `clerk_user_id` loskoppelen en eventueel anonimiseren (§16), nooit
+  aanvragen, historiek of audit verwijderen;
+- een webhook is nooit de enige controle voor een API-request.
+
+## 16. Privacy en accountbeheer
+
+Er is nog geen goedgekeurd bewaarbeleid (open beslissingen B11/B12). Daarom in F3.1:
+
+- geen automatische verwijdering van accounts, aanvragen, statushistoriek of auditlog;
+- snapshots in aanvragen blijven onveranderlijk (databanktriggers uit F2.4);
+- de auditlog bewaart bij klantwijzigingen alleen **welke velden** wijzigden en de uitkomst van
+  een koppeling, geen namen, adressen of telefoonnummers;
+- identiteit (`clerk_user_id`, `email_verified_at`) en persoonsgegevens (naam, telefoon,
+  e-mail) staan in aparte kolommen; naam en telefoon zijn optioneel (migratie `0004`).
+
+**Procedure voor een later wisverzoek** (handmatig, als eigenaar van de databank, na
+goedkeuring van het beleid):
+
+1. Identiteit controleren via Clerk (aangemelde gebruiker of een geverifieerd e-mailadres).
+2. In één transactie: `customers` → naam, telefoon en `clerk_user_id` op `NULL`, e-mail
+   vervangen door een niet-terug te leiden waarde, `anonymized_at = now()`; voertuigen
+   deactiveren.
+3. Contactvelden van aanvragen anonimiseren vraagt een bewuste uitzondering op de
+   snapshottrigger (beleid B12), want de huidige databank weigert die wijziging. Prijs, status en
+   historiek blijven voor de boekhouding.
+4. Account in Clerk verwijderen.
+5. Een auditregel met alleen de klant-ID en "anonymised".

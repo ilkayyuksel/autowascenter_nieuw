@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { addressLine, business, links, navigation, openingHours } from "@/lib/site";
+import { AccountMenu, MobileAccountMenu } from "@/components/autowas/auth";
 
 export function Brand() {
   return (
@@ -86,6 +87,7 @@ export function Header() {
             ))}
           </nav>
           <div className="aw-header__actions">
+            <AccountMenu />
             <Link
               to="/exclusieve-detailing"
               hash="boeken"
@@ -127,6 +129,7 @@ export function Header() {
               <a href={links.tel} className="aw-btn aw-btn--outline">
                 <Phone size={17} aria-hidden="true" /> {business.phone.display}
               </a>
+              <MobileAccountMenu />
               <OpeningHours compact />
             </div>
           </nav>

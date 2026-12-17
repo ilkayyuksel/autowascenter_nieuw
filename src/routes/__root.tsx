@@ -11,7 +11,9 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
+import { AuthProvider } from "@/components/autowas/auth";
 import { Header, Footer } from "@/components/autowas/layout";
+import { getClerkPublicConfig } from "@/lib/clerk-config";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
@@ -97,6 +99,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
   }),
+  // Clerk's publishable key, read once on the server at runtime (src/lib/clerk-config.ts).
+  loader: () => getClerkPublicConfig(),
+  staleTime: Infinity,
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
@@ -119,12 +124,15 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const { publishableKey } = Route.useLoaderData();
   const adminLayout = useRouterState({select:s=>s.location.pathname === "/admin"});
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      {!adminLayout && <Header />}<main id="main"><Outlet /></main>{!adminLayout && <Footer />}
+      <AuthProvider publishableKey={publishableKey}>
+        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+        {!adminLayout && <Header />}<main id="main"><Outlet /></main>{!adminLayout && <Footer />}
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

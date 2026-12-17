@@ -3,11 +3,12 @@
  * scheduling, completion and cancellation are authorised. HTTP routes never change a status
  * themselves; F3 adds Clerk-protected /me and /admin routes that only call these functions.
  *
- * Authorisation boundary: a Principal comes from the request context. In F2.4 that is always a
- * guest (no login exists), so every function here refuses it. Staff and customer principals are
- * only created by F3's Clerk verification; tests construct them directly, there is no header, body
- * field or environment switch that creates one. The repository checks again inside the
- * transaction that a staff member is active and that a customer owns the request.
+ * Authorisation boundary: a Principal comes from the request context (plugins/auth.ts, F3.1): a
+ * guest, or a verified Clerk user resolved against the database. Staff actions go through the
+ * central permission check (auth/permissions.ts, "bookings:manage"). Tests construct principals
+ * directly; there is no header, body field or environment switch that creates one. The repository
+ * checks again inside the transaction that a staff member is active and that a customer owns the
+ * request.
  */
 import type { Database } from "../db/client.ts";
 import type { BookingStatus } from "../../../packages/domain/src/index.ts";
@@ -21,6 +22,7 @@ import {
   type Actor,
 } from "../repositories/booking-requests.ts";
 import { DomainError } from "../repositories/errors.ts";
+import { authorize } from "../auth/permissions.ts";
 
 interface Target {
   id: string;
@@ -32,16 +34,21 @@ interface Target {
 }
 
 function staffActor(principal: Principal): Actor {
-  if (principal.kind === "guest") throw new DomainError("UNAUTHENTICATED", "Sign in first");
-  if (principal.kind !== "staff") throw new DomainError("FORBIDDEN", "Staff only");
-  return { type: "staff", staffMemberId: principal.staffMemberId };
+  return { type: "staff", staffMemberId: authorize(principal, "bookings:manage").staffMemberId };
 }
 
 function staffOrCustomerActor(principal: Principal): Actor {
-  if (principal.kind === "guest") throw new DomainError("UNAUTHENTICATED", "Sign in first");
-  return principal.kind === "staff"
-    ? { type: "staff", staffMemberId: principal.staffMemberId }
-    : { type: "customer", customerId: principal.customerId };
+  switch (principal.kind) {
+    case "guest":
+      throw new DomainError("UNAUTHENTICATED", "Sign in first");
+    case "user":
+      // Signed in, but no customer profile yet (GET /me creates it): owns no request.
+      throw new DomainError("FORBIDDEN", "No customer profile");
+    case "staff":
+      return staffActor(principal);
+    case "customer":
+      return { type: "customer", customerId: principal.customerId };
+  }
 }
 
 const optional = <T>(value: T | undefined, key: string) =>

@@ -4,19 +4,23 @@ import { app, staffRole, timestamps, version } from "./common.ts";
 import { vehicleCategories } from "./catalog.ts";
 
 /**
- * Business data of a customer. Clerk is the identity; `clerk_user_id` is set only after a verified
- * sign-in, never by matching an e-mail address (no automatic account merge).
+ * Business data of a customer. Clerk is the identity; `clerk_user_id` is set only from a verified
+ * session token. An existing record without a Clerk user is linked only when the Clerk user's
+ * primary e-mail address is verified and exactly one unlinked record has that address (F3.1,
+ * services/customer-account.service.ts); never by name or phone. Names and phone are optional: a
+ * Clerk account need not have them, and nothing is invented. They stay separate from the identity
+ * columns so a later privacy request can anonymise them without touching history.
  */
 export const customers = app.table(
   "customers",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     clerkUserId: text("clerk_user_id").unique(),
-    firstName: text("first_name").notNull(),
-    lastName: text("last_name").notNull(),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
     email: text("email").notNull(),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
-    phone: text("phone").notNull(),
+    phone: text("phone"),
     anonymizedAt: timestamp("anonymized_at", { withTimezone: true }),
     ...timestamps(),
     version: version(),

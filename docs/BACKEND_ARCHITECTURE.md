@@ -276,8 +276,10 @@ export async function api<T>(path: string, init: RequestInit & { token?: string 
 | `DB_APP_ROLE` | nee | F2.2 · na het migreren krijgt deze rol DML-rechten op schema `app` (`aw_new_app`) |
 | `TEST_ADMIN_DATABASE_URL` | alleen tests | F2.2 · superuser op de lokale maintenance-databank; tests maken en verwijderen `aw_test_<random>` |
 | `CLERK_JWT_KEY` | ja (zodra auth actief) | PEM-publieke sleutel voor verificatie zonder netwerk |
+| `CLERK_ISSUER` | ja (zodra auth actief) | F3.1 · Frontend API URL, exacte `iss` |
 | `CLERK_SECRET_KEY` | ja (zodra auth actief) | alleen om profielgegevens op te halen via de Backend API |
 | `CLERK_AUTHORIZED_PARTIES` | ja | bv. `https://autowascenter.be`; controle van de `azp`-claim |
+| `CLERK_AUDIENCE` | nee | F3.1 · alleen bij een JWT-template met `aud` |
 | `TRUST_PROXY` | productie | IP of subnet van de Caddy-container, nooit `true` |
 | `CORS_ORIGIN` | alleen dev | kommagescheiden allowlist |
 | `UPLOAD_DIR` | ja | `/data/uploads` (volume) |
@@ -449,3 +451,32 @@ De regels staan in `BOOKING_DOMAIN_RULES.md` §13, de foutcodes in `API_SPECIFIC
 de databankwijzigingen in `DATABASE_DESIGN.md` §12 en de beveiliging in
 `AUTHENTICATION_AND_SECURITY.md` §9. Nog steeds niet gebouwd: Clerk, login, admin-API,
 koppeling van website en portaal, e-mail, betalingen en deployment.
+
+## 14. Implementatie F3.1: Clerk-authenticatie en identiteit
+
+| Onderdeel | Locatie |
+|---|---|
+| Tokenverificatie (`verifyToken`, netwerkloos, extra eisen) | `backend/src/auth/clerk-verifier.ts` |
+| Clerk Backend API (alleen bij koppelen en bootstrap) | `backend/src/auth/identity.ts` |
+| Permissiematrix en `authorize()` | `backend/src/auth/permissions.ts` |
+| `onRequest`-hook: token → principal uit de databank | `backend/src/plugins/auth.ts` (na rate limit en databank) |
+| `/api/v1/me` (guard + profiel + eigen aanvragen) | `backend/src/routes/me.ts`, `schemas/me.ts`, `services/customer-account.service.ts`, `repositories/customers.ts` |
+| `/api/v1/admin` (guard + `/session`) | `backend/src/routes/admin.ts` |
+| Staffbeheer en owner-bootstrap (service, CLI) | `backend/src/services/staff.service.ts`, `scripts/bootstrap-owner.ts` (`npm run admin:bootstrap-owner`) |
+| Migratie | `backend/drizzle/0004_f31_identity.sql` (naam en telefoon van klanten optioneel) |
+| Website | `src/lib/clerk-config.ts`, `src/components/autowas/auth.tsx`, `src/routes/sign-in.$.tsx`, `sign-up.$.tsx`, `__root.tsx`, header in `layout.tsx` |
+| Tests | `backend/test/auth.test.ts` (40, echte RS256-tokens door `verifyToken`, tijdelijke PostgreSQL, minimale app-rol), `src/test/auth-config.test.ts` |
+
+Volgorde van registratie: foutafhandeling → request-context (gast) → security → rate limit →
+databank → **auth** → routes. Elke groep (`/me`, `/admin`) heeft één `onRequest`-guard op het
+hele prefix, dus een route zonder guard is in die groep niet mogelijk.
+
+Beslissingen:
+
+- geen Clerk-middleware in de website (proef F0);
+- de publishable key wordt tijdens runtime geladen, zodat één image voor elke omgeving werkt
+  zonder build-argument;
+- geen webhooks in F3.1 (`AUTHENTICATION_AND_SECURITY.md` §15);
+- de Clerk-SDK wordt alleen in `backend/src/auth/` gebruikt.
+
+Details: `AUTHENTICATION_AND_SECURITY.md` §10–§16, `API_SPECIFICATION.md` §9.

@@ -220,6 +220,39 @@ export function fromDomainError(error: DomainError): ApiError {
       return new ApiError(401, "UNAUTHENTICATED", "Meld je eerst aan.");
     case "FORBIDDEN":
       return new ApiError(403, "FORBIDDEN", "Je hebt geen toegang tot deze actie.");
+    case "PROFILE_INVALID":
+      return new ApiError(400, "VALIDATION_ERROR", "Controleer de ingevulde gegevens.", {
+        fields: issueFields(error.details),
+      });
+    case "EMAIL_NOT_VERIFIED":
+      return new ApiError(
+        403,
+        "EMAIL_NOT_VERIFIED",
+        "Bevestig eerst je e-mailadres in je account. Daarna kunnen we je gegevens koppelen.",
+      );
+    case "ACCOUNT_DISABLED":
+      return new ApiError(403, "ACCOUNT_DISABLED", "Dit account is geblokkeerd.");
+    case "IDENTITY_UNAVAILABLE":
+      return new ApiError(
+        503,
+        "IDENTITY_UNAVAILABLE",
+        "Je account kan nu niet geverifieerd worden. Probeer het later opnieuw.",
+        { extra: { retryAfterSeconds: 30 } },
+      );
+    case "SELF_CHANGE_FORBIDDEN":
+      return new ApiError(403, "FORBIDDEN", "Je kunt je eigen rol of toegang niet wijzigen.");
+    case "LAST_OWNER":
+      return new ApiError(
+        409,
+        "LAST_OWNER",
+        "Er moet altijd minstens één actieve eigenaar blijven.",
+      );
+    case "OWNER_EXISTS":
+      return new ApiError(409, "OWNER_EXISTS", "Er bestaat al een actieve eigenaar.");
+    case "STAFF_EXISTS":
+      return new ApiError(409, "STAFF_EXISTS", "Deze gebruiker is al een medewerker.");
+    case "UNKNOWN_CLERK_USER":
+      return new ApiError(422, "UNKNOWN_CLERK_USER", "Deze gebruiker bestaat niet in Clerk.");
     case "USE_SCHEDULE":
       return new ApiError(
         409,

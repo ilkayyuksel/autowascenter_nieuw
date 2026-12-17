@@ -881,3 +881,26 @@ back-up (§11.7).
 Omdat historiek niet te verwijderen is, kan een aanvraag niet zomaar gewist worden. Een
 wisverzoek (GDPR) wordt een bewuste onderhoudsprocedure die persoonsgegevens anonimiseert in
 plaats van rijen te verwijderen; die procedure moet nog beslist worden (open beslissing B12).
+
+## 13. Implementatie F3.1
+
+Migratie `0004_f31_identity.sql` (gegenereerd met `drizzle-kit generate --name f31_identity`):
+`customers.first_name`, `last_name` en `phone` worden optioneel (`DROP NOT NULL`).
+
+- Een Clerk-account hoeft geen naam of telefoon te hebben, en de API verzint niets.
+- De bestaande CHECKs (lengte) blijven en gelden alleen voor ingevulde waarden.
+- Additief: geen data gewijzigd of verwijderd.
+- Terugdraaien kan alleen als er geen `NULL`-waarden zijn (`SET NOT NULL`).
+
+Gedrag zonder schemawijziging:
+
+| Onderwerp | Hoe |
+|---|---|
+| Koppeling | `customers.clerk_user_id` (uniek) wordt gezet bij de eerste `GET /me` (`AUTHENTICATION_AND_SECURITY.md` §11) |
+| Gastaanvragen | krijgen `booking_requests.customer_id` en `version + 1`; `customer_id` valt niet onder de snapshottrigger |
+| Staff | `staff_members`: rol en `active` met `version` en een auditregel per wijziging |
+| Advisory locks | `app.customer_clerk_user`, `app.customer_email` (tweeledige sleutel) en `app.staff_roles` |
+| Audit | entiteiten `customer` (`account_link`, `profile`: alleen veldnamen) en `staff_member` (`staff_add`, `staff_access`, `owner_bootstrap`) |
+
+Staffrijen met auditregels kunnen niet verwijderd worden (FK en append-only auditlog): een
+medewerker wordt gedeactiveerd.

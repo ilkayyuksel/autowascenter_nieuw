@@ -23,7 +23,7 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | Validatie | Zod `strict()`: onbekende velden zijn een fout (`400`). Zo kunnen `totalCents`, `customerId`, `status` of `role` niet worden meegesmokkeld |
 | Idempotentie | `Idempotency-Key: <uuid>` verplicht op `POST /booking-requests` en `POST /enquiries/*` (§2.3) |
 | Caching | catalogus-GET's: `Cache-Control: public, max-age=60` (openingsuren 300) + zwakke `ETag`, `If-None-Match` geeft `304`. Postcode-lookup, health en alle POST's: `no-store` |
-| Auth | F2.3 heeft **geen** login en geen beschermde endpoints. Elke request is een gast; een klant-ID komt nooit uit de body. F3 voegt Clerk toe (`Authorization: Bearer <Clerk session token>` voor `/me/*` en `/admin/*`) |
+| Auth | F3.1: zonder `Authorization`-header is een request een gast; de publieke API werkt zonder login. Met `Authorization: Bearer <Clerk-sessietoken>` verifieert de API het token zelf; een ongeldig of verlopen token geeft **altijd** `401` (nooit stil terug naar gast), ook op publieke routes. Rol en klant komen uit de databank, nooit uit het token of de body (§9) |
 | Taal | `message` in het Nederlands (veilig om te tonen); `code` stabiel in het Engels |
 
 ### Foutcodes
@@ -36,6 +36,8 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | 409 | `PRICE_CHANGED` | `expectedTotalCents` wijkt af van de serverberekening; niets opgeslagen, met `expectedTotalCents` en de nieuwe `quote` (§5.4b) |
 | 409 | `IDEMPOTENCY_CONFLICT` | dezelfde `Idempotency-Key` met een andere inhoud, of voor een ander formulier |
 | 409 | `DUPLICATE_REQUEST` | dezelfde aanvraag (zelfde e-mail, locatie, postcode, voertuig, diensten, data en periode) binnen 10 minuten met een andere key; met `reference` van de eerste |
+| 401 | `UNAUTHENTICATED` | geen of ongeldig Clerk-token op `/me` of `/admin`, of een ongeldig token op eender welke route; met `WWW-Authenticate: Bearer` (§9) |
+| 403 | `FORBIDDEN` · `EMAIL_NOT_VERIFIED` · `ACCOUNT_DISABLED` | onvoldoende rechten; e-mailadres niet bevestigd; Clerk-account geblokkeerd (§9) |
 | 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` | gereserveerd voor admin (F3); de foutafhandeling kent ze al. Alle levenscycluscodes staan in §8 |
 | 413 | `PAYLOAD_TOO_LARGE` | body > 32 kB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | geen `application/json` |
@@ -50,6 +52,7 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | 429 | `DAILY_LIMIT_REACHED` | meer dan `BOOKING_REQUESTS_PER_IP_PER_DAY` (standaard 20) opgeslagen aanvragen vandaag vanaf dit IP; met `Retry-After` tot middernacht (Europe/Brussels) en `retryAfterSeconds` (§2.4) |
 | 500 | `INTERNAL_ERROR` | onverwachte fout; details alleen in de serverlog |
 | 503 | `SERVICE_UNAVAILABLE` | databank onbereikbaar; met `Retry-After: 30` |
+| 503 | `IDENTITY_UNAVAILABLE` | Clerk Backend API onbereikbaar of geen `CLERK_SECRET_KEY`, alleen bij de eerste koppeling; met `Retry-After: 30` |
 
 Volgorde bij meerdere schendingen in een aanvraag: de hoofd-`code` is de ernstigste
 (`OUTSIDE_SERVICE_AREA` > `SERVICE_NOT_OFFERED` > `INVALID_SERVICE_COMBINATION` >
@@ -140,7 +143,10 @@ website het token meestuurt (F3).
 
 ## 3. Klantendpoints (`/me`, Clerk-token verplicht)
 
-> **Ontwerp (F3), niet geïmplementeerd.** In F2.3 bestaan deze routes niet (`404`).
+> **F3.1 geïmplementeerd:** `GET /me`, `PATCH /me`, `GET /me/booking-requests` en
+> `GET /me/booking-requests/:reference` (details in §9). De rest van deze tabel is nog ontwerp
+> (F4). Het koppelen van gastaanvragen gebeurt automatisch bij de eerste `GET /me`; een apart
+> `claim`-endpoint is niet nodig.
 
 De klant-ID komt **altijd** uit het token (`sub` → `customers.clerk_user_id`). Er bestaat geen
 `customerId` in paden of bodies.
@@ -160,7 +166,9 @@ De klant-ID komt **altijd** uit het token (`sub` → `customers.clerk_user_id`).
 
 ## 4. Adminendpoints (`/admin`, Clerk-token + actieve `staff_members`-rij)
 
-> **Ontwerp (F3), niet geïmplementeerd.** In F2.3 bestaan deze routes niet (`404`).
+> **F3.1:** alleen de guard op het hele prefix en `GET /admin/session` bestaan (§9). De
+> CRUD-endpoints hieronder zijn ontwerp voor F3.2; ze geven tot dan `404`. Rechten per rol staan
+> in `AUTHENTICATION_AND_SECURITY.md` §10 en in `backend/src/auth/permissions.ts`.
 
 Rol `owner` mag alles; rol `staff` alleen wat in de kolom "Rol" `staff` vermeldt. Elke
 schrijfactie gebruikt `version` en schrijft naar `audit_log`.
@@ -630,3 +638,63 @@ deze service en deze foutcodes:
 | 422 | `WORK_HOURS_NOT_CONFIGURED` · `SCHEDULE_CLOSED_DAY` · `SCHEDULE_OUTSIDE_WORK_HOURS` · `SCHEDULE_BLOCKED` | werkuren voor die weekdag niet ingesteld, gesloten, buiten de uren, of in een blokkade |
 
 De volgorde van de controles en de regels staan in `BOOKING_DOMAIN_RULES.md` §13.
+
+## 9. Authenticatie en klantidentiteit (F3.1)
+
+### 9.1 Tokens
+
+`Authorization: Bearer <Clerk-sessietoken>` (uit `getToken()` van Clerk in de browser). De API
+verifieert netwerkloos met `CLERK_JWT_KEY` via `verifyToken` van `@clerk/backend` en eist:
+geldige RS256-handtekening, `exp`/`nbf`/`iat` (5 s speling), `iss` = `CLERK_ISSUER`, `azp` in
+`CLERK_AUTHORIZED_PARTIES`, `aud` als `CLERK_AUDIENCE` is ingesteld, een sessietoken (geen
+JWT-template), `sid` en `sub` = `user_…`. Elk probleem geeft `401 UNAUTHENTICATED` zonder
+reden in de response; de reden (bv. `token-expired`) staat als korte code in de log.
+
+| Situatie | Resultaat |
+|---|---|
+| Geen `Authorization`-header | gast; publieke routes werken, `/me` en `/admin` geven `401` |
+| Header die geen `Bearer <token>` is, of meerdere tokens | `401` |
+| Token ongeldig, verlopen, andere issuer, andere `azp`, andere sleutel | `401` |
+| Clerk niet geconfigureerd (geen `CLERK_JWT_KEY`) | elk token `401`; gasten werken |
+| Geldig token | principal uit de databank: actieve `staff_members`-rij → staff/owner; anders gekoppelde klant; anders "user" (nog geen klantrecord) |
+
+### 9.2 Endpoints
+
+| Methode | Endpoint | Body | Response |
+|---|---|---|---|
+| GET | `/me` | — | `200 {data:{firstName,lastName,email,emailVerified,phone,version,createdAt,staffRole,account:{outcome,claimedRequests}}}`. Eerste aanroep koppelt of maakt het klantrecord (§9.3) |
+| PATCH | `/me` | `{firstName?, lastName?, phone? (null wist), expectedVersion}` strict | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
+| GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,preferredDate,alternativeDate,preferredPeriod,priceKind,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,scheduledStartAt,scheduledEndAt,version,createdAt}]`, nieuwste eerst, max. 100 |
+| GET | `/me/booking-requests/:reference` | — | `200` zelfde velden + `items` · `404 NOT_FOUND` voor een onbekende **of andermans** referentie · `400` bij een ongeldige referentie |
+| GET | `/admin/session` | — | `200 {data:{role,permissions[]}}` voor actieve staff · `401` gast · `403` andere gebruikers |
+
+Alle `/me`- en `/admin`-responses: `Cache-Control: no-store`, `Vary: authorization`. Geen
+interne ID's, Clerk-ID's of klant-ID's in responses; geen ID in URL of query bepaalt wiens data
+terugkomt.
+
+### 9.3 Koppelen van klantrecords (`account.outcome`)
+
+| `outcome` | Wanneer |
+|---|---|
+| `existing` | het klantrecord van deze Clerk-gebruiker bestaat al |
+| `linked` | precies één niet-gekoppeld klantrecord heeft het **door Clerk geverifieerde** primaire e-mailadres; dat record wordt gekoppeld |
+| `created` | geen enkel niet-gekoppeld record met dat adres; nieuw record |
+| `created_unlinked` | meerdere niet-gekoppelde records met dat adres: niets automatisch gekoppeld, nieuw record, staff beslist |
+
+`claimedRequests`: gastaanvragen (zonder klant) met hetzelfde adres die bij `linked`/`created`
+aan de klant gekoppeld werden. Een primair adres dat niet geverifieerd is geeft `403
+EMAIL_NOT_VERIFIED` en er wordt niets aangemaakt of gekoppeld. Naam en telefoon worden nooit
+gebruikt om te koppelen.
+
+### 9.4 Foutcodes (F3.1)
+
+| HTTP | code | Wanneer |
+|---|---|---|
+| 401 | `UNAUTHENTICATED` | zie §9.1; ook een geldig token van een gebruiker die Clerk niet meer kent |
+| 403 | `FORBIDDEN` | geen actieve staff op `/admin`; rol zonder het recht; eigen rol of toegang wijzigen |
+| 403 | `EMAIL_NOT_VERIFIED` | primair e-mailadres niet bevestigd in Clerk |
+| 403 | `ACCOUNT_DISABLED` | Clerk-account geblokkeerd of vergrendeld |
+| 409 | `VERSION_CONFLICT` | `expectedVersion` verouderd |
+| 409 | `LAST_OWNER` · `OWNER_EXISTS` · `STAFF_EXISTS` | staffbeheer (service, F3.2-API) en owner-bootstrap |
+| 422 | `UNKNOWN_CLERK_USER` | staff toevoegen of bootstrap voor een onbekende Clerk-gebruiker |
+| 503 | `IDENTITY_UNAVAILABLE` | Clerk onbereikbaar of geen secret key, alleen bij de eerste koppeling |

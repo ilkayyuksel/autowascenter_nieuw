@@ -5,6 +5,8 @@
 import { pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.ts";
+import { createClerkVerifier } from "./auth/clerk-verifier.ts";
+import { createClerkIdentityProvider } from "./auth/identity.ts";
 import { describeEnv, readEnv, requireValue, serverConfig } from "./config/env.ts";
 
 /** Closes the app on SIGTERM/SIGINT; forces an exit if shutdown hangs. */
@@ -46,8 +48,13 @@ export async function startServer() {
   const app = await buildApp({
     config,
     databaseUrl: requireValue(env.DATABASE_URL, "DATABASE_URL"),
+    auth: {
+      verifier: config.auth.verifier ? createClerkVerifier(config.auth.verifier) : null,
+      identity: config.auth.secretKey ? createClerkIdentityProvider(config.auth.secretKey) : null,
+    },
   });
   app.log.info(describeEnv(env), "server.config");
+  if (!config.auth.verifier) app.log.warn("Clerk not configured: every bearer token gets 401");
   registerShutdown(app);
   await app.listen({ host: config.host, port: config.port });
   return app;
