@@ -25,6 +25,7 @@ import {
   priceBasis,
   samePriceBasis,
   scheduleWindowProblem,
+  workDayMinutes,
   type BookingStatus,
 } from "../../packages/domain/src/index.ts";
 
@@ -493,6 +494,19 @@ test("schedule window: work hours must be configured and contain the whole appoi
     scheduleWindowProblem(at(monday, "09:00"), at(monday, "10:00"), []),
     "work_hours_not_configured",
   );
+  // F3.2: a treatment longer than the work day is refused as such, never split over days.
+  assert.equal(
+    scheduleWindowProblem(at(monday, "08:00"), at(tuesday, "02:00"), week, 1080),
+    "exceeds_work_day",
+  );
+  assert.equal(
+    scheduleWindowProblem(at(monday, "08:00"), at(monday, "18:00"), week, 600),
+    null,
+    "exactly the work day fits",
+  );
+  assert.equal(workDayMinutes(week[0]), 600);
+  assert.equal(workDayMinutes(week[1]), null);
+  assert.equal(workDayMinutes(undefined), null);
 });
 
 test("price basis: equal only for the same lines, zone, fee and total", () => {

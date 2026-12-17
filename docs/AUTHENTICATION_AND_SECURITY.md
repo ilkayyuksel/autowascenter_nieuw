@@ -1,7 +1,7 @@
-# Authenticatie en beveiliging — Autowascenter (F2.1 ontwerp, F3.1 geïmplementeerd)
+# Authenticatie en beveiliging — Autowascenter (F2.1 ontwerp, F3.1–F3.2 geïmplementeerd)
 
-Status: §1–§7 zijn het F2.1-ontwerp. **Clerk is sinds F3.1 geïmplementeerd** (§10–§16); waar het
-ontwerp afwijkt, geldt §10 en verder. Er zijn nog geen echte Clerk-sleutels in de repository of
+Status: §1–§7 zijn het F2.1-ontwerp. **Clerk is sinds F3.1 geïmplementeerd** (§10–§16) en de
+**admin-API sinds F3.2** (§17); waar het ontwerp afwijkt, geldt §10 en verder. Er zijn nog geen echte Clerk-sleutels in de repository of
 in een gedeelde configuratie. Uitgangspunt blijft `docs/ARCHITECTURE.md`: `ClerkProvider` in de frontend,
 **geen** globale `clerkMiddleware()`, en de publieke site rendert zonder Clerk-secret.
 
@@ -426,7 +426,8 @@ Eén bron: `backend/src/auth/permissions.ts` (`authorize(principal, permission)`
 | `staff:manage`: staff beheren | ✘ | ✔ |
 | `audit:read`: auditlog | ✘ | ✔ |
 
-Regels voor staffbeheer (`backend/src/services/staff.service.ts`, nog zonder HTTP-endpoint):
+Regels voor staffbeheer (`backend/src/services/staff.service.ts`, sinds F3.2 via
+`GET/POST /admin/staff` en `PATCH /admin/staff/:id`):
 
 - alleen een actieve owner;
 - nooit de eigen rol of toegang (geen self-promotion, geen zelfbuitensluiting);
@@ -589,3 +590,94 @@ goedkeuring van het beleid):
    historiek blijven voor de boekhouding.
 4. Account in Clerk verwijderen.
 5. Een auditregel met alleen de klant-ID en "anonymised".
+
+## 17. Admin-API (F3.2): autorisatie, audit en privacy
+
+### 17.1 Eén autorisatiesysteem, drie lagen
+
+Er is geen tweede rechtensysteem: alle lagen gebruiken `authorize()` en de matrix van
+`backend/src/auth/permissions.ts` (§10.5).
+
+1. **Guard op `/api/v1/admin`** (`routes/admin.ts`): gast `401`, geen actieve staff `403`.
+   Daarna het recht van de route uit `adminRoutePermissions` (endpoint → recht). Dat gebeurt
+   vóór de validatie van de body, dus staff krijgt `403` op een owner-route, wat de request
+   ook bevat. Een route die niet in die tabel staat, laat de server niet starten. Onbekende
+   adminpaden geven alleen aan actieve staff een `404`.
+2. **Service** (`services/admin-*.service.ts`, `booking-lifecycle.service.ts`): dezelfde
+   `authorize()` op de principal.
+3. **Transactie** (`services/admin-support.ts` `actingStaff`, of de repository bij boekingen):
+   de staffrij wordt opnieuw gelezen (`FOR SHARE`). Ze moet nog actief zijn, en de **huidige**
+   rol in de databank moet het recht hebben. Een principal die vlak voor een degradatie of
+   deactivering werd opgehaald, kan dus niets meer wijzigen. Getest.
+
+### 17.2 Rechten per endpoint
+
+| Recht | Endpoints | Staff | Owner |
+|---|---|---|---|
+| — (actieve staff) | `GET /admin/session` | ✔ | ✔ |
+| `bookings:read` | lijst en detail van aanvragen | ✔ | ✔ |
+| `bookings:manage` | review, accept, eindprijs, akkoord, inplannen, herplannen, vrijgeven, afwerken, annuleren, interne notitie | ✔ | ✔ |
+| `schedule:read` | agenda, blokkades lezen | ✔ | ✔ |
+| `schedule:blocks:manage` | blokkades aanmaken, wijzigen, verwijderen | ✔ | ✔ |
+| `customers:read` | klanten zoeken en bekijken (alleen lezen) | ✔ | ✔ |
+| `enquiries:read`, `enquiries:manage` | contact-, offerte- en cadeaubonaanvragen: lezen, status, behandelaar | ✔ | ✔ |
+| `work_hours:manage` | openingsuren en detailingwerkuren lezen en wijzigen | ✘ | ✔ |
+| `catalog:manage` | categorieën, diensten, voertuigcategorieën, combinatieregels, prijzen | ✘ | ✔ |
+| `durations:manage` | behandelingsduur lezen en wijzigen | ✘ | ✔ |
+| `zones:manage` | zones, toeslagen, postcoderegels, zonetest | ✘ | ✔ |
+| `settings:manage` | bedrijfsinstellingen | ✘ | ✔ |
+| `promotions:manage`, `gallery:manage` | promoties, galerijmetadata | ✘ | ✔ |
+| `staff:manage` | staff bekijken, toevoegen, rol of toegang wijzigen | ✘ | ✔ |
+| `audit:read` | auditlog lezen | ✘ | ✔ |
+
+**Standaard geen extra rechten.** Waar de matrix geen leesrecht apart kent, is ook lezen
+owner-only tot de eigenaar iets anders beslist:
+
+- de duurconfiguratie (staff ziet de duur van één aanvraag wel in het detail);
+- prijzen en catalogus in beheervorm (de publieke catalogus blijft voor iedereen);
+- de uren in beheervorm (de agenda toont de detailingwerkuren aan staff);
+- zones, instellingen, galerij, promoties en de auditlog.
+
+Elk van deze kan later een apart `…:read`-recht voor staff krijgen. Dat is één regel in
+`permissions.ts` en de tabel.
+
+### 17.3 Staffbeheer via de API
+
+- Alleen een actieve owner. De doel-Clerk-gebruiker wordt server-side bij Clerk gecontroleerd:
+  hij moet bestaan, mag niet geblokkeerd zijn en heeft een geverifieerd primair adres.
+- Niemand wijzigt de eigen rol of toegang, ook niet om zichzelf owner te maken. Staff heeft het
+  recht niet.
+- Er blijft altijd minstens één actieve owner. Twee owners die elkaar tegelijk degraderen:
+  één slaagt, de ander krijgt `403` (de actor wordt in de transactie opnieuw gecontroleerd).
+  Getest.
+- Een nieuw of gedeactiveerd staff-lid krijgt of verliest toegang bij de eerstvolgende request.
+  Er is geen sessiecache.
+- De eenmalige owner-bootstrap blijft alleen een lokaal commando (§12). Er is geen publiek
+  endpoint om admin te worden.
+
+### 17.4 Audit en logging
+
+- Elke geslaagde adminwijziging schrijft in dezelfde transactie één regel in `audit_log`:
+  - wie (`staff_member_id`), welke actie (`create`/`update`/`delete`/`transition`), welke
+    entiteit en ID, wanneer, en het request-ID (gelijk aan de header `x-request-id`);
+  - alleen de **gewijzigde** zakelijke velden in `before` en `after`, met de versie.
+- **Nooit** in de audit: tokens, secrets, de tekst van interne notities (alleen de lengte), de
+  inhoud van aanvragen, en e-mailadressen of telefoonnummers van klanten. Getest.
+- Een geweigerde of mislukte wijziging rolt volledig terug en laat geen auditregel achter. De
+  applicatielog bevat dan `admin.rejected` met route, methode, status en staff-ID, zonder
+  body. Zo is ook een poging zichtbaar, zonder persoonsgegevens.
+- De auditlog is append-only (databanktrigger en databankrechten) en heeft geen endpoint om te
+  wijzigen of te verwijderen.
+
+### 17.5 Privacy in de admin-API
+
+- Klantenlijsten tonen naam, e-mail, aantal aanvragen en `hasAccount`. De Clerk-ID verschijnt
+  nooit; het telefoonnummer alleen in het detail.
+- De lijst van contactaanvragen toont geen bericht en geen telefoonnummer. Die staan alleen in
+  het detail, voor wie `enquiries:read` heeft.
+- Er is geen verwijderfunctie voor klanten, aanvragen, contactaanvragen of audit. Een wisverzoek
+  volgt de handmatige procedure van §16.
+- Galerij: alleen metadata. Een afbeeldingspad moet een gehasht bestand onder `/media/` zijn dat
+  met de website meegeleverd wordt. Er is **geen uploadendpoint en geen object storage**; dat
+  vraagt een aparte keuze van opslag en scanning. Een klantresultaat (`kind = result`) vraagt
+  `resultConsent = true` (API en databank).

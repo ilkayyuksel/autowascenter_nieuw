@@ -1,7 +1,8 @@
 # API-specificatie — Autowascenter REST API v1
 
-Status: **publieke API geïmplementeerd in F2.3** (`backend/src/routes/public.ts`); klant- en
-adminendpoints (§3, §4, §5.4, §5.5) zijn nog **ontwerp** en komen met Clerk in F3. Basis-URL:
+Status: **publieke API geïmplementeerd in F2.3** (`backend/src/routes/public.ts`), klantendpoints
+`/me` in F3.1 (§9) en de **admin-API in F3.2** (§4, §10). Wat in §3 nog als ontwerp staat
+(voertuigen, annuleren door de klant) komt met het klantenportaal in F4. Basis-URL:
 `/api/v1`. In productie staat de API op hetzelfde origin als de site; de bestaande Caddy
 routeert `/api/*` later naar de `api`-container (nog niet geactiveerd).
 
@@ -32,13 +33,13 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Zod- of contactvalidatie, onbekend veld, onbekend voertuig, ongeldige JSON, ontbrekende of ongeldige `Idempotency-Key`; met `fields` |
 | 400 | `INVALID_POSTCODE` | postcode is geen Belgische postcode van vier cijfers (`^\d{4}$`), of ontbreekt bij `on_site` in een aanvraag; met `fields` |
-| 404 | `NOT_FOUND` | onbekende route; ook `/api/v1/admin/*` en `/api/v1/me/*` bestaan in F2.3 niet |
+| 404 | `NOT_FOUND` | onbekende route of onbekende ID. Onder `/api/v1/admin` krijgt alleen actieve staff een `404`; gasten krijgen eerst `401`, anderen `403` |
 | 409 | `PRICE_CHANGED` | `expectedTotalCents` wijkt af van de serverberekening; niets opgeslagen, met `expectedTotalCents` en de nieuwe `quote` (§5.4b) |
 | 409 | `IDEMPOTENCY_CONFLICT` | dezelfde `Idempotency-Key` met een andere inhoud, of voor een ander formulier |
 | 409 | `DUPLICATE_REQUEST` | dezelfde aanvraag (zelfde e-mail, locatie, postcode, voertuig, diensten, data en periode) binnen 10 minuten met een andere key; met `reference` van de eerste |
 | 401 | `UNAUTHENTICATED` | geen of ongeldig Clerk-token op `/me` of `/admin`, of een ongeldig token op eender welke route; met `WWW-Authenticate: Bearer` (§9) |
 | 403 | `FORBIDDEN` · `EMAIL_NOT_VERIFIED` · `ACCOUNT_DISABLED` | onvoldoende rechten; e-mailadres niet bevestigd; Clerk-account geblokkeerd (§9) |
-| 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` | gereserveerd voor admin (F3); de foutafhandeling kent ze al. Alle levenscycluscodes staan in §8 |
+| 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` · `BLOCK_CONFLICT` · `WORK_HOURS_CONFLICT` | admin-API (§10.4). Alle levenscycluscodes staan in §8 |
 | 413 | `PAYLOAD_TOO_LARGE` | body > 32 kB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | geen `application/json` |
 | 422 | `INVALID_SERVICE_COMBINATION` | meer dan één polijstbehandeling, extra zonder hoofdbehandeling op locatie, of coating op locatie zonder overdekte garage; met `violations` |
@@ -166,51 +167,99 @@ De klant-ID komt **altijd** uit het token (`sub` → `customers.clerk_user_id`).
 
 ## 4. Adminendpoints (`/admin`, Clerk-token + actieve `staff_members`-rij)
 
-> **F3.1:** alleen de guard op het hele prefix en `GET /admin/session` bestaan (§9). De
-> CRUD-endpoints hieronder zijn ontwerp voor F3.2; ze geven tot dan `404`. Rechten per rol staan
-> in `AUTHENTICATION_AND_SECURITY.md` §10 en in `backend/src/auth/permissions.ts`.
+> **Geïmplementeerd in F3.2** (`backend/src/routes/admin.ts`, `routes/admin/*`). De conventies
+> staan in §10. Rechten per endpoint komen uit één tabel in de code (`adminRoutePermissions`);
+> een route zonder recht in die tabel laat de server niet starten. Rechten per rol:
+> `AUTHENTICATION_AND_SECURITY.md` §17.
 
-Rol `owner` mag alles; rol `staff` alleen wat in de kolom "Rol" `staff` vermeldt. Elke
-schrijfactie gebruikt `version` en schrijft naar `audit_log`.
+Rol `owner` mag alles. `staff` mag alleen de routes met "staff" in de kolom Rol. Elke wijziging
+vraagt `expectedVersion` (of `revision` voor de uren) en schrijft een regel in `audit_log`.
 
-| Methode | Endpoint | Beschrijving | Rol | Validatie | Response |
-|---|---|---|---|---|---|
-| GET | `/admin/booking-requests` | Lijst met zoeken, filter en sortering (zoals `admin.tsx`: tabs, zoeken, status, sorteren) | staff | `status?`, `q?`, `from?`, `to?`, `sort?` (`created`,`preferred`,`scheduled`), `cursor?` | `200 [BookingRequestAdmin]` |
-| GET | `/admin/booking-requests/:id` | Detail + items + statushistoriek + effectieve duur per item | staff | uuid | `200` |
-| PATCH | `/admin/booking-requests/:id` | Interne notitie, `finalPriceCents`, contactcorrectie | staff | partial + `version` | `200` |
-| POST | `/admin/booking-requests/:id/transitions` | Statusovergang | staff | `{to, note?, version}`; overgangstabel | `200` / `409 INVALID_TRANSITION` |
-| PUT | `/admin/booking-requests/:id/schedule` | Datum en tijd vastleggen + bevestigen | staff | `{startAt, version}`; eind = start + totale duur (server berekent) | `200` / `422 DURATION_NOT_CONFIGURED` / `409 SCHEDULE_CONFLICT` |
-| GET | `/admin/schedule` | Agenda: bevestigde afspraken + blokkades (dag/week) | staff | `from`, `to` (max 62 dagen) | `200` |
-| GET | `/admin/customers` | Klanten zoeken | staff | `q?`, `cursor?` | `200` |
-| GET | `/admin/customers/:id` | Klant + voertuigen + aanvragen | staff | uuid | `200` |
-| GET/POST | `/admin/service-categories` | Lijst / toevoegen | owner | `{slug,name,description?,sortOrder}` | `200`/`201` |
-| PATCH/DELETE | `/admin/service-categories/:id` | Wijzigen / verwijderen (alleen als leeg) | owner | + `version` | `200`/`204`/`409 RESOURCE_IN_USE` |
-| GET/POST | `/admin/services` | Diensten en behandelingen (incl. extra's) | owner | `serviceSchema` (`demo-validation.ts`) uitgebreid met `slug`, `role`, `exclusiveGroup`, `requiresCoveredGarageOnSite`, `bookable`, `visible`, `active` | `200`/`201` |
-| PATCH | `/admin/services/:id` | Wijzigen / (de)activeren | owner | partial + `version` | `200` |
-| GET | `/admin/prices` | Volledige prijsmatrix | owner | — | `200` |
-| PUT | `/admin/prices` | Prijsmatrix wijzigen (batch, één transactie) | owner | `{changes:[{service,vehicle,location,available,priceKind,amountCents|null,version}]}` | `200` / `409` (welke rij) |
-| GET | `/admin/durations` | Duurconfiguratie + effectieve duur per dienst × voertuig × locatie, met bron-rang en "niet ingesteld" | owner, staff (lezen) | — | `200` |
-| PUT | `/admin/durations` | Duren instellen of wissen (batch) | owner | `{changes:[{service, vehicle|null, location|null, durationMinutes: 1..1440 | null}]}` (`null` = rij verwijderen) | `200` |
-| GET/POST | `/admin/vehicle-categories` | Lijst / toevoegen (nieuwe categorie ⇒ offers verplicht invullen vóór `active=true`) | owner | `{slug,name,description?,examples?,sortOrder}` | `200`/`201` |
-| PATCH | `/admin/vehicle-categories/:id` | Wijzigen / (de)activeren | owner | + `version` | `200` / `422` (activeren zonder volledige matrix) |
-| GET/PATCH | `/admin/locations` | Detailcenteradres en minimum op locatie (in `business_settings`) | owner | `{onSiteMinimumCents ≥ 0, …, version}` | `200` |
-| GET/POST | `/admin/travel-zones` | Zones | owner | `zoneSchema` → `{slug,name,feeCents,sortOrder,active}` | `200`/`201` |
-| PATCH | `/admin/travel-zones/:id` | Toeslag, naam, actief | owner | + `version` | `200` |
-| GET/POST/DELETE | `/admin/travel-zones/:id/rules` | Postcoderegels | owner | `{postcodeFrom,postcodeTo,priority,note?}` | `200`/`201`/`204` |
-| GET | `/admin/travel-zones/lookup` | Testtool: welke regel wint voor een postcode | owner | `postcode` | `200 {zone, matchedRule}` |
-| GET/PATCH | `/admin/settings` | Bedrijfsgegevens en instellingen | owner | + `version` | `200` |
-| GET/PUT | `/admin/opening-hours` | Week (7 rijen) | owner | per dag `{closed, opensAt, closesAt}` | `200` |
-| GET/POST | `/admin/blocked-periods` | Blokkades | staff | `blockSchema` → `{startsOn,endsOn,startTime?,endTime?,reason}` | `200`/`201` |
-| PATCH/DELETE | `/admin/blocked-periods/:id` | | staff | + `version` | `200`/`204` |
-| GET/POST | `/admin/promotions` | Acties | owner | `validPromotion` → `{name,discountPercent 1..100,startsOn,endsOn,active,referencePriceCents,services:[slug]}` (geen carwashformules) | `200`/`201` |
-| PATCH/DELETE | `/admin/promotions/:id` | | owner | + `version` | `200`/`204` |
-| GET | `/admin/gallery` | Galerij | staff | — | `200` |
-| POST | `/admin/gallery` | Upload (multipart): type- en grootte-check, contenthash-bestandsnaam | owner | `gallerySchema` + `kind`, `alt`, `resultConsent` | `201` |
-| PATCH/DELETE | `/admin/gallery/:id` | | owner | + `version` | `200`/`204` |
-| GET | `/admin/enquiries` | Inbox (filter type/status) | staff | `type?`, `status?`, `cursor?` | `200` |
-| PATCH | `/admin/enquiries/:id` | Status (`in_progress`, `answered`, `archived`) | staff | `{status, version}` | `200` |
-| GET | `/admin/audit-log` | Wijzigingshistoriek | owner | `entity?`, `from?`, `cursor?` | `200` |
-| GET | `/admin/staff` · POST · PATCH `/:id` | Beheerders beheren | owner | `{clerkUserId, displayName, role, active}`; de laatste actieve owner kan niet gedeactiveerd worden | `200`/`201` |
+### 4.1 Boekingsaanvragen
+
+Elke actie gebruikt `services/booking-lifecycle.service.ts`; geen route schrijft zelf een
+status, prijs of tijdvak. Een actie antwoordt met het verse detail (`200`).
+
+| Methode | Endpoint | Recht | Rol | Body / query |
+|---|---|---|---|---|
+| GET | `/admin/booking-requests` | `bookings:read` | staff | `page`, `pageSize` (≤ 100), `status` (komma-lijst), `q` (referentie, naam, e-mail), `location`, `customerId`, `dateField` (`preferred`·`scheduled`·`created`), `from`, `to`, `sort` (`created`·`preferred`·`scheduled`·`reference`), `order` |
+| GET | `/admin/booking-requests/:id` | `bookings:read` | staff | detail: snapshot, items met `currentDuration` (`configured`/`not_configured` + `source`), `durationsMissing`, `currentTotalDurationMinutes`, `history` |
+| PATCH | `/admin/booking-requests/:id` | `bookings:manage` | staff | `{adminNotes: string ≤ 2000 \| null, expectedVersion}`: alleen de interne notitie |
+| POST | `/admin/booking-requests/:id/review` | `bookings:manage` | staff | `{expectedVersion, note?}`: `requested → under_review` |
+| POST | `/admin/booking-requests/:id/accept` | `bookings:manage` | staff | `{expectedVersion, note?}`: `requested`/`under_review → accepted`; nooit vanuit `confirmed` |
+| POST | `/admin/booking-requests/:id/final-price` | `bookings:manage` | staff | `{finalPriceCents, expectedVersion, note?}`: vastleggen of aanpassen |
+| POST | `/admin/booking-requests/:id/customer-agreement` | `bookings:manage` | staff | `{agreedPriceCents, note (verplicht: hoe), expectedVersion}` |
+| POST | `/admin/booking-requests/:id/schedule` | `bookings:manage` | staff | `{startAt (ISO 8601 met tijdzone), expectedVersion, note?}`: `accepted → confirmed` |
+| POST | `/admin/booking-requests/:id/reschedule` | `bookings:manage` | staff | idem: bevestigde afspraak naar een nieuw tijdvak, atomair |
+| POST | `/admin/booking-requests/:id/release` | `bookings:manage` | staff | `{expectedVersion, note?}`: `confirmed → accepted`, tijdvak vrij |
+| POST | `/admin/booking-requests/:id/complete` | `bookings:manage` | staff | `{expectedVersion, note?}`: vanaf de starttijd |
+| POST | `/admin/booking-requests/:id/cancel` | `bookings:manage` | staff | `{reason (verplicht), expectedVersion}` |
+
+### 4.2 Agenda, blokkades en uren
+
+| Methode | Endpoint | Recht | Rol | Body / query |
+|---|---|---|---|---|
+| GET | `/admin/schedule` | `schedule:read` | staff | `from`, `to` (max. 62 dagen): `appointments` (met `kind` en `blocksCapacity`), `requests` (voorkeuren, nooit capaciteit), `blockedPeriods`, `detailingWorkHours` |
+| GET | `/admin/blocked-periods` | `schedule:read` | staff | `from?`, `to?`, `page`, `pageSize` |
+| POST | `/admin/blocked-periods` | `schedule:blocks:manage` | staff | `{startsOn, endsOn, startTime?, endTime?, reason ≤ 100}` → `201`; over een bevestigde afspraak `409 BLOCK_CONFLICT` |
+| PATCH | `/admin/blocked-periods/:id` | `schedule:blocks:manage` | staff | velden optioneel + `expectedVersion` |
+| DELETE | `/admin/blocked-periods/:id?expectedVersion=n` | `schedule:blocks:manage` | staff | `204`; een voorbije blokkade blijft (`409 INVALID_STATE`) |
+| GET · PUT | `/admin/opening-hours` | `work_hours:manage` | owner | PUT `{days: [{weekday, status: "open", opensAt, closesAt} \| {weekday, status: "closed"}], revision}` |
+| GET · PUT | `/admin/detailing-work-hours` | `work_hours:manage` | owner | idem, plus `{weekday, status: "not_configured"}`. Moet elke toekomstige bevestigde afspraak blijven bevatten (`409 WORK_HOURS_CONFLICT`) |
+
+### 4.3 Catalogus, prijzen en duur (owner)
+
+| Methode | Endpoint | Recht | Body / query |
+|---|---|---|---|
+| GET · POST | `/admin/service-categories` | `catalog:manage` | `{slug, name, description?, sortOrder?, active?}` |
+| PATCH · DELETE | `/admin/service-categories/:id` | `catalog:manage` | DELETE alleen als de categorie leeg is (`409 RESOURCE_IN_USE`) |
+| GET · POST | `/admin/vehicle-categories` | `catalog:manage` | `{slug, name, description?, examples?, sortOrder?, active? (standaard false)}` |
+| PATCH · DELETE | `/admin/vehicle-categories/:id` | `catalog:manage` | DELETE alleen zonder aanvragen of klantvoertuigen |
+| GET · POST | `/admin/services` | `catalog:manage` | GET `category?`, `active?`; POST `{slug, categoryId, name, role, description?, exclusiveGroup?, requiresCoveredGarageOnSite?, bookable?, visible?, active? (standaard false), sortOrder?, imagePath?}` |
+| PATCH · DELETE | `/admin/services/:id` | `catalog:manage` | DELETE alleen als de dienst nooit in een aanvraag of promotie stond; anders deactiveren |
+| GET | `/admin/combination-rules` | `catalog:manage` | de regels zoals de API ze toepast, en welk veld ze bepaalt |
+| GET | `/admin/prices` | `catalog:manage` | `service?`, `vehicle?`, `location?`: volledige matrix, ook inactieve diensten |
+| PUT | `/admin/prices` | `catalog:manage` | `{changes: [{service, vehicle, location, available, priceKind, amountCents \| null, expectedVersion \| null}]}` (≤ 500, één transactie; `null` = ontbrekende rij aanmaken) |
+| PATCH | `/admin/prices/:id` | `catalog:manage` | `{available?, priceKind?, amountCents?, expectedVersion}` |
+| GET | `/admin/service-durations` | `durations:manage` | `service?`: `settings` (ingestelde rijen) en `effective` per dienst × voertuig × locatie met `status`, `minutes`, `source`, `offered` |
+| PUT | `/admin/service-durations` | `durations:manage` | `{changes: [{service, vehicle \| null, location \| null, durationMinutes 1..1440 \| null, expectedVersion \| null}]}`; `null` minuten = instelling verwijderen |
+
+Slugs liggen vast na het aanmaken (snapshots en duurinstellingen verwijzen ernaar).
+
+### 4.4 Zones en instellingen (owner)
+
+| Methode | Endpoint | Recht | Body / query |
+|---|---|---|---|
+| GET · POST | `/admin/travel-zones` | `zones:manage` | GET met de regels per zone; POST `{slug, name, feeCents, sortOrder?, active?}` |
+| PATCH | `/admin/travel-zones/:id` | `zones:manage` | `{name?, feeCents?, sortOrder?, active?, expectedVersion}`; een zone wordt nooit verwijderd |
+| GET | `/admin/travel-zones/lookup` | `zones:manage` | `postcode`: winnende regel, zone en aantal overlappende actieve regels (domeinfunctie) |
+| GET · POST | `/admin/postcode-rules` | `zones:manage` | GET `zoneId?`; POST `{zoneId, postcodeFrom, postcodeTo, priority, note?, active?}` |
+| PATCH · DELETE | `/admin/postcode-rules/:id` | `zones:manage` | (de)activeren met `active` |
+| GET · PATCH | `/admin/settings` | `settings:manage` | `{onSiteMinimumCents?, maxPreferenceDaysAhead?, phone?, whatsapp?, email?, street?, postcode?, city?, vatNumber?, expectedVersion}`; de tijdzone is niet wijzigbaar |
+
+### 4.5 Klanten, aanvragen, staff en audit
+
+| Methode | Endpoint | Recht | Rol | Body / query |
+|---|---|---|---|---|
+| GET | `/admin/customers` | `customers:read` | staff | `q?` (≥ 2 tekens: e-mail, naam, telefoon), `page`, `pageSize`; zonder Clerk-ID |
+| GET | `/admin/customers/:id` | `customers:read` | staff | klant, voertuigen, aanvraagoverzicht; `hasAccount` in plaats van de Clerk-ID |
+| GET | `/admin/enquiries` | `enquiries:read` | staff | `type?`, `status?` (komma-lijst), `q?`, `page`, `pageSize`; zonder bericht en telefoon |
+| GET | `/admin/enquiries/:id` | `enquiries:read` | staff | volledige aanvraag met behandelaar |
+| PATCH | `/admin/enquiries/:id` | `enquiries:manage` | staff | `{status? (in_progress·answered·archived), handledBy? (actieve staff-ID \| null), expectedVersion}` |
+| GET · POST | `/admin/staff` | `staff:manage` | owner | POST `{clerkUserId, displayName, role}`: Clerk-gebruiker moet bestaan en een geverifieerd adres hebben |
+| PATCH | `/admin/staff/:id` | `staff:manage` | owner | `{role?, active?, expectedVersion}`; nooit zichzelf |
+| GET | `/admin/audit-log` | `audit:read` | owner | `entity?`, `entityId?`, `from?`, `to?`, `page`, `pageSize` |
+
+Er bestaat geen endpoint om klanten, aanvragen of auditregels te verwijderen.
+
+### 4.6 Promoties en galerij (owner)
+
+| Methode | Endpoint | Recht | Body |
+|---|---|---|---|
+| GET · POST | `/admin/promotions` | `promotions:manage` | `{name, discountPercent 1..100, startsOn, endsOn, active?, referencePriceCents, services: [slug]}`; `appliedToPrices: false` |
+| PATCH · DELETE | `/admin/promotions/:id` | `promotions:manage` | velden optioneel + `expectedVersion` |
+| GET · POST | `/admin/gallery` | `gallery:manage` | `{title, category, kind, imagePath, afterImagePath?, alt, resultConsent?, published?, sortOrder?}`; paden `/media/<naam>.<hash>.<webp\|avif\|jpg\|png>` |
+| PATCH · DELETE | `/admin/gallery/:id` | `gallery:manage` | velden optioneel + `expectedVersion` |
 
 ## 5. JSON-voorbeelden
 
@@ -442,7 +491,10 @@ aanvraag krijgt deze fout nooit.
 **g. Rate limit** (`429`, header `Retry-After: 600`):
 `{"error":{"code":"RATE_LIMITED","message":"Te veel aanvragen. Probeer het later opnieuw.","retryAfterSeconds":600,"requestId":"…"}}`.
 
-### 5.5 Administratieve prijswijziging (ontwerp F3): `PUT /api/v1/admin/prices`
+### 5.5 Administratieve prijswijziging: `PUT /api/v1/admin/prices`
+
+> F2.1-ontwerp. **Geïmplementeerd in F3.2** met `expectedVersion` in plaats van `version`
+> (`null` maakt een ontbrekende combinatie aan); zie §4.3 en §10.1.
 
 ```json
 {
@@ -493,7 +545,10 @@ Validatie:
   (één transactie);
 - elke rij komt in `audit_log` met de waarden vóór en na.
 
-### 5.5b Wijziging van behandelingsduur (ontwerp F3): `PUT /api/v1/admin/durations`
+### 5.5b Wijziging van behandelingsduur: `PUT /api/v1/admin/service-durations`
+
+> F2.1-ontwerp onder de naam `/admin/durations`. **Geïmplementeerd in F3.2** als
+> `/admin/service-durations` met `expectedVersion`; zie §4.3 en §10.2.
 
 ```json
 {
@@ -611,12 +666,11 @@ export const bookingRequestInput = z.object({
 | `startedAt` uit de browser | F2.4: door de server ondertekend `formToken` (§2.4) | een tijdstip van de browser is niet te vertrouwen |
 | statuslabel "ontvangen" als status | status `requested`, label `Ontvangen` | statusenum en overgangen uit F2.2 blijven de bron |
 
-## 8. Levenscyclus van een aanvraag (F2.4, servicelaag, nog geen HTTP)
+## 8. Levenscyclus van een aanvraag (F2.4 servicelaag, F3.2 HTTP)
 
 F2.4 bouwt de statusovergangen, eindprijs, akkoord, inplanning en annulering als domeinservice
-(`backend/src/services/booking-lifecycle.service.ts`). Er is **geen** HTTP-endpoint dat ze
-aanroept; de `/me`- en `/admin`-routes van §3 en §4 komen met Clerk in F3 en gebruiken dan
-deze service en deze foutcodes:
+(`backend/src/services/booking-lifecycle.service.ts`). Sinds F3.2 roepen de admin-routes van
+§4.1 alleen deze service aan, met deze foutcodes (aanvullingen in §10.4):
 
 | HTTP | code | Wanneer |
 |---|---|---|
@@ -698,3 +752,62 @@ gebruikt om te koppelen.
 | 409 | `LAST_OWNER` · `OWNER_EXISTS` · `STAFF_EXISTS` | staffbeheer (service, F3.2-API) en owner-bootstrap |
 | 422 | `UNKNOWN_CLERK_USER` | staff toevoegen of bootstrap voor een onbekende Clerk-gebruiker |
 | 503 | `IDENTITY_UNAVAILABLE` | Clerk onbereikbaar of geen secret key, alleen bij de eerste koppeling |
+
+## 10. Admin-API (F3.2)
+
+### 10.1 Conventies
+
+| Onderwerp | Afspraak |
+|---|---|
+| Toegang | Clerk-token van een actieve `staff_members`-rij. Volgorde: gast `401` → geen staff `403` → recht van de route ontbreekt `403` → pas dan validatie (`400`). Staff krijgt dus `403` op een owner-route, wat de body ook bevat |
+| Versies | elke bewerkbare rij heeft `version`. PATCH en acties sturen `expectedVersion`; verouderd → `409 VERSION_CONFLICT` met `currentVersion`, en er verandert niets. DELETE: `?expectedVersion=n`. Uren gebruiken `revision` (hash van de week) |
+| Batches | `PUT /prices` en `PUT /service-durations` zijn één transactie: één fout (validatie, versie) en er wordt niets opgeslagen. Een conflict noemt `service`, `vehicle`, `location` |
+| Paginering | lijsten met `page` (vanaf 1) en `pageSize` (1–100, standaard 25); response `{data, page: {page, pageSize, total}}`. Configuratiematrices (prijzen, duur, zones) komen volledig terug |
+| Onbekende velden | altijd `400 VALIDATION_ERROR` (Zod `strict`), ook in query's |
+| Bedragen | gehele centen incl. btw, `0 … 10 000 000`; `priceKind = on_request` ⇔ `amountCents = null` |
+| Duur | gehele minuten `1 … 1440`; `null` = niet ingesteld. Er bestaat geen standaardduur |
+| Caching | `Cache-Control: no-store`, `Vary: authorization` |
+| Audit | elke geslaagde wijziging: één `audit_log`-regel in dezelfde transactie met actor, actie, entiteit, ID, tijdstip, request-ID en alleen de gewijzigde velden. Een geweigerde wijziging laat geen auditregel achter; ze staat als `admin.rejected` in de log (route, status, staff-ID; geen body) |
+
+### 10.2 Voorbeeld: duur instellen
+
+`PUT /api/v1/admin/service-durations`
+
+```json
+{
+  "changes": [
+    { "service": "interior", "vehicle": null, "location": null, "durationMinutes": 120, "expectedVersion": null },
+    { "service": "interior", "vehicle": "suv", "location": "on_site", "durationMinutes": 165, "expectedVersion": null }
+  ]
+}
+```
+
+*(De minuten zijn een voorbeeld van invoer door de eigenaar, geen voorgestelde waarden.)*
+
+Response `200`: `settings` (de ingestelde rijen van de gewijzigde diensten met `version`) en
+`effective`, bv. `{"service":"interior","vehicle":"suv","location":"on_site","status":"configured","minutes":165,"source":"vehicle_location","offered":true}`
+en voor een dienst zonder instelling `{"status":"not_configured","minutes":null,"source":null}`.
+
+### 10.3 Voorbeeld: herplannen
+
+`POST /api/v1/admin/booking-requests/<id>/reschedule` met
+`{"startAt":"2027-03-16T14:00:00+01:00","expectedVersion":7,"note":"Klant vroeg later"}`.
+
+- Gelukt: de historiek toont `confirmed → accepted → confirmed`.
+- Geweigerd (overlap, blokkade, werkuren, duur): de afspraak behoudt haar oude tijdvak en
+  versie.
+
+### 10.4 Foutcodes (F3.2)
+
+| HTTP | code | Wanneer |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | ook: onbekende referentie (categorie, zone, dienst, behandelaar) met `fields` |
+| 403 | `FORBIDDEN` | geen staff; recht ontbreekt; inactieve staff (ook als de rol net in de databank werd ingetrokken) |
+| 409 | `VERSION_CONFLICT` | met `currentVersion` of `currentRevision` |
+| 409 | `INVALID_TRANSITION` | ook `accept` op een bevestigde afspraak (gebruik `release` of `reschedule`) |
+| 409 | `RESOURCE_IN_USE` | verwijderen terwijl boekingshistoriek of andere gegevens ernaar verwijzen; met `usage` |
+| 409 | `BLOCK_CONFLICT` | blokkade over bevestigde afspraken; met `appointments [{reference, scheduledStartAt}]` |
+| 409 | `WORK_HOURS_CONFLICT` | werkuren die een toekomstige bevestigde afspraak uitsluiten; met `appointments` |
+| 409 | `CONFLICT` | slug bestaat al |
+| 409 | `INVALID_STATE` | voorbije blokkade verwijderen; eindprijs na bevestiging |
+| 422 | `DURATION_EXCEEDS_WORK_DAY` | de totale duur is langer dan de werkuren van die dag; met `totalDurationMinutes`. Meerdaagse afspraken bestaan niet |

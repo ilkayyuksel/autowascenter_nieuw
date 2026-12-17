@@ -46,6 +46,13 @@ curl -X POST http://127.0.0.1:3001/api/v1/quotes -H "content-type: application/j
 
 Authentication (F3.1): Clerk session tokens are verified networkless (`src/auth/`,
 `src/plugins/auth.ts`); without a token a request is a guest. Customer endpoints live under
-`/api/v1/me`, the admin guard under `/api/v1/admin` (CRUD follows in F3.2). The first owner is
-created locally with `npm run admin:bootstrap-owner`. See `docs/AUTHENTICATION_AND_SECURITY.md`
-§10–§16, `docs/API_SPECIFICATION.md` §9 and `docs/BACKEND_ARCHITECTURE.md` §14.
+`/api/v1/me`, the admin API under `/api/v1/admin`. The first owner is created locally with
+`npm run admin:bootstrap-owner`. See `docs/AUTHENTICATION_AND_SECURITY.md` §10–§16,
+`docs/API_SPECIFICATION.md` §9 and `docs/BACKEND_ARCHITECTURE.md` §14.
+
+Admin API (F3.2): `src/routes/admin.ts` holds the guard and `adminRoutePermissions`, one required
+permission per endpoint; a route missing from that table stops the server at start-up. Route files
+are in `src/routes/admin/`, the business logic in `src/services/admin-*.service.ts` (shared
+helpers in `admin-support.ts`). Booking actions only call `booking-lifecycle.service.ts`. Every
+change is version-checked and audited in its own transaction. Tests: `test/admin.test.ts`. See
+`docs/API_SPECIFICATION.md` §4 and §10, and `docs/AUTHENTICATION_AND_SECURITY.md` §17.

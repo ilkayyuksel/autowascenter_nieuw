@@ -480,3 +480,25 @@ Beslissingen:
 - de Clerk-SDK wordt alleen in `backend/src/auth/` gebruikt.
 
 Details: `AUTHENTICATION_AND_SECURITY.md` §10–§16, `API_SPECIFICATION.md` §9.
+
+## 15. Implementatie F3.2: admin-API
+
+| Onderdeel | Locatie |
+|---|---|
+| Guard, tabel endpoint → recht (`adminRoutePermissions`), not-found binnen de guard, `admin.rejected`-log | `backend/src/routes/admin.ts` |
+| Routes | `backend/src/routes/admin/bookings.ts`, `schedule.ts`, `catalog.ts`, `business.ts` |
+| Zod-schema's (strict) | `backend/src/schemas/admin.ts` |
+| Gedeeld: actieve staff opnieuw controleren in de transactie, versievergrendeling, audit, generieke create/update/delete, paginering | `backend/src/services/admin-support.ts` |
+| Services | `admin-bookings` (lijst, detail), `admin-schedule` (agenda, blokkades, uren), `admin-catalog` (catalogus, prijzen, duur), `admin-zones` (zones, regels, instellingen), `admin-people` (klanten, aanvragen, staff, audit), `admin-content` (promoties, galerij) |
+| Levenscyclus (ongewijzigde regels, nieuw: `rescheduleAppointment`, `setAdminNotes`) | `backend/src/services/booking-lifecycle.service.ts`, `repositories/booking-requests.ts` |
+| Domein: werkdaglimiet | `packages/domain/src/schedule.ts` (`exceeds_work_day`, `workDayMinutes`) |
+| Migratie | `backend/drizzle/0005_f32_admin.sql` |
+| Tests | `backend/test/admin.test.ts` (HTTP, echte tokens, tijdelijke PostgreSQL, minimale app-rol), fixtures in `test/clerk-fixtures.ts` |
+
+Niet gebouwd in F3.2:
+
+- koppeling van het adminpaneel en het klantenportaal aan de API (F4);
+- de wizard op de API;
+- e-mail, betalingen, deployment;
+- uploads en object storage voor de galerij;
+- notities bij contactaanvragen (het model heeft daar geen kolom voor).

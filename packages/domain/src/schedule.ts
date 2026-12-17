@@ -92,24 +92,41 @@ export interface LocalMoment {
 }
 
 export type ScheduleWindowProblem =
-  "work_hours_not_configured" | "closed_day" | "outside_work_hours";
+  "work_hours_not_configured" | "closed_day" | "exceeds_work_day" | "outside_work_hours";
 
 const fullTime = (time: string) => (time.length === 5 ? `${time}:00` : time);
+
+const minutesOf = (time: string) => {
+  const [h, m, s] = fullTime(time).split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0) + (s ?? 0) / 60;
+};
+
+/** Length of a configured, open work day in minutes; null when closed or not configured. */
+export function workDayMinutes(day: WorkHoursDay | undefined): number | null {
+  if (!day || day.closed || !day.startsAt || !day.endsAt) return null;
+  return minutesOf(day.endsAt) - minutesOf(day.startsAt);
+}
 
 /**
  * Whether an appointment from `start` to `end` fits the detailing work hours of its day. A weekday
  * without configured work hours is "not configured", never "open": a definitive appointment is only
- * possible on hours the owner has set. An appointment stays within one working day.
+ * possible on hours the owner has set. An appointment stays within one working day: with
+ * `durationMinutes` given, a treatment longer than that day's work hours is "exceeds_work_day"
+ * (never split over several days automatically).
  */
 export function scheduleWindowProblem(
   start: LocalMoment,
   end: LocalMoment,
   workHours: readonly WorkHoursDay[],
+  durationMinutes?: number,
 ): ScheduleWindowProblem | null {
   const day = workHours.find((row) => row.weekday === isoWeekday(start.date));
   if (!day) return "work_hours_not_configured";
   if (day.closed) return "closed_day";
   if (!day.startsAt || !day.endsAt) return "work_hours_not_configured";
+  const available = workDayMinutes(day);
+  if (durationMinutes !== undefined && available !== null && durationMinutes > available)
+    return "exceeds_work_day";
   if (end.date !== start.date) return "outside_work_hours";
   if (fullTime(start.time) < fullTime(day.startsAt) || fullTime(end.time) > fullTime(day.endsAt))
     return "outside_work_hours";

@@ -1,7 +1,8 @@
 /**
  * Booking lifecycle (F2.4): the one place where status changes, the final price, customer agreement,
  * scheduling, completion and cancellation are authorised. HTTP routes never change a status
- * themselves; F3 adds Clerk-protected /me and /admin routes that only call these functions.
+ * themselves; the Clerk-protected /me and /admin routes (F3.1, F3.2: routes/admin/bookings.ts)
+ * only call these functions.
  *
  * Authorisation boundary: a Principal comes from the request context (plugins/auth.ts, F3.1): a
  * guest, or a verified Clerk user resolved against the database. Staff actions go through the
@@ -19,6 +20,7 @@ import {
   recordFinalPrice,
   scheduleAndConfirm,
   transitionBookingRequest,
+  updateAdminNotes,
   type Actor,
 } from "../repositories/booking-requests.ts";
 import { DomainError } from "../repositories/errors.ts";
@@ -134,6 +136,58 @@ export async function scheduleAppointment(
     staffMemberId: actor.staffMemberId,
     ...optional(input.note, "note"),
     ...optional(input.now, "now"),
+    ...optional(input.requestId, "requestId"),
+  });
+}
+
+/**
+ * Moves a confirmed appointment to a new slot in one transaction (F3.2): confirmed → accepted
+ * (releases the old slot), then the full confirmation check of scheduleAndConfirm on the new slot.
+ * If the new slot is refused for any reason, nothing changes and the original appointment stays.
+ * The history shows both steps.
+ */
+export async function rescheduleAppointment(
+  db: Database,
+  principal: Principal,
+  input: Target & { startAt: Date; note?: string },
+) {
+  const actor = staffActor(principal);
+  if (actor.type !== "staff") throw new DomainError("FORBIDDEN", "Staff only");
+  return db.transaction(async (tx) => {
+    const released = await transitionBookingRequest(tx, {
+      id: input.id,
+      expectedVersion: input.expectedVersion,
+      to: "accepted",
+      actor,
+      ...optional(input.note, "note"),
+      ...optional(input.now, "now"),
+      ...optional(input.requestId, "requestId"),
+    });
+    return scheduleAndConfirm(tx, {
+      id: input.id,
+      expectedVersion: released!.version,
+      startAt: input.startAt,
+      staffMemberId: actor.staffMemberId,
+      ...optional(input.note, "note"),
+      ...optional(input.now, "now"),
+      ...optional(input.requestId, "requestId"),
+    });
+  });
+}
+
+/** Staff replace the internal note of a request (never shown to the customer). */
+export async function setAdminNotes(
+  db: Database,
+  principal: Principal,
+  input: Target & { adminNotes: string | null },
+) {
+  const actor = staffActor(principal);
+  if (actor.type !== "staff") throw new DomainError("FORBIDDEN", "Staff only");
+  return updateAdminNotes(db, {
+    id: input.id,
+    expectedVersion: input.expectedVersion,
+    adminNotes: input.adminNotes,
+    staffMemberId: actor.staffMemberId,
     ...optional(input.requestId, "requestId"),
   });
 }

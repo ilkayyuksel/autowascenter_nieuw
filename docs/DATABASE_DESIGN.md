@@ -1,4 +1,4 @@
-# Databaseontwerp — Autowascenter (F2.1 ontwerp, F2.2 geïmplementeerd)
+# Databaseontwerp — Autowascenter (F2.1 ontwerp, F2.2 geïmplementeerd, bijgewerkt t.e.m. F3.2)
 
 Status: **geïmplementeerd in F2.2** (lokaal getest; nog niet in productie). §1–§10 zijn het
 F2.1-ontwerp. **§11 beschrijft wat er werkelijk gebouwd is**, met de afwijkingen, en gaat voor
@@ -904,3 +904,26 @@ Gedrag zonder schemawijziging:
 
 Staffrijen met auditregels kunnen niet verwijderd worden (FK en append-only auditlog): een
 medewerker wordt gedeactiveerd.
+
+## 14. Implementatie F3.2
+
+Migratie `0005_f32_admin.sql`: gegenereerd met `drizzle-kit generate --name f32_admin`, met één
+handmatig toegevoegde trigger.
+
+| Wijziging | Waarom |
+|---|---|
+| `blocked_periods.version` (integer, standaard 1) en `updated_at` + trigger `blocked_periods_set_updated_at` | optimistische vergrendeling bij wijzigen en verwijderen via de admin-API |
+| `gallery_items.version` | idem voor galerijmetadata |
+
+- Additief: bestaande rijen krijgen versie 1, er wordt geen data gewijzigd.
+- Terugdraaien: de trigger en de drie kolommen verwijderen; niets anders hangt ervan af.
+
+Gedrag zonder schemawijziging:
+
+| Onderwerp | Hoe |
+|---|---|
+| Versies | elke beheerde rij met `version` wordt `FOR UPDATE` gelezen en vergeleken met `expectedVersion`. Een update zet `version + 1` in dezelfde transactie. Openingsuren en werkuren hebben geen versiekolom: de API vergelijkt een `revision` (hash van de week) onder de agenda-lock |
+| Advisory locks | `app.booking_schedule` nu ook voor blokkades en werkuren (naast inplannen); `app.catalog_prices` voor prijsbatches; `app.staff_roles` (F3.1) voor staffbeheer |
+| Statushistoriek | `booking_status_events.created_at` krijgt `clock_timestamp()` in plaats van de transactiestart, zodat twee overgangen in één transactie (herplannen) geordend blijven |
+| Verwijderen | alleen configuratie die nergens naar verwezen wordt: lege dienstcategorieën, diensten en voertuigcategorieën zonder boekingshistoriek (prijzen en duur verdwijnen dan via `ON DELETE CASCADE`, met de aantallen in de audit), postcoderegels, promoties, galerijmetadata, toekomstige blokkades. Aanvragen, items, statushistoriek en audit blijven onverwijderbaar (rechten en triggers uit F2.4) |
+| Audit | nieuwe entiteiten: `service_category`, `service`, `vehicle_category`, `service_offer`, `service_duration`, `opening_hours`, `detailing_work_hours`, `blocked_period`, `travel_zone`, `postcode_zone_rule`, `business_settings`, `enquiry`, `promotion`, `gallery_item`. `booking_request` krijgt `admin_notes` (lengte, geen tekst). `after.change` noemt de soort wijziging, `after.actor = "staff"` |

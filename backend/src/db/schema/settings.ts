@@ -81,6 +81,10 @@ export const blockedPeriods = app.table(
     reason: text("reason").notNull(),
     createdBy: uuid("created_by").references(() => staffMembers.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** F3.2: maintained by the `app.set_updated_at()` trigger (migration 0005). */
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** F3.2: optimistic locking for the admin API. */
+    version: version(),
   },
   (t) => [
     check("blocked_periods_dates_ordered", sql`${t.startsOn} <= ${t.endsOn}`),

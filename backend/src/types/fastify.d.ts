@@ -10,7 +10,7 @@ declare module "fastify" {
     pool: Pool;
   }
   interface FastifyRequest {
-    /** Who is calling. Always a guest until Clerk is added (F3). */
+    /** Who is calling: a guest, or a verified Clerk user resolved by plugins/auth.ts (F3.1). */
     principal: Principal;
   }
 }

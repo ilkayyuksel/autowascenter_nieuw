@@ -589,6 +589,9 @@ async function recordEvent(
     toStatus: to,
     note,
     ...actorColumns(actor),
+    // The real moment, not the transaction start (now()): two steps in one transaction, such as
+    // an atomic reschedule (F3.2), keep their order in the history.
+    createdAt: sql`clock_timestamp()`,
   });
 }
 
@@ -599,7 +602,7 @@ const trimmed = (value: string | undefined) => value?.trim() || null;
  * actor, the version and the transition rule, update, record the event and the audit row.
  */
 export async function transitionBookingRequest(
-  db: Database,
+  db: Executor,
   input: {
     id: string;
     expectedVersion: number;
@@ -845,8 +848,20 @@ export async function recordCustomerAgreement(
   });
 }
 
+/**
+ * The moments a blocked period (alias `b`) covers, as a half-open range in the business time zone:
+ * whole days from the start of `starts_on` to the end of `ends_on`, or from `starts_on start_time`
+ * to `ends_on end_time`. Used by scheduling and by the admin API (blocks vs. appointments).
+ */
+export const blockedRange = (timeZone: string) => sql`tstzrange(
+  (b.starts_on + coalesce(b.start_time, time '00:00')) AT TIME ZONE ${timeZone},
+  CASE WHEN b.end_time IS NULL
+       THEN (b.ends_on + 1)::timestamp AT TIME ZONE ${timeZone}
+       ELSE (b.ends_on + b.end_time) AT TIME ZONE ${timeZone} END,
+  '[)')`;
+
 /** Wall-clock date and time of a moment in a time zone. */
-function localMoment(moment: Date, timeZone: string) {
+export function localMoment(moment: Date, timeZone: string) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", {
       timeZone,
@@ -878,7 +893,7 @@ function localMoment(moment: Date, timeZone: string) {
  *    not). The exclusion constraint stays the last line of defence under concurrency.
  */
 export async function scheduleAndConfirm(
-  db: Database,
+  db: Executor,
   input: {
     id: string;
     expectedVersion: number;
@@ -954,6 +969,7 @@ export async function scheduleAndConfirm(
         localMoment(input.startAt, timeZone),
         localMoment(endAt, timeZone),
         workHours,
+        minutes,
       );
       if (windowProblem === "closed_day")
         throw new DomainError("SCHEDULE_CLOSED_DAY", "Detailing is closed on that day");
@@ -963,6 +979,12 @@ export async function scheduleAndConfirm(
           "No detailing work hours are configured for that day",
           { weekday: isoWeekday(localMoment(input.startAt, timeZone).date) },
         );
+      if (windowProblem === "exceeds_work_day")
+        throw new DomainError(
+          "DURATION_EXCEEDS_WORK_DAY",
+          "The treatment takes longer than the detailing work hours of that day",
+          { totalDurationMinutes: minutes },
+        );
       if (windowProblem === "outside_work_hours")
         throw new DomainError(
           "SCHEDULE_OUTSIDE_WORK_HOURS",
@@ -971,12 +993,7 @@ export async function scheduleAndConfirm(
 
       const blocked = await tx.execute(sql`
         SELECT 1 FROM app.blocked_periods b
-        WHERE tstzrange(
-                (b.starts_on + coalesce(b.start_time, time '00:00')) AT TIME ZONE ${timeZone},
-                CASE WHEN b.end_time IS NULL
-                     THEN (b.ends_on + 1)::timestamp AT TIME ZONE ${timeZone}
-                     ELSE (b.ends_on + b.end_time) AT TIME ZONE ${timeZone} END,
-                '[)')
+        WHERE ${blockedRange(timeZone)}
               && tstzrange(${input.startAt.toISOString()}::timestamptz, ${endAt.toISOString()}::timestamptz, '[)')
         LIMIT 1`);
       if (blocked.rows.length > 0)
@@ -1047,6 +1064,43 @@ export async function scheduleAndConfirm(
     }
     throw error;
   }
+}
+
+/**
+ * Staff replace the internal note of a request (F3.2). The note is never shown to the customer and
+ * is not part of the snapshot. The audit row records that the note changed and its length, never
+ * its text: notes can hold personal details.
+ */
+export async function updateAdminNotes(
+  db: Database,
+  input: {
+    id: string;
+    expectedVersion: number;
+    adminNotes: string | null;
+    staffMemberId: string;
+    requestId?: string;
+  },
+) {
+  const actor: Actor = { type: "staff", staffMemberId: input.staffMemberId };
+  const notes = input.adminNotes?.trim() || null;
+  return db.transaction(async (tx) => {
+    const row = await lockRequest(tx, input.id, input.expectedVersion, actor);
+    const [updated] = await tx
+      .update(bookingRequests)
+      .set({ adminNotes: notes, version: row.version + 1 })
+      .where(eq(bookingRequests.id, row.id))
+      .returning({ id: bookingRequests.id, version: bookingRequests.version });
+    await audit(tx, {
+      actor,
+      entityId: row.id,
+      action: "update",
+      change: "admin_notes",
+      before: { version: row.version, adminNotesLength: row.adminNotes?.length ?? 0 },
+      after: { version: row.version + 1, adminNotesLength: notes?.length ?? 0 },
+      requestId: input.requestId,
+    });
+    return updated;
+  });
 }
 
 /** A request with its items and full status history (oldest first). */

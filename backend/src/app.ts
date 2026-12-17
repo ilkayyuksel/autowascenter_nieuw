@@ -91,7 +91,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(publicRoutes(limits, { ...abuse, signingSecret }), { prefix: "/api/v1" });
   // Each behind a guard on the whole prefix (routes/me.ts, routes/admin.ts).
   await app.register(meRoutes(options.auth?.identity ?? null), { prefix: "/api/v1/me" });
-  await app.register(adminRoutes, { prefix: "/api/v1/admin" });
+  await app.register(adminRoutes(options.auth?.identity ?? null), { prefix: "/api/v1/admin" });
 
   return app;
 }

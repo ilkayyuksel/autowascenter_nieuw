@@ -97,6 +97,8 @@ export const galleryItems = app.table(
     published: boolean("published").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     ...timestamps(),
+    /** F3.2: optimistic locking for the admin API. */
+    version: version(),
   },
   (t) => [
     check("gallery_items_category", sql`${t.category} IN ('carwash', 'detailing')`),

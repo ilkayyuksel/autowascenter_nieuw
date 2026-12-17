@@ -1,4 +1,4 @@
-# Bedrijfsregels boekingsdomein — Autowascenter (F2.1, levenscyclus geïmplementeerd in F2.4)
+# Bedrijfsregels boekingsdomein — Autowascenter (F2.1, levenscyclus F2.4, admin-API F3.2)
 
 Dit document legt vast wat de huidige code **werkelijk** doet: welke regels er gelden en
 waar ze staan. Het beschrijft ook hoe de backend die regels overneemt. Bij elke regel staat
@@ -439,8 +439,98 @@ De HTTP-statussen staan in `API_SPECIFICATION.md` §8.
 ### 13.7 Beperkingen en open beslissingen
 
 - Een afspraak moet binnen één werkdag passen. Een behandeling die langer duurt dan één werkdag
-  kan nu niet bevestigd worden; dat vraagt een beslissing (meerdaagse afspraken).
+  kan nu niet bevestigd worden; dat vraagt een beslissing (meerdaagse afspraken). Sinds F3.2
+  met een eigen foutcode (§14.4).
 - Zolang de eigenaar geen detailingwerkuren invult, kan niets bevestigd worden. Dat is bewust:
   geen verzonnen beschikbaarheid.
-- Een blokkade aanmaken neemt nog niet dezelfde agenda-lock; dat komt met de admin-API (F3), die
-  ook moet weigeren een blokkade over een bevestigde afspraak te leggen.
+- Een blokkade neemt sinds F3.2 dezelfde agenda-lock als inplannen en wordt geweigerd over een
+  bevestigde afspraak (§14.3).
+
+## 14. Implementatie F3.2: beheer via de admin-API
+
+### 14.1 Boekingsacties
+
+De admin-routes (`backend/src/routes/admin/bookings.ts`) roepen alleen
+`booking-lifecycle.service.ts` aan; de regels van §13 gelden ongewijzigd.
+
+| Actie | Overgang / effect |
+|---|---|
+| `review` | `requested → under_review` |
+| `accept` | `requested`/`under_review → accepted`. Nooit vanuit `confirmed`: een tijdvak vrijgeven is altijd een expliciete actie |
+| `final-price` | eindprijs vastleggen of aanpassen zolang niet bevestigd; een ander bedrag wist een eerder akkoord |
+| `customer-agreement` | staff registreert het akkoord van de klant voor precies de huidige eindprijs, met hoe (verplicht) |
+| `schedule` | `accepted → confirmed` met alle controles van §13.3 |
+| `reschedule` | nieuw in F3.2: `confirmed → accepted → confirmed` in **één transactie**. Weigert het nieuwe tijdvak (overlap, blokkade, werkuren, duur, prijs), dan blijft de afspraak exact zoals ze was |
+| `release` | `confirmed → accepted`: tijdvak vrij, later opnieuw inplannen |
+| `complete` | `confirmed → completed`, vanaf de starttijd |
+| `cancel` | met reden; het tijdvak komt meteen vrij |
+| interne notitie | `PATCH`: alleen `admin_notes`, met versie; de audit bewaart de lengte, niet de tekst |
+
+Statusregels in de historiek krijgen het echte tijdstip (`clock_timestamp()`), zodat twee
+stappen in één transactie (herplannen) in de juiste volgorde staan.
+
+### 14.2 Agenda
+
+- **Eén team** voor het Detailcenter en op locatie: elke bevestigde afspraak gebruikt dezelfde
+  capaciteit. De exclusion constraint blijft de laatste verdediging.
+- `GET /admin/schedule` toont per periode (max. 62 dagen):
+  - `appointment`: bevestigd of afgewerkt, `blocksCapacity: true`;
+  - `cancelled_appointment`: geannuleerd na bevestiging, met zijn tijden, `blocksCapacity: false`;
+  - `request`: aanvraag, in behandeling of aanvaard, op de voorkeurs- of alternatieve datum, als
+    voorkeur, nooit als reservatie, `blocksCapacity: false`;
+  - blokkades en de ingestelde detailingwerkuren.
+- Er worden **nooit vrije tijdsloten berekend of getoond**.
+
+### 14.3 Blokkades en werkuren tegenover bevestigde afspraken
+
+Beide nemen dezelfde agenda-lock als inplannen (`app.booking_schedule`), zodat ze niet tegelijk
+met een bevestiging kunnen gebeuren.
+
+- Een blokkade die een **bevestigde** afspraak raakt, wordt geweigerd (`409 BLOCK_CONFLICT`, met
+  de referenties). Eerst herplannen of annuleren.
+- Nieuwe detailingwerkuren moeten elke bevestigde afspraak die nog niet voorbij is blijven
+  bevatten. Inkorten, sluiten of "niet ingesteld" maken over zo'n afspraak geeft
+  `409 WORK_HOURS_CONFLICT` met de referenties. Er wordt niets gewijzigd.
+- Een weekdag kan terug op "niet ingesteld" gezet worden. De API maakt nooit zelf werkuren aan.
+- Een blokkade die al voorbij is, blijft als historiek (`409 INVALID_STATE` bij verwijderen).
+
+### 14.4 Meerdaagse behandelingen
+
+De regel blijft: één afspraak past binnen één werkdag. Duurt de totale behandeling langer dan
+de werkuren van die dag, dan volgt `422 DURATION_EXCEEDS_WORK_DAY` (domein:
+`scheduleWindowProblem(…, durationMinutes)` → `exceeds_work_day`). De API verdeelt een
+behandeling nooit automatisch over meerdere dagen; dat vraagt een apart, goedgekeurd
+planningsontwerp.
+
+### 14.5 Behandelingsduur beheren
+
+`GET/PUT /admin/service-durations` (owner):
+
+- Een instelling geldt voor een dienst met optioneel een voertuigcategorie en/of locatie.
+  Zonder beide is het de algemene duur van die dienst. De voorrang is ongewijzigd (§7):
+  voertuig + locatie → voertuig → locatie → algemene duur → **niet ingesteld**.
+- De matrix toont per dienst × actieve voertuigcategorie × locatie de actieve duur en de
+  `source` (welke instelling wint), of `status: "not_configured"` met `minutes: null`.
+  `offered` zegt of die combinatie te boeken is.
+- `durationMinutes: null` verwijdert een instelling. Er bestaan geen standaardwaarden; de API vult
+  nooit 30, 60 of 90 minuten in.
+- Een wijziging geldt meteen voor de volgende inplanning. Een bevestigde afspraak behoudt haar
+  `total_duration_minutes`, start, einde en de gesnapshotte duur per item. Getest.
+
+### 14.6 Prijzen en catalogus
+
+- Prijzen in gehele centen incl. btw. De prijssoort past bij het bedrag (`on_request` ⇔ geen
+  bedrag), nooit negatief; gecontroleerd in Zod, in de service en in de databank.
+- Een prijswijziging verandert geen enkel snapshot. Een aanvraag waarvan de eindprijs al
+  vastlag, krijgt bij bevestigen `PRICE_REVIEW_REQUIRED` (§13.4). Getest via de API.
+- `available: false` deactiveert een prijsrij: de combinatie wordt "niet aangeboden", nooit € 0.
+- Diensten en voertuigcategorieën die in boekingshistoriek voorkomen, worden nooit verwijderd
+  (`409 RESOURCE_IN_USE`), alleen gedeactiveerd. Nieuwe diensten en voertuigcategorieën
+  starten inactief, zodat eerst prijzen en duur ingevuld kunnen worden.
+- De combinatieregels zijn eigenschappen van diensten (`exclusiveGroup`, `role`,
+  `requiresCoveredGarageOnSite`) plus het minimum op locatie in de instellingen. Ze worden daar
+  beheerd en blijven in `packages/domain` uitgevoerd.
+- Zones: de zone van een postcode bepaalt alleen `matchingZoneRule`/`resolveZone` uit
+  `packages/domain`. De zonetest van de admin gebruikt dezelfde functie als de wizard. Een
+  toeslag wijzigen verandert geen bestaande aanvraag.
+- Promoties worden bewaard maar nooit in een prijs verrekend (B9, `appliedToPrices: false`).

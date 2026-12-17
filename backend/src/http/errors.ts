@@ -202,8 +202,18 @@ export function fromDomainError(error: DomainError): ApiError {
       );
     case "NOT_FOUND":
       return new ApiError(404, "NOT_FOUND", "Niet gevonden.");
-    case "VERSION_CONFLICT":
-      return new ApiError(409, "VERSION_CONFLICT", "Deze gegevens werden intussen gewijzigd.");
+    case "VERSION_CONFLICT": {
+      // What the caller needs to reload: the current version (or revision of a week of hours) and,
+      // in a batch, which row conflicted.
+      const extra = Object.fromEntries(
+        ["currentVersion", "currentRevision", "service", "vehicle", "location"]
+          .filter((key) => details[key] !== undefined)
+          .map((key) => [key, details[key]]),
+      );
+      return new ApiError(409, "VERSION_CONFLICT", "Deze gegevens werden intussen gewijzigd.", {
+        extra,
+      });
+    }
     case "INVALID_TRANSITION":
       return new ApiError(409, "INVALID_TRANSITION", "Deze statuswijziging is niet toegestaan.");
     case "SCHEDULE_CONFLICT":
@@ -253,6 +263,41 @@ export function fromDomainError(error: DomainError): ApiError {
       return new ApiError(409, "STAFF_EXISTS", "Deze gebruiker is al een medewerker.");
     case "UNKNOWN_CLERK_USER":
       return new ApiError(422, "UNKNOWN_CLERK_USER", "Deze gebruiker bestaat niet in Clerk.");
+    // ---- Admin API (F3.2) -------------------------------------------------------------------
+    case "UNKNOWN_REFERENCE":
+      return new ApiError(400, "VALIDATION_ERROR", "Controleer de ingevulde gegevens.", {
+        fields: Object.fromEntries(
+          Object.entries(details).map(([key, value]) => [key, String(value)]),
+        ),
+      });
+    case "RESOURCE_IN_USE":
+      return new ApiError(
+        409,
+        "RESOURCE_IN_USE",
+        "Dit wordt nog gebruikt (bijvoorbeeld in boekingshistoriek) en kan niet verwijderd worden. Zet het op inactief.",
+        { extra: { usage: details["usage"] } },
+      );
+    case "BLOCK_CONFLICT":
+      return new ApiError(
+        409,
+        "BLOCK_CONFLICT",
+        "Deze periode overlapt bevestigde afspraken. Herplan of annuleer die eerst.",
+        { extra: { appointments: details["appointments"] } },
+      );
+    case "WORK_HOURS_CONFLICT":
+      return new ApiError(
+        409,
+        "WORK_HOURS_CONFLICT",
+        "Bevestigde afspraken vallen buiten deze werkuren. Herplan die eerst.",
+        { extra: { appointments: details["appointments"] } },
+      );
+    case "DURATION_EXCEEDS_WORK_DAY":
+      return new ApiError(
+        422,
+        "DURATION_EXCEEDS_WORK_DAY",
+        "De behandeling duurt langer dan de werkuren van die dag. Meerdaagse afspraken zijn nog niet mogelijk.",
+        { extra: { totalDurationMinutes: details["totalDurationMinutes"] } },
+      );
     case "USE_SCHEDULE":
       return new ApiError(
         409,

@@ -302,15 +302,18 @@ describe("server", () => {
     assert.match(String(preflight.headers["access-control-allow-headers"]), /Idempotency-Key/);
   });
 
-  test("customer and admin endpoints require authentication; admin CRUD does not exist yet (F3.1)", async () => {
-    for (const url of ["/api/v1/me", "/api/v1/me/booking-requests", "/api/v1/admin/session"]) {
+  test("customer and admin endpoints require authentication, unknown admin paths too (F3.2)", async () => {
+    for (const url of [
+      "/api/v1/me",
+      "/api/v1/me/booking-requests",
+      "/api/v1/admin/session",
+      "/api/v1/admin/booking-requests",
+      "/api/v1/admin/prices",
+      "/api/v1/admin/does-not-exist",
+    ]) {
       const response = await call("GET", url);
       assert.equal(response.status, 401, url);
       assert.equal(response.json["error"].code, "UNAUTHENTICATED", url);
-    }
-    // The admin CRUD API follows in F3.2.
-    for (const url of ["/api/v1/admin/booking-requests", "/api/v1/admin/prices"]) {
-      assert.equal((await call("GET", url)).status, 404, url);
     }
   });
 });
@@ -1463,10 +1466,12 @@ describe("abuse protection (F2.4)", () => {
       [stored!.id],
     );
     assert.deepEqual(events.rows, [{ actor: "guest" }]);
-    for (const url of [
-      "/api/v1/admin/booking-requests/x/transitions",
-      "/api/v1/me/booking-requests/x/cancel",
-    ]) {
+    // Not a route; below /admin a guest gets 401 before learning whether a path exists (F3.2).
+    assert.equal(
+      (await call("POST", "/api/v1/admin/booking-requests/x/transitions", {})).status,
+      401,
+    );
+    for (const url of ["/api/v1/me/booking-requests/x/cancel"]) {
       assert.equal((await call("POST", url, {})).status, 404);
     }
   });
