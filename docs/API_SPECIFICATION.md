@@ -732,7 +732,7 @@ reden in de response; de reden (bv. `token-expired`) staat als korte code in de 
 | PATCH | `/me` | `{firstName?, lastName?, phone? (null wist), expectedVersion}` strict | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
 | GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,preferredDate,alternativeDate,preferredPeriod,priceKind,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,scheduledStartAt,scheduledEndAt,version,createdAt}]`, nieuwste eerst, max. 100 |
 | GET | `/me/booking-requests/:reference` | — | `200` zelfde velden + `items` · `404 NOT_FOUND` voor een onbekende **of andermans** referentie · `400` bij een ongeldige referentie |
-| GET | `/admin/session` | — | `200 {data:{role,permissions[]}}` voor actieve staff · `401` gast · `403` andere gebruikers |
+| GET | `/admin/session` | — | `200 {data:{role,permissions[],staffMemberId,displayName}}` voor actieve staff (F4.8: eigen `staff_members`-ID en weergavenaam, zodat het paneel de naam toont en een bericht “aan mij” kan toewijzen; geen Clerk-ID) · `401` gast · `403` andere gebruikers |
 
 Alle `/me`- en `/admin`-responses: `Cache-Control: no-store`, `Vary: authorization`. Geen
 interne ID's, Clerk-ID's of klant-ID's in responses; geen ID in URL of query bepaalt wiens data

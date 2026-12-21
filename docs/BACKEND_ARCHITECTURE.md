@@ -607,4 +607,59 @@ en kunnen gewoon blijven aanvragen.
 | SEO-teksten van de 22 regio's | Redactionele inhoud; bedragen erin zijn plaatshouders die live worden ingevuld | — |
 | Afbeeldingen | `public/media/` | F4.11 media |
 | Adres in e-mailsjablonen van de backend | Gebruikt nog de gepubliceerde waarden uit `src/lib/site.ts` | F4.10 |
-| Admin- en klantportaaldemo's | Ephemere demo-state op het seed-prijsbord (`demo-catalog.ts`), zichtbaar gemarkeerd | F4.8 / F4.9 |
+| Klantportaaldemo | Ephemere demo-state op het seed-prijsbord (`demo-catalog.ts`), zichtbaar gemarkeerd (het adminpaneel is sinds F4.8 live, §18) | F4.9 |
+
+## 18. Implementatie F4.8: adminpaneel op de admin-API
+
+Sinds F4.8 werkt `/admin` uitsluitend met de bestaande admin-API (§11, `/api/v1/admin`). Er is
+geen nieuwe backend en geen tweede API; de enige backendwijziging is dat `GET /admin/session` ook
+`staffMemberId` en `displayName` teruggeeft. Autorisatie is ongewijzigd: de server beslist per
+route (`adminRoutePermissions`), het paneel verbergt alleen wat de rol toch niet mag
+(`adminTabPermissions`, spiegel van de routes).
+
+| Onderdeel | Locatie |
+|---|---|
+| Eén API-client: vers Clerk-token als Bearer, één nieuwe poging bij `401`, daarna sessie wissen en opnieuw aanmelden; `403` = geen toestemming; `409` met details (`currentVersion`, `appointments`, `usage`); time-out 15 s; netwerkfout → “Opnieuw proberen”, invoer blijft staan | `src/lib/admin-api.ts` (`createAdminClient`, `AdminApiError`, `adminErrorMessage`) |
+| Types, euro↔centen, minuten, Brusselse tijd met offset (`zonedIso`), statusacties, veilige auditsamenvatting | `src/lib/admin-api.ts` |
+| Gedeelde bouwstenen: query per scherm (react-query, sleutel `admin-data`), actie met succesmelding pas na het API-antwoord en daarna opnieuw laden (ook bij `VERSION_CONFLICT`), laad-/leeg-/foutstatus, dialogen, paginering | `src/components/autowas/admin/ui.tsx` |
+| Shell: zijbalk in groepen, mobiel menu, kruimelpad, naam + rolbadge, afmelden; secties en filters in `?tab=`, `q`, `status`, `page`, `id`, `view`, `date`, … | `src/components/autowas/admin.tsx`, `src/routes/admin.tsx` |
+| Schermen | `src/components/autowas/admin/{dashboard,bookings,agenda,services,prices,durations,hours,zones,settings,customers,enquiries,staff,promotions,gallery,audit}.tsx` |
+
+### 18.1 Regels die het paneel volgt
+
+- **Eén bron van waarheid.** Niets wordt in React-state, `localStorage` of `sessionStorage`
+  bewaard behalve wat er in een formulier getypt wordt; na elke bewaring wordt opnieuw geladen.
+  `admin-management.tsx`, `service-content.ts` en de demo-gegevens van het oude paneel zijn weg.
+- **Status.** “Ingepland (bevestigd)” verschijnt alleen als de API `confirmed` teruggeeft. De
+  agenda toont bevestigde afspraken, open voorkeuren en blokkades, maar berekent of toont nooit
+  vrije tijdsloten; inplannen stuurt een gekozen tijdstip met Brusselse offset en de server
+  controleert werkuren, blokkades, overlap en duur.
+- **Prijzen** worden in euro ingevoerd en als hele centen verstuurd (`PUT /prices`, alles of
+  niets, met `expectedVersion` per rij). Na bewaren leest het paneel de publieke
+  `GET /api/v1/catalog` (zonder browsercache) en meldt of de website de nieuwe prijzen toont.
+- **Duur**: per scope (algemeen, voertuig, locatie, voertuig + locatie) in hele minuten; een leeg
+  veld is “niet ingesteld” (`null` verwijdert de instelling), er worden nooit standaardwaarden
+  ingevuld. Het aantal aangeboden combinaties zonder duur staat bovenaan.
+- **Uren**: openingsuren (carwash, publiek) en detailing-werkuren apart; bij
+  `409 WORK_HOURS_CONFLICT` toont het paneel de betrokken afspraken en verandert er niets.
+- **Promoties** worden beheerd maar nooit op prijzen toegepast (`appliedToPrices: false`, zo ook
+  getoond). **Galerij**: alleen metadata van bestaande `/media/`-paden, geen upload (F4.11).
+- **Medewerkers** (alleen eigenaar): toevoegen via Clerk-user-ID, rol wijzigen, (de)activeren; de
+  eigen rij heeft geen acties en de server bewaakt `LAST_OWNER` en eigen wijzigingen.
+- **Bedrijfsgegevens**: alleen de velden van `PATCH /settings`; geen e-mailserverinstellingen.
+
+### 18.2 Tests
+
+- `src/test/admin-api.test.ts`: token, `401`-herpoging en sessie wissen, `403`, `409`-details,
+  time-out, netwerkfout, euro- en minuteninvoer, tijdzone, statusacties, auditsamenvatting.
+- `src/test/admin-panel.test.tsx`: de echte schermen tegen een nagebootste API (aanvaarden met
+  versie, annuleren met verplichte reden, versieconflict, inplanconflict, invoer bewaard bij
+  netwerkfout, prijs in centen + publieke controle, werkurenconflict, promoties, eigen
+  medewerkersrij, `403`, “aan mij toewijzen” door staff).
+- `src/test/admin-guard.test.tsx`: de F4.1-toegang met het volledige paneel (16 secties voor de
+  eigenaar, 6 voor staff).
+- `backend/test/admin-ui.test.ts`: op een tijdelijke PostgreSQL-databank elk scherm voor
+  eigenaar, staff, klant en gast; prijs bewaren → opnieuw lezen → databank → publieke catalogus;
+  versieconflict; nieuwe dienst inactief; duur zonder standaard; blokkade aanmaken/verwijderen;
+  bericht toewijzen; geen eigen rolwijziging; promotie verandert geen prijs.
+

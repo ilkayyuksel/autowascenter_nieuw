@@ -179,9 +179,16 @@ describe("admin sections per role (UI mirror of the API matrix)", () => {
       expect(canOpenTab(owner, tab), tab).toBe(true);
   });
 
-  it("limits staff to bookings, agenda, blocks and enquiries", () => {
+  it("limits staff to bookings, agenda, blocks, enquiries and customers", () => {
     const open = Object.keys(adminTabPermissions).filter((tab) => canOpenTab(staff, tab));
-    expect(open).toEqual(["dashboard", "agenda", "reservaties", "blokkades", "aanvragen"]);
+    expect(open).toEqual([
+      "dashboard",
+      "agenda",
+      "reservaties",
+      "blokkades",
+      "aanvragen",
+      "klanten",
+    ]);
   });
 
   it("opens nothing unknown", () => {

@@ -1,75 +1,358 @@
-import { useEffect,useState,type FormEvent } from 'react';
-import { getRouteApi,Link,ClientOnly } from '@tanstack/react-router';
-import { LayoutDashboard,CalendarDays,ClipboardList,Sparkles,Car,LockKeyhole,Images,Tag,Settings,Search,Bell,ChevronDown,Plus,ArrowUpRight,Menu,X,MapPinned,Inbox } from 'lucide-react';
-import { dateKey,euros,formatDuration,serviceDurations,type DurationTable,type VehicleId } from '@/lib/booking';
-import { demoBooking } from '@/lib/demo-catalog';
+import { useState, type ComponentType } from "react";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { useUser } from "@clerk/tanstack-react-start";
+import {
+  CalendarDays,
+  ClipboardList,
+  Clock,
+  Euro,
+  History,
+  Images,
+  Inbox,
+  LayoutDashboard,
+  LockKeyhole,
+  MapPinned,
+  Menu,
+  Settings,
+  Sparkles,
+  Tag,
+  Timer,
+  UserCog,
+  Users,
+  X,
+} from "lucide-react";
+import { canOpenTab, roleLabel, type AdminTab } from "@/lib/admin-access";
+import { AdminSignOutButton, useAdminSession } from "./admin-access";
+import { Brand } from "./layout";
+import { Dashboard } from "./admin/dashboard";
+import { Bookings } from "./admin/bookings";
+import { Agenda, BlockedPeriods } from "./admin/agenda";
+import { Services } from "./admin/services";
+import { Prices } from "./admin/prices";
+import { Durations } from "./admin/durations";
+import { Hours } from "./admin/hours";
+import { Zones } from "./admin/zones";
+import { BusinessSettingsPanel } from "./admin/settings";
+import { Customers } from "./admin/customers";
+import { Enquiries } from "./admin/enquiries";
+import { Staff } from "./admin/staff";
+import { Promotions } from "./admin/promotions";
+import { Gallery } from "./admin/gallery";
+import { AuditLog } from "./admin/audit";
 
-/** Demo workspace sections still use the seeded price board (F4.8 wires them to the admin API). */
-const { services: bookingServices, vehicles: bookingVehicles, priceFor } = demoBooking;
-import { mockAppointments,initialSettings,demoRevenue,initialGallery,statuses,promotionState,validPromotion,isBlocked,type Appointment,type Block,type Promotion,type Status } from '@/lib/portal';
-import { appointmentSchema,blockSchema,serviceSchema,gallerySchema,validDurationInputs,validMatrixValue,validSettings,dateSchema } from '@/lib/demo-validation';
-import { initialServiceCatalog,serviceCategories,galleryCategories as initialGalleryCategories,availabilityKey,serviceLocations,type ManagedService } from '@/lib/service-content';
-import { useUser } from '@clerk/tanstack-react-start';
-import { canOpenTab,roleLabel } from '@/lib/admin-access';
-import { AdminSignOutButton,useAdminSession } from './admin-access';
-import { Brand } from './layout';
-import { Modal,AppointmentDetail,StatusBadge,appointmentDuration } from './portal-ui';
-import { DurationOverview,EnquiriesInbox,ServiceConfigurationFields,TravelZoneManager } from './admin-management';
-const api=getRouteApi('/admin');
-const tabs=[['dashboard','Dashboard',LayoutDashboard],['agenda','Agenda',CalendarDays],['reservaties','Reservaties',ClipboardList],['diensten','Diensten & pakketten',Sparkles],['prijzen','Voertuigen & prijzen',Car],['zones','Verplaatsingszones',MapPinned],['blokkades','Blokkades',LockKeyhole],['galerij','Galerij',Images],['promoties','Acties & promoties',Tag],['aanvragen','Aanvragen',Inbox],['instellingen','Website-instellingen',Settings]] as const;
-type Editor={kind:'appointment'|'service'|'block'|'promotion'|'vehicle'|'gallery';id?:string};
-export function Admin(){
- // Only rendered below AdminGuard: the API confirmed this session as active owner or staff.
- const session=useAdminSession();const {user}=useUser();const role=roleLabel(session.role);const displayName=user?.fullName||user?.primaryEmailAddress?.emailAddress||'Medewerker';const email=user?.primaryEmailAddress?.emailAddress??'';const initials=(user?.fullName||email||'AW').split(/[\s@.]+/).filter(Boolean).slice(0,2).map(w=>w[0]?.toUpperCase()).join('')||'AW';const allowedTabs=tabs.filter(t=>canOpenTab(session,t[0]));
- const search=api.useSearch();const navigate=api.useNavigate();const requestedTab=tabs.some(t=>t[0]===search.tab)?search.tab??'dashboard':'dashboard';const tabAllowed=canOpenTab(session,requestedTab);const tab=tabAllowed?requestedTab:'geen-toegang';const [today,setToday]=useState('');const [rows,setRows]=useState<Appointment[]>([]);const [menu,setMenu]=useState(false);const [notifications,setNotifications]=useState(false);const [profile,setProfile]=useState(false);const [notice,setNotice]=useState('');const [editor,setEditor]=useState<Editor|null>(null);const [detail,setDetail]=useState<Appointment|null>(null);const [remove,setRemove]=useState<{kind:string;id:string}|null>(null);const [error,setError]=useState('');
- const [catalog,setCatalog]=useState<ManagedService[]>(initialServiceCatalog);const [categories,setCategories]=useState(serviceCategories);const [newCategory,setNewCategory]=useState('');const [vehicleRows,setVehicleRows]=useState(bookingVehicles.map(v=>({id:String(v.id),name:String(v.name)})));const [matrix,setMatrix]=useState<Record<string,string>>({});const [durations,setDurations]=useState<DurationTable>(serviceDurations);const [blocks,setBlocks]=useState<Block[]>([]);const [gallery,setGallery]=useState(initialGallery);const [galleryCategories,setGalleryCategories]=useState(initialGalleryCategories);const [promos,setPromos]=useState<Promotion[]>([]);const [settings,setSettings]=useState(initialSettings);
- useEffect(()=>{const t=dateKey(new Date());setToday(t);setRows(mockAppointments(t));},[]);
- const change=(key:string,value:string)=>navigate({search:prev=>({...prev,[key]:value})});const chosenDate=dateSchema.safeParse(search.date).success?search.date??today:today;const view=['dag','week','maand'].includes(search.view??'')?search.view:'week';const query=(search.q??'').toLowerCase();const filtered=rows.filter(r=>(!search.status||r.status===search.status)&&`${r.name} ${r.email} ${r.phone} ${r.vehicle} ${r.services.join(' ')} ${r.id}`.toLowerCase().includes(query)).sort((a,b)=>search.sort==='prijs'?b.price-a.price:search.sort==='klant'?a.name.localeCompare(b.name):`${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
- const start=new Date(chosenDate+'T12:00:00');if(view==='week')start.setDate(start.getDate()-((start.getDay()+6)%7));if(view==='maand')start.setDate(1);const days=Array.from({length:view==='dag'?1:view==='maand'?new Date(start.getFullYear(),start.getMonth()+1,0).getDate():7},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return dateKey(d)});
- const completed=rows.filter(r=>r.status==='Afgerond'&&r.date.slice(0,7)===today.slice(0,7));const next=rows.filter(r=>r.date>=today&&!['Geannuleerd','Afgerond'].includes(r.status)).sort((a,b)=>`${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
- function open(value:Editor){setError('');setEditor(value)}
- function save(e:FormEvent<HTMLFormElement>){e.preventDefault();if(!editor)return;const data=new FormData(e.currentTarget);const text=(k:string)=>String(data.get(k)??'');const id=editor.id??`${editor.kind}-${Date.now()}`;
- if(editor.kind==='appointment'){const date=text('date'),time=text('time');if(isBlocked(blocks,date,time)){setError('Dit moment is geblokkeerd. Kies een ander moment.');return;}if(rows.some(r=>r.id!==id&&r.date===date&&r.time===time&&r.status!=='Geannuleerd')){setError('Er staat al een demo-afspraak op dit tijdstip.');return;}const parsed=appointmentSchema.safeParse({...Object.fromEntries(data),services:data.getAll('services')});if(!parsed.success){setError(parsed.error.issues[0]?.message??'Controleer je gegevens.');return;}const old=rows.find(r=>r.id===id);const item:Appointment={id,owner:old?.owner??'admin-demo',name:text('name'),email:text('email'),phone:text('phone'),vehicle:text('vehicle'),vehicleId:text('vehicleId'),services:data.getAll('services').map(String),date,time,location:text('location') as Appointment['location'],price:Number(text('price')),status:text('status') as Status};if(!item.services.length){setError('Kies minstens één dienst.');return;}setRows(old?rows.map(r=>r.id===id?item:r):[...rows,item]);}
- if(editor.kind==='service'){
- const parsed=serviceSchema.safeParse(Object.fromEntries(data));if(!parsed.success){setError(parsed.error.issues[0]?.message??'Controleer de dienst.');return;}
- const bookable=data.has('bookable');const durationValues=vehicleRows.flatMap(v=>serviceLocations.map(loc=>text(`duration-${availabilityKey(v.id,loc)}`)));const required=vehicleRows.flatMap(v=>serviceLocations.map(loc=>data.has(`available-${availabilityKey(v.id,loc)}`)));
- if(!validDurationInputs(durationValues,bookable,required)){setError(bookable?'Vul voor elke beschikbare voertuig- en locatiecombinatie een geldige behandelingsduur in hele minuten in (1–1440).':'Een behandelingsduur moet leeg zijn of een geheel aantal minuten tussen 1 en 1440.');return;}
- const availability=Object.fromEntries(vehicleRows.flatMap(v=>serviceLocations.map(loc=>[availabilityKey(v.id,loc),data.has(`available-${availabilityKey(v.id,loc)}`)])));
- const item:ManagedService={id,name:text('name'),kind:text('kind') as ManagedService['kind'],category:text('category'),description:text('description'),photo:text('photo'),visible:data.has('visible'),bookable,active:data.has('active'),from:data.has('from'),onRequest:data.has('onRequest'),availability};
- const nextDurations:DurationTable={...durations};const serviceDraft:NonNullable<DurationTable[string]>={...(durations[id]??{})};
- for(const v of vehicleRows){const vehicleId=v.id as VehicleId;const old=serviceDraft[vehicleId];const byLocation=typeof old==='number'?{Detailcenter:old,'Op locatie':old}:typeof old==='object'?{...old}:{};for(const loc of serviceLocations){const raw=text(`duration-${availabilityKey(v.id,loc)}`);if(raw)byLocation[loc]=Number(raw);else delete byLocation[loc];}if(Object.keys(byLocation).length)serviceDraft[vehicleId]=byLocation;else delete serviceDraft[vehicleId];}
- nextDurations[id]=serviceDraft;setDurations(nextDurations);setCatalog(editor.id?catalog.map(s=>s.id===id?item:s):[...catalog,item]);
+/**
+ * The admin panel (F4.8): one layout, one section per `?tab=`. Every section reads and writes
+ * PostgreSQL through the admin API only. Which sections show follows the role the API confirmed
+ * (`adminTabPermissions`); the API checks the permission again on every request.
+ */
+
+const routeApi = getRouteApi("/admin");
+
+export type AdminSearch = ReturnType<typeof routeApi.useSearch>;
+
+/** The current search params and a setter that merges a patch (undefined/"" removes a key). */
+export function useAdminSearch() {
+  const search = routeApi.useSearch();
+  const navigate = useNavigate();
+  const set = (patch: Partial<AdminSearch>, replace = true) =>
+    void navigate({
+      to: "/admin",
+      search: (previous: AdminSearch) => {
+        const next: Record<string, unknown> = { ...previous, ...patch };
+        for (const key of Object.keys(next))
+          if (next[key] === undefined || next[key] === "") delete next[key];
+        return next as AdminSearch;
+      },
+      replace,
+    });
+  return [search, set] as const;
 }
- if(editor.kind==='block'){const parsed=blockSchema.safeParse(Object.fromEntries(data));if(!parsed.success){setError(parsed.error.issues[0]?.message??'Controleer de blokkade.');return;}if(text('end')<text('start')){setError('De einddatum moet na de startdatum liggen.');return;}const item={id,start:text('start'),end:text('end'),time:text('time'),reason:text('reason')};setBlocks(editor.id?blocks.map(b=>b.id===id?item:b):[...blocks,item]);}
- if(editor.kind==='promotion'){const item:Promotion={id,name:text('name'),discount:Number(text('discount')),start:text('start'),end:text('end'),services:data.getAll('services').map(String),active:data.has('active'),reference:Number(text('reference'))};if(!validPromotion(item)){setError('Controleer de datums, korting (1–100%), referentieprijs en selecteer minstens één detailingdienst.');return;}setPromos(editor.id?promos.map(p=>p.id===id?item:p):[...promos,item]);}
- if(editor.kind==='vehicle'){if(!text('name').trim()||text('name').length>100){setError('Vul een voertuigcategorie in van maximaal 100 tekens.');return;}const item={id,name:text('name')};setVehicleRows(editor.id?vehicleRows.map(v=>v.id===id?item:v):[...vehicleRows,item]);}
- if(editor.kind==='gallery'){const parsed=gallerySchema.safeParse(Object.fromEntries(data));if(!parsed.success){setError(parsed.error.issues[0]?.message??'Controleer de afbeelding.');return;}setGallery(gallery.map(g=>g.id===id?{...g,title:text('name'),category:text('category'),kind:text('kind'),afterUrl:text('afterUrl')}:g));}
- setEditor(null);setNotice('Wijziging toegepast in deze demo. Niets opgeslagen of op de publieke website gewijzigd.');}
- function deleteItem(){if(!remove)return;if(remove.kind==='appointment')setRows(rows.map(r=>r.id===remove.id?{...r,status:'Geannuleerd'}:r));if(remove.kind==='service')setCatalog(catalog.filter(s=>s.id!==remove.id));if(remove.kind==='block')setBlocks(blocks.filter(b=>b.id!==remove.id));if(remove.kind==='promotion')setPromos(promos.filter(p=>p.id!==remove.id));if(remove.kind==='gallery')setGallery(gallery.filter(g=>g.id!==remove.id));if(remove.kind==='vehicle')setVehicleRows(vehicleRows.filter(v=>v.id!==remove.id));setRemove(null);setDetail(null);setNotice('Voorbeeld bijgewerkt. Er is geen echte wijziging uitgevoerd.');}
- const appointment=rows.find(r=>r.id===editor?.id);const service=catalog.find(s=>s.id===editor?.id);const block=blocks.find(b=>b.id===editor?.id);const promo=promos.find(p=>p.id===editor?.id);const photo=gallery.find(g=>g.id===editor?.id);
- const reservationTable=<div className="portal-table"><table><thead><tr>{['Klant / contact','Voertuig & diensten','Datum / uur','Locatie','Prijs','Status',''].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{filtered.map(r=><tr key={r.id}><td><strong>{r.name}</strong><small>{r.id}<br/>{r.email}<br/>{r.phone}</small></td><td>{r.vehicle}<small>{r.services.join(', ')}</small></td><td>{r.date}<small>{r.time}</small></td><td>{r.location}</td><td>{euros(r.price)}</td><td><StatusBadge status={r.status}/></td><td><button className="text-link" onClick={()=>setDetail(r)}>Details</button></td></tr>)}</tbody></table>{!filtered.length&&<p className="empty-state">Geen afspraken gevonden.</p>}</div>;
- return <div className="admin-app"><aside className={`admin-sidebar ${menu?'open':''}`}><Link to="/" aria-label="Autowascenter home"><Brand/></Link><span className="admin-workspace-label">WERKRUIMTE · BEHEER</span><nav id="admin-navigation" aria-label="Beheernavigatie">{allowedTabs.map(([id,label,Icon])=><Link key={id} to="/admin" search={{tab:id}} className={tab===id?'active':''} onClick={()=>setMenu(false)}><Icon size={18}/>{label}</Link>)}</nav><div className="admin-sidebar-bottom" data-testid="admin-identity"><span className="avatar" aria-hidden="true">{initials}</span><div><strong>{displayName}</strong><small>Admin · {role}</small></div></div><AdminSignOutButton className="admin-back admin-signout">Afmelden</AdminSignOutButton><Link to="/" className="admin-back">← Terug naar de website</Link></aside><div className="admin-body"><header className="admin-header"><div><button className="admin-menu" aria-label={menu?'Beheermenu sluiten':'Beheermenu openen'} aria-expanded={menu} aria-controls="admin-navigation" onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button><span>WERKRUIMTE <span>/</span> <strong>{tabs.find(t=>t[0]===tab)?.[1]??'Geen toegang'}</strong></span></div><div className="admin-header-actions"><ClientOnly fallback={<span className="admin-search-placeholder"/>}><label className="admin-search"><Search size={17}/><input aria-label="Zoek reservaties" placeholder="Zoek klant, wagen of reservatie" value={search.q??''} onChange={e=>{navigate({search:prev=>({...prev,q:e.target.value,tab:'reservaties'})})}}/></label></ClientOnly><button aria-label="Meldingen" onClick={()=>{setNotifications(!notifications);setProfile(false)}}><Bell size={19}/><i/></button><button aria-label="Profielmenu" onClick={()=>{setProfile(!profile);setNotifications(false)}}><span className="avatar">{initials}</span><ChevronDown size={14}/></button></div></header>{notifications&&<div className="admin-popover"><h3>Meldingen · demo</h3><p>{rows.filter(r=>r.status==='Aangevraagd').length} voorbeeldreservaties wachten op bevestiging.</p><Link to="/admin" search={{tab:'reservaties',status:'Aangevraagd'}} onClick={()=>setNotifications(false)}>Bekijk aanvragen →</Link></div>}{profile&&<div className="admin-popover"><h3>{displayName}</h3><p>{email&&<>{email}<br/></>}Admin · {role}</p><Link to="/" >Terug naar de website</Link><AdminSignOutButton className="button admin-popover__signout">Afmelden</AdminSignOutButton></div>}<div className="admin-content"><div className="portal-demo">Aangemeld als {role}; je toegang is door de server bevestigd. De klanten, afspraken en omzet hieronder zijn nog fictieve demogegevens: niets wordt opgeslagen en wijzigingen verdwijnen bij vernieuwen.</div>{!tabAllowed&&<div className="portal-panel" role="alert" data-testid="admin-tab-denied"><h2>Geen toegang tot deze sectie</h2><p>Je rol ({role}) heeft geen rechten voor dit onderdeel. Ook de server weigert deze acties.</p><Link to="/admin" search={{tab:'dashboard'}}>Naar het dashboard</Link></div>}{notice&&<p className="portal-feedback" role="status">{notice}</p>}<div className="admin-page-heading"><div><span className="eyebrow">AUTOWASCENTER · BEDRIJFSOVERZICHT</span><h1>{tab==='dashboard'?'Alles onder controle.':tabs.find(t=>t[0]===tab)?.[1]??'Geen toegang'}</h1><p>{tab==='dashboard'?'Een helder overzicht van je dag, je klanten en je autoverzorging.':'Beheer je voorbeelden. Alle wijzigingen blijven uitsluitend in deze demo.'}</p></div>{['agenda','reservaties','diensten','blokkades','promoties','prijzen'].includes(tab)&&<button className="button" onClick={()=>open({kind:tab==='diensten'?'service':tab==='blokkades'?'block':tab==='promoties'?'promotion':tab==='prijzen'?'vehicle':'appointment'})}><Plus size={16}/>{tab==='diensten'?'Dienst of pakket toevoegen':tab==='blokkades'?'Blokkade toevoegen':tab==='promoties'?'Promotie toevoegen':tab==='prijzen'?'Voertuig toevoegen':'Afspraak toevoegen'}</button>}</div>
- {tab==='dashboard'&&<><div className="admin-kpis">{[['Afspraken vandaag',rows.filter(r=>r.date===today&&r.status!=='Geannuleerd').length],['Afspraken deze week',rows.filter(r=>r.date>=days[0]!&&r.date<=days[6]!&&r.status!=='Geannuleerd').length],['Omzet deze maand',euros(completed.reduce((n,r)=>n+r.price,0))],['Nieuwe klanten',new Set(rows.filter(r=>r.date.slice(0,7)===today.slice(0,7)).map(r=>r.owner)).size]].map(([label,value])=><div key={label}><span>{label}</span><strong>{value}</strong><small>Fictieve demogegevens</small></div>)}</div><div className="admin-dashboard-grid"><section className="portal-panel"><div className="portal-section-heading"><h2>Omzetverloop</h2><span>Fictief · afgelopen 6 maanden</span></div><div className="revenue-chart" role="img" aria-label="Fictieve omzet: juli 1800, augustus 2300, september 1950, oktober 3100, november 2600, december 3500 euro">{demoRevenue.map(({value:n,label},i)=><div key={i}><span>{euros(n)}</span><i style={{height:`${n/35}px`}}/><small>{label}</small></div>)}</div></section><section className="next-appointment"><span className="eyebrow">EERSTVOLGENDE AFSPRAAK</span><h2>{next?.name??'Geen afspraken'}</h2>{next&&<><p>{next.date} · {next.time}<br/>{next.vehicle}<br/>{next.services.join(' + ')}</p><button className="button light" onClick={()=>setDetail(next)}>Bekijk afspraak <ArrowUpRight size={17}/></button></>}</section></div><div className="admin-dashboard-grid"><section className="portal-panel"><h2>Populairste diensten</h2>{Array.from(new Set(rows.flatMap(r=>r.services))).map(name=><div className="popular-service" key={name}><span>{name}</span><strong>{rows.filter(r=>r.services.includes(name)).length} boekingen</strong></div>)}</section><section className="portal-panel"><h2>Komende afspraken</h2>{rows.filter(r=>r.date>=today&&!['Geannuleerd','Afgerond'].includes(r.status)).sort((a,b)=>`${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0,4).map(r=><button className="recent-booking" key={r.id} onClick={()=>setDetail(r)}><span><strong>{r.name}</strong><small>{r.date} · {r.time}</small></span><StatusBadge status={r.status}/></button>)}</section></div></>}
- {tab==='reservaties'&&<><div className="admin-toolbar"><label>Status<select value={search.status??''} onChange={e=>change('status',e.target.value)}><option value="">Alle statussen</option>{statuses.map(s=><option key={s}>{s}</option>)}</select></label><label>Sorteren<select value={search.sort??'datum'} onChange={e=>change('sort',e.target.value)}><option value="datum">Datum en tijd</option><option value="prijs">Hoogste prijs</option><option value="klant">Klantnaam</option></select></label><strong>{filtered.length} reservaties</strong></div>{reservationTable}</>}
- {tab==='agenda'&&<><div className="admin-toolbar"><label>Agendadatum<input type="date" value={chosenDate} onChange={e=>change('date',e.target.value)}/></label><div className="segmented">{['dag','week','maand'].map(v=><button key={v} className={view===v?'active':''} onClick={()=>change('view',v)}>{v==='dag'?'Dag':v==='week'?'Week':'Maand'}</button>)}</div><Link to="/admin" search={{tab:'blokkades'}} className="text-link">Blokkades beheren</Link></div><div className={`admin-calendar ${view==='maand'?'month':''}`}>{days.filter(Boolean).map(d=><section key={d}><h3>{new Date(d+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}</h3>{blocks.filter(b=>d>=b.start&&d<=b.end).map(b=><div className="calendar-block" key={b.id}>Geblokkeerd {b.time||'hele dag'}<small>{b.reason}</small></div>)}{rows.filter(r=>r.date===d).sort((a,b)=>a.time.localeCompare(b.time)).map(r=><button key={r.id} className={`calendar-event status-${r.status.toLowerCase().replaceAll(' ','-')}`} onClick={()=>setDetail(r)}><strong>{r.time} · {r.name}</strong><span>{r.services.join(' + ')}</span><small>{r.status} · {formatDuration(appointmentDuration(r,durations))}</small></button>)}{!rows.some(r=>r.date===d)&&<span className="calendar-empty">Geen afspraken</span>}</section>)}</div><div className="calendar-legend">{statuses.map(s=><StatusBadge key={s} status={s}/>)}</div></>}
- {tab==='diensten'&&<><div className="portal-panel category-manager"><h2>Categorieën</h2><div>{categories.map(c=><span key={c}>{c}<button aria-label={`Categorie ${c} verwijderen`} disabled={catalog.some(s=>s.category===c)} onClick={()=>setCategories(categories.filter(x=>x!==c))}>×</button></span>)}</div><form onSubmit={e=>{e.preventDefault();if(newCategory.trim()&&!categories.includes(newCategory.trim()))setCategories([...categories,newCategory.trim()]);setNewCategory('')}}><input aria-label="Nieuwe dienstcategorie" value={newCategory} onChange={e=>setNewCategory(e.target.value)} required/><button className="button small">Categorie toevoegen</button></form><small>Een gebruikte categorie kan pas worden verwijderd als de diensten zijn verplaatst.</small></div><div className="managed-service-grid">{catalog.map(s=><article className="portal-panel" key={s.id}><span className="eyebrow">{s.kind} · {s.category}</span>{s.photo&&<img src={s.photo} width={400} height={260} loading="lazy" alt={s.name} className="managed-service-photo"/>}<h2>{s.name}</h2><p>{s.description}</p><div className="service-flags"><span>{s.active?'Actief':'Inactief'}</span><span>{s.visible?'Zichtbaar':'Verborgen'}</span><span>{s.bookable?'Online boekbaar':'Niet boekbaar'}</span>{s.from&&<span>Vanafprijs</span>}{s.onRequest&&<span>Op aanvraag</span>}</div><button className="text-link" onClick={()=>open({kind:'service',id:s.id})}>Dienst bewerken</button><button className="text-link" onClick={()=>setRemove({kind:'service',id:s.id})}>Verwijderen</button></article>)}</div></>}
- {tab==='prijzen'&&<><div className="portal-panel"><h2>Voertuigcategorieën</h2><div className="vehicle-manager">{vehicleRows.map(v=><div key={v.id}><strong>{v.name}</strong><button className="text-link" onClick={()=>open({kind:'vehicle',id:v.id})}>Bewerken</button><button className="text-link" onClick={()=>setRemove({kind:'vehicle',id:v.id})}>Verwijderen</button></div>)}</div></div><h2 className="matrix-title">Prijsmatrix · inclusief btw</h2><p>Starttarieven volgens het prijsbord. Pas ze uitsluitend in deze demo aan; ‘vanaf’ geldt voor polijsten, motorruimte en ruiten coating. Deze demo verandert de publieke boekingswizard niet.</p>{['Detailcenter','Op locatie'].map(loc=><section key={loc} className="portal-panel"><h2>{loc}</h2><div className="portal-table"><table><thead><tr><th>Dienst</th>{vehicleRows.map(v=><th key={v.id}>{v.name}</th>)}</tr></thead><tbody>{catalog.map(s=><tr key={s.id}><td>{s.name}{s.from&&<small>Vanafprijs</small>}{s.onRequest&&<small>Op aanvraag</small>}</td>{vehicleRows.map(v=>{const key=`${s.id}-${v.id}-${loc}`;const base=bookingServices.find(b=>b.id===s.id);const vehicle=bookingVehicles.find(b=>b.id===v.id);const initial=!s.onRequest&&base&&vehicle?priceFor(base,vehicle.id,loc==='Detailcenter'?'Detailcenter':'Op locatie'):null;const available=s.active&&(s.availability[availabilityKey(v.id,loc==='Detailcenter'?'Detailcenter':'Op locatie')]??false);return <td key={key}><input aria-label={`${s.name} ${v.name} ${loc}`} inputMode="decimal" disabled={!available} title={available?'Prijs inclusief btw':'Dienst niet beschikbaar voor deze combinatie'} value={matrix[key]??(initial===null?'Op aanvraag':String(initial))} maxLength={30} onChange={e=>setMatrix({...matrix,[key]:e.target.value})}/></td>})}</tr>)}</tbody></table></div></section>)}<DurationOverview catalog={catalog} vehicles={vehicleRows} durations={durations}/><button className="button" onClick={()=>{if(!Object.values(matrix).every(validMatrixValue)){setNotice('Vul geldige niet-negatieve prijzen of Op aanvraag in.');return;}setNotice('Prijsmatrix aangepast in deze demo. Niets opgeslagen.')}}>Prijsmatrix toepassen in demo</button></>}
- {tab==='blokkades'&&<div className="portal-panel"><h2>Vakanties, dagen en tijdsloten</h2>{blocks.length?blocks.map(b=><div key={b.id} className="managed-row"><div><strong>{b.reason}</strong><p>{b.start} — {b.end} · {b.time||'Volledige dagen'}</p></div><button className="text-link" onClick={()=>open({kind:'block',id:b.id})}>Bewerken</button><button className="text-link" onClick={()=>setRemove({kind:'block',id:b.id})}>Verwijderen</button></div>):<p>Er zijn nog geen blokkades. Maak een vakantieperiode, volledige dag of specifiek tijdslot aan.</p>}</div>}
- {tab==='galerij'&&<><div className="portal-panel"><h2>Beelden met een verhaal.</h2><p>Upload lokaal een voorbeeldfoto. Niets wordt naar een server verstuurd. De bestaande beelden zijn gegenereerde sfeerbeelden, geen klantresultaten.</p><label className="booking-field">Afbeeldingen uploaden<input type="file" accept="image/*" multiple onChange={e=>{Array.from(e.target.files??[]).forEach((file,i)=>{if(!file.type.startsWith('image/')||file.size>5*1024*1024){setNotice('Gebruik een afbeelding van maximaal 5 MB.');return;}const reader=new FileReader();reader.onload=()=>{const url=String(reader.result);setGallery(prev=>[...prev,{id:`upload-${Date.now()}-${i}`,url,title:file.name,category:'Detailing',kind:'Upload demo'}]);};reader.readAsDataURL(file);});}}/></label><form onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);const value=String(data.get('category')).trim();if(value&&!galleryCategories.includes(value))setGalleryCategories([...galleryCategories,value]);e.currentTarget.reset()}} className="inline-form"><input name="category" aria-label="Nieuwe galerijcategorie" required/><button className="button small">Galerijcategorie toevoegen</button></form><div className="gallery-category-list">{galleryCategories.map(c=><span key={c}>{c}<button aria-label={`Galerijcategorie ${c} verwijderen`} disabled={gallery.some(g=>g.category===c)} onClick={()=>setGalleryCategories(galleryCategories.filter(x=>x!==c))}>×</button></span>)}</div></div><div className="admin-gallery">{gallery.map((g,i)=><article key={g.id} className="portal-panel">{g.afterUrl?<div className="gallery-pair"><figure><img src={g.url} width={400} height={260} loading="lazy" alt={`${g.title} — vóór`}/><figcaption>Vóór</figcaption></figure><figure><img src={g.afterUrl} width={400} height={260} loading="lazy" alt={`${g.title} — na`}/><figcaption>Na</figcaption></figure></div>:<img src={g.url} width={400} height={260} loading="lazy" alt={g.title}/>}<h3>{g.title}</h3><p>{g.category} · {g.kind}</p><div><button aria-label={`${g.title} omhoog`} disabled={i===0} onClick={()=>{const list=[...gallery];const item=list.splice(i,1)[0];if(item)list.splice(i-1,0,item);setGallery(list)}}>↑</button><button aria-label={`${g.title} omlaag`} disabled={i===gallery.length-1} onClick={()=>{const list=[...gallery];const item=list.splice(i,1)[0];if(item)list.splice(i+1,0,item);setGallery(list)}}>↓</button><button className="text-link" onClick={()=>open({kind:'gallery',id:g.id})}>Bewerken</button><button className="text-link" onClick={()=>setRemove({kind:'gallery',id:g.id})}>Verwijderen</button></div></article>)}</div></>}
- {tab==='promoties'&&<><div className="booking-info">Standaard carwashformules vallen buiten promoties. Vermeld de wettelijke referentieprijs: de laagste prijs van de voorbije 30 dagen. Promoties zijn demonstraties, geen actieve commerciële kortingen.</div><div className="portal-panel"><h2>Acties & promoties</h2>{promos.length?promos.map(p=><div className="managed-row" key={p.id}><div><strong>{p.name} · {p.discount}%</strong><p>{p.start} — {p.end}<br/>{p.services.join(', ')}<br/>Referentieprijs: {euros(p.reference)}</p></div><StatusBadge status={promotionState(p,today)}/><button className="text-link" onClick={()=>open({kind:'promotion',id:p.id})}>Bewerken</button><button className="text-link" onClick={()=>setRemove({kind:'promotion',id:p.id})}>Verwijderen</button></div>):<p>Nog geen promoties. Maak een detailingactie aan om de demo te verkennen.</p>}</div></>}
- {tab==='zones'&&<TravelZoneManager/>}
- {tab==='aanvragen'&&<EnquiriesInbox/>}
- {tab==='instellingen'&&<form className="portal-panel" onSubmit={e=>{e.preventDefault();if(!validSettings(settings.phone,settings.kilometers,[])){setNotice('Controleer telefoon en gratis kilometers.');return;}setNotice('Website-instellingen aangepast in deze demo. De publieke website is niet gewijzigd.')}}><h2>Contact & locatie</h2><div className="settings-grid">{([['phone','Telefoon'],['whatsapp','WhatsApp'],['address','Adres'],['headline','Homepageheadline'],['intro','Introductietekst'],['kilometers','Gratis kilometers']] as const).map(([key,label])=><label key={key} className="booking-field">{label}<input required value={settings[key]} onChange={e=>setSettings({...settings,[key]:e.target.value})}/></label>)}</div><h2>Openingsuren per weekdag</h2><div className="settings-grid">{(Object.keys(settings.hours) as (keyof typeof settings.hours)[]).map(day=><label key={day} className="booking-field">{day}<input required aria-label={`Openingsuren ${day}`} value={settings.hours[day]} onChange={e=>setSettings({...settings,hours:{...settings.hours,[day]:e.target.value}})}/></label>)}</div><p className="booking-info">Verplaatsingszones en toeslagen beheer je afzonderlijk onder Verplaatsingszones.</p><label className="booking-checkbox"><input type="checkbox" checked={settings.notify} onChange={e=>setSettings({...settings,notify:e.target.checked})}/>Meldingen bij nieuwe reservaties</label><button className="button">Instellingen toepassen in demo</button></form>}
- </div></div>
- {detail&&<Modal title={`Afspraak ${detail.id}`} description="Fictieve reservatie. Aanpassen, verplaatsen en annuleren hebben uitsluitend effect in deze beheerdemo." onClose={()=>setDetail(null)}><AppointmentDetail item={rows.find(r=>r.id===detail.id)??detail} durations={durations}/><button className="button" onClick={()=>{open({kind:'appointment',id:detail.id});setDetail(null)}}>Bewerken / verplaatsen</button><button className="text-link" onClick={()=>setRemove({kind:'appointment',id:detail.id})}>Afspraak annuleren</button></Modal>}
- {remove&&<Modal title={remove.kind==='appointment'?'Afspraak annuleren?':'Voorbeeld verwijderen?'} description="Bevestig deze wijziging in de demo. Er worden geen echte gegevens aangepast." onClose={()=>setRemove(null)}><button className="button" onClick={deleteItem}>Ja, bevestig wijziging</button></Modal>}
- {editor&&<Modal title={`${editor.id?'Bewerken':'Toevoegen'} · ${editor.kind==='appointment'?'Afspraak':editor.kind==='service'?'Dienst':editor.kind==='block'?'Blokkade':editor.kind==='promotion'?'Promotie':editor.kind==='gallery'?'Afbeelding':'Voertuig'}`} description="Frontend-demonstratie. Alles blijft tijdelijk en wordt niet opgeslagen." onClose={()=>setEditor(null)}><form onSubmit={save} className="portal-editor">
- {editor.kind==='appointment'&&<><div className="form-row"><label className="booking-field">Klantnaam<input name="name" required defaultValue={appointment?.name}/></label><label className="booking-field">E-mailadres<input name="email" type="email" required defaultValue={appointment?.email}/></label></div><div className="form-row"><label className="booking-field">Telefoon<input name="phone" required defaultValue={appointment?.phone}/></label><label className="booking-field">Merk en model<input name="vehicle" required defaultValue={appointment?.vehicle}/></label></div><label className="booking-field">Voertuigcategorie<select name="vehicleId" required defaultValue={appointment?.vehicleId??'compact'}>{vehicleRows.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><div className="form-row"><label className="booking-field">Datum<input type="date" name="date" required defaultValue={appointment?.date??chosenDate}/></label><label className="booking-field">Tijd<input type="time" name="time" required defaultValue={appointment?.time??'11:00'}/></label></div><label className="booking-field">Locatie<select name="location" defaultValue={appointment?.location}><option>Detailcenter</option><option>Op locatie</option></select></label><label className="booking-field">Status<select name="status" defaultValue={appointment?.status}>{statuses.map(s=><option key={s}>{s}</option>)}</select></label><label className="booking-field">Prijs inclusief btw<input name="price" type="number" min="0" step="0.01" required defaultValue={appointment?.price??''}/></label><fieldset><legend>Diensten</legend>{catalog.filter(s=>s.bookable).map(s=><label className="booking-checkbox" key={s.id}><input type="checkbox" name="services" value={s.name} defaultChecked={appointment?.services.includes(s.name)}/>{s.name}</label>)}</fieldset></>}
- {editor.kind==='service'&&<><div className="form-row"><label className="booking-field">Naam<input name="name" defaultValue={service?.name} required/></label><label className="booking-field">Type<select name="kind" defaultValue={service?.kind??'Dienst'}><option>Dienst</option><option>Pakket</option><option>Extra</option></select></label></div><label className="booking-field">Categorie<select name="category" defaultValue={service?.category}>{categories.map(c=><option key={c}>{c}</option>)}</select></label><label className="booking-field">Beschrijving<textarea name="description" defaultValue={service?.description} required/></label><label className="booking-field">Foto-URL<input type="url" name="photo" defaultValue={service?.photo} placeholder="https://…"/></label><div className="service-flag-inputs"><label className="booking-checkbox"><input type="checkbox" name="active" defaultChecked={service?.active??true}/>Actief</label><label className="booking-checkbox"><input type="checkbox" name="visible" defaultChecked={service?.visible??true}/>Zichtbaar op website</label><label className="booking-checkbox"><input type="checkbox" name="bookable" defaultChecked={service?.bookable??true}/>Online boekbaar</label><label className="booking-checkbox"><input type="checkbox" name="from" defaultChecked={service?.from??false}/>Vanafprijs</label><label className="booking-checkbox"><input type="checkbox" name="onRequest" defaultChecked={service?.onRequest??false}/>Prijs op aanvraag</label></div><ServiceConfigurationFields service={service} vehicles={vehicleRows} durations={durations}/></>}
- {editor.kind==='block'&&<><label className="booking-field">Reden<input name="reason" defaultValue={block?.reason} required placeholder="Bijvoorbeeld vakantie"/></label><div className="form-row"><label className="booking-field">Startdatum<input type="date" name="start" defaultValue={block?.start??today} required/></label><label className="booking-field">Einddatum<input type="date" name="end" defaultValue={block?.end??today} required/></label></div><label className="booking-field">Tijdslot (leeg = volledige dagen)<input type="time" name="time" defaultValue={block?.time}/></label></>}
- {editor.kind==='promotion'&&<><label className="booking-field">Promotienaam<input name="name" defaultValue={promo?.name} required/></label><label className="booking-field">Korting in procenten<input type="number" name="discount" min="1" max="100" required defaultValue={promo?.discount??''}/></label><div className="form-row"><label className="booking-field">Startdatum<input type="date" name="start" defaultValue={promo?.start??today} required/></label><label className="booking-field">Einddatum<input type="date" name="end" defaultValue={promo?.end??today} required/></label></div><label className="booking-field">Laagste prijs voorbije 30 dagen<input type="number" name="reference" min="0" required step="0.01" defaultValue={promo?.reference??''}/></label><fieldset><legend>Diensten (carwash uitgesloten)</legend>{catalog.map(s=><label className="booking-checkbox" key={s.id}><input type="checkbox" name="services" value={s.name} defaultChecked={promo?.services.includes(s.name)}/>{s.name}</label>)}</fieldset><label className="booking-checkbox"><input name="active" type="checkbox" defaultChecked={promo?.active??true}/>Actief</label></>}
- {editor.kind==='vehicle'&&<label className="booking-field">Voertuigcategorie<input required name="name" defaultValue={vehicleRows.find(v=>v.id===editor.id)?.name}/></label>}
- {editor.kind==='gallery'&&<><label className="booking-field">Titel<input name="name" required defaultValue={photo?.title}/></label><label className="booking-field">Categorie<select name="category" defaultValue={photo?.category}>{galleryCategories.map(c=><option key={c}>{c}</option>)}</select></label><label className="booking-field">Beeldtype<select name="kind" defaultValue={photo?.kind}><option>Sfeerbeeld</option><option>Voor</option><option>Na</option><option>Vóór / na</option><option>Upload demo</option></select></label><label className="booking-field">Na-foto URL (optioneel)<input type="url" name="afterUrl" defaultValue={photo?.afterUrl??''} placeholder="https://…"/><small>Voeg een tweede beeld toe voor een vóór/na-weergave.</small></label></>}
- {error&&<p role="alert" className="booking-warning">{error}</p>}<button className="button">Toepassen in demo</button></form></Modal>}
- </div>;
+
+type Section = {
+  id: AdminTab;
+  label: string;
+  group: string;
+  icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
+  title: string;
+  intro: string;
+  component: ComponentType;
+};
+
+const daily = "Dagelijks werk";
+const catalogue = "Catalogus en planning";
+const management = "Beheer";
+
+const sections: Section[] = [
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    group: daily,
+    icon: LayoutDashboard,
+    title: "Vandaag in één oogopslag.",
+    intro: "Open aanvragen, de afspraken van vandaag en wat nog aandacht vraagt.",
+    component: Dashboard,
+  },
+  {
+    id: "reservaties",
+    label: "Boekingen",
+    group: daily,
+    icon: ClipboardList,
+    title: "Boekingsaanvragen",
+    intro: "Zoeken, filteren en elke aanvraag door de levenscyclus begeleiden.",
+    component: Bookings,
+  },
+  {
+    id: "agenda",
+    label: "Agenda",
+    group: daily,
+    icon: CalendarDays,
+    title: "Agenda",
+    intro:
+      "Bevestigde afspraken, open voorkeuren en blokkades. Eén team voor detailcenter en locatie.",
+    component: Agenda,
+  },
+  {
+    id: "blokkades",
+    label: "Blokkades",
+    group: daily,
+    icon: LockKeyhole,
+    title: "Geblokkeerde periodes",
+    intro: "Verlof, onderhoud of andere momenten waarop niet gepland kan worden.",
+    component: BlockedPeriods,
+  },
+  {
+    id: "aanvragen",
+    label: "Inbox",
+    group: daily,
+    icon: Inbox,
+    title: "Inbox",
+    intro: "Contact-, bedrijfsofferte- en cadeaubonaanvragen.",
+    component: Enquiries,
+  },
+  {
+    id: "klanten",
+    label: "Klanten",
+    group: daily,
+    icon: Users,
+    title: "Klanten",
+    intro: "Contactgegevens en boekingshistoriek.",
+    component: Customers,
+  },
+  {
+    id: "diensten",
+    label: "Diensten",
+    group: catalogue,
+    icon: Sparkles,
+    title: "Diensten en categorieën",
+    intro: "Wat er op de website en in de aanvraagwizard verschijnt.",
+    component: Services,
+  },
+  {
+    id: "prijzen",
+    label: "Prijzen",
+    group: catalogue,
+    icon: Euro,
+    title: "Prijzen",
+    intro: "Per dienst, voertuigcategorie en locatie. Alle bedragen inclusief btw.",
+    component: Prices,
+  },
+  {
+    id: "duur",
+    label: "Behandelingsduur",
+    group: catalogue,
+    icon: Timer,
+    title: "Behandelingsduur",
+    intro: "De duur die de planning gebruikt. Niet ingesteld = geen bevestiging mogelijk.",
+    component: Durations,
+  },
+  {
+    id: "uren",
+    label: "Openings- en werkuren",
+    group: catalogue,
+    icon: Clock,
+    title: "Openings- en werkuren",
+    intro: "Publieke carwash-openingsuren en de werkuren voor detailing, afzonderlijk.",
+    component: Hours,
+  },
+  {
+    id: "zones",
+    label: "Zones en postcodes",
+    group: catalogue,
+    icon: MapPinned,
+    title: "Verplaatsingszones en postcodes",
+    intro: "Toeslag per zone en de postcoderegels die de zone bepalen.",
+    component: Zones,
+  },
+  {
+    id: "promoties",
+    label: "Promoties",
+    group: catalogue,
+    icon: Tag,
+    title: "Promoties",
+    intro: "Promoties worden nog niet automatisch in prijzen verrekend.",
+    component: Promotions,
+  },
+  {
+    id: "galerij",
+    label: "Galerij",
+    group: catalogue,
+    icon: Images,
+    title: "Galerij",
+    intro: "Metadata van bestaande beelden. Uploaden komt in een latere fase.",
+    component: Gallery,
+  },
+  {
+    id: "instellingen",
+    label: "Bedrijfsgegevens",
+    group: management,
+    icon: Settings,
+    title: "Bedrijfsgegevens en instellingen",
+    intro: "Publieke contactgegevens, adres en het minimum op locatie.",
+    component: BusinessSettingsPanel,
+  },
+  {
+    id: "medewerkers",
+    label: "Medewerkers",
+    group: management,
+    icon: UserCog,
+    title: "Medewerkers",
+    intro: "Wie toegang heeft tot dit beheer, en met welke rol.",
+    component: Staff,
+  },
+  {
+    id: "audit",
+    label: "Auditlog",
+    group: management,
+    icon: History,
+    title: "Auditlog",
+    intro: "Alle wijzigingen, alleen-lezen.",
+    component: AuditLog,
+  },
+];
+
+export function Admin() {
+  const session = useAdminSession();
+  const { user } = useUser();
+  const [search, setSearch] = useAdminSearch();
+  const [menu, setMenu] = useState(false);
+  const role = roleLabel(session.role);
+  const displayName =
+    user?.fullName ||
+    session.displayName ||
+    user?.primaryEmailAddress?.emailAddress ||
+    "Medewerker";
+  const initials = displayName
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  const visible = sections.filter((s) => canOpenTab(session, s.id));
+  const requested = search.tab ?? "dashboard";
+  const section = sections.find((s) => s.id === requested);
+  const allowed = section ? canOpenTab(session, section.id) : false;
+  const groups = [...new Set(visible.map((s) => s.group))];
+  const Content = section?.component;
+
+  return (
+    <div className="admin-app">
+      <aside className={`admin-sidebar ${menu ? "open" : ""}`}>
+        <Link to="/admin" search={{ tab: "dashboard" }} onClick={() => setMenu(false)}>
+          <Brand />
+        </Link>
+        <span className="admin-workspace-label">Beheer · {role}</span>
+        <nav aria-label="Beheernavigatie">
+          {groups.map((group) => (
+            <div key={group} className="adm-nav-group">
+              <span className="adm-nav-group__label">{group}</span>
+              {visible
+                .filter((s) => s.group === group)
+                .map((s) => {
+                  const Icon = s.icon;
+                  return (
+                    <Link
+                      key={s.id}
+                      to="/admin"
+                      search={{ tab: s.id }}
+                      className={s.id === requested ? "active" : undefined}
+                      aria-current={s.id === requested ? "page" : undefined}
+                      onClick={() => setMenu(false)}
+                    >
+                      <Icon size={17} aria-hidden={true} /> {s.label}
+                    </Link>
+                  );
+                })}
+            </div>
+          ))}
+        </nav>
+        <div className="admin-sidebar-bottom" data-testid="admin-identity">
+          <span className="avatar" aria-hidden="true">
+            {initials}
+          </span>
+          <div>
+            <strong>{displayName}</strong>
+            <small>Admin · {role}</small>
+          </div>
+        </div>
+        <AdminSignOutButton className="admin-back admin-signout">Afmelden</AdminSignOutButton>
+        <Link to="/" className="admin-back">
+          ← Terug naar de website
+        </Link>
+      </aside>
+      <div className="admin-body">
+        <header className="admin-header">
+          <div className="adm-header-start">
+            <button
+              type="button"
+              className="admin-menu"
+              aria-label={menu ? "Beheermenu sluiten" : "Beheermenu openen"}
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            >
+              {menu ? <X size={20} /> : <Menu size={20} />}
+            </button>
+            <nav aria-label="Kruimelpad" className="adm-crumbs">
+              <Link to="/admin" search={{ tab: "dashboard" }}>
+                Beheer
+              </Link>
+              {section && section.id !== "dashboard" && (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <span>{section.label}</span>
+                </>
+              )}
+            </nav>
+          </div>
+          <div className="admin-header-actions">
+            <span className="status-badge adm-role">{role}</span>
+          </div>
+        </header>
+        <main className="admin-content">
+          {!section || !allowed ? (
+            <div className="portal-panel" data-testid="admin-tab-denied">
+              <h2>Geen toegang tot deze sectie</h2>
+              <p>
+                Je rol ({role}) heeft geen rechten voor dit onderdeel. Ook de server weigert deze
+                acties.
+              </p>
+              <Link to="/admin" search={{ tab: "dashboard" }} onClick={() => setSearch({})}>
+                Naar het dashboard
+              </Link>
+            </div>
+          ) : (
+            <>
+              <div className="admin-page-heading">
+                <div>
+                  <span className="eyebrow">AUTOWASCENTER · BEHEER</span>
+                  <h1>{section.title}</h1>
+                  <p>{section.intro}</p>
+                </div>
+              </div>
+              {Content && <Content key={section.id} />}
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  );
 }

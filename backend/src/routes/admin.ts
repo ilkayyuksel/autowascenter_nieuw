@@ -13,6 +13,8 @@
  * The role itself is read from the database by plugins/auth.ts; never from the token or request.
  */
 import type { FastifyPluginAsync } from "fastify";
+import { eq } from "drizzle-orm";
+import { staffMembers } from "../db/schema/index.ts";
 import type { IdentityProvider } from "../auth/identity.ts";
 import { authorize, rolePermissions, type Permission } from "../auth/permissions.ts";
 import { ApiError } from "../http/errors.ts";
@@ -167,10 +169,18 @@ export function adminRoutes(identity: IdentityProvider | null): FastifyPluginAsy
     /** Who is signed in as staff and what that role may do (for the admin UI in F4). */
     app.get("/session", async (request) => {
       const principal = request.principal as Extract<typeof request.principal, { kind: "staff" }>;
+      // F4.8: the staff member's own id and name, for the header and "assign to me". Rights stay
+      // with `role`/`permissions` and are checked again on every request.
+      const [self] = await app.db
+        .select({ displayName: staffMembers.displayName })
+        .from(staffMembers)
+        .where(eq(staffMembers.id, principal.staffMemberId));
       return {
         data: {
           role: principal.role,
           permissions: [...rolePermissions[principal.role]].sort(),
+          staffMemberId: principal.staffMemberId,
+          displayName: self?.displayName ?? null,
         },
       };
     });

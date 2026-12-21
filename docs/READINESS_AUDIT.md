@@ -22,11 +22,21 @@ openingsuren vallen dan terug op de gepubliceerde waarden. Ingelogde klanten stu
 indienen hun Clerk-sessietoken mee, zodat de aanvraag aan hun klantrecord gekoppeld wordt (punt D
 hieronder). Details: `docs/BACKEND_ARCHITECTURE.md` §17.
 
-Nog **niet** gekoppeld: het adminpaneel (F4.8, werkt nog op demo-state), het klantportaal en
-annuleren (F4.9), het zakelijk profiel (F4.10), foto-upload (F4.11). Bewust statisch:
+Nog **niet** gekoppeld: het klantportaal en annuleren (F4.9), het zakelijk profiel (F4.10), foto-upload (F4.11). Bewust statisch:
 carwashformules en -prijzen (niet in de databank), bedrijfsnaam/tagline/Instagram, de redactionele
 teksten van de 22 regio's (bedragen erin worden live ingevuld) en het adres in de e-mailsjablonen.
 De SMTP-test (F4.6) is uitgesteld en de SMTP-configuratie is niet gewijzigd.
+
+## Update F4.8 — adminpaneel op de admin-API
+
+Sinds F4.8 (commit `feat: connect admin dashboard to backend management API`) werkt het volledige
+adminpaneel met de bestaande admin-API en dus met PostgreSQL: boekingen (zoeken, filteren,
+detail, alle statusacties), agenda (dag/week/lijst) en blokkades, diensten en categorieën,
+prijzen (bulk, in centen, daarna controle via de publieke catalogus), behandelingsduur,
+openings- en werkuren, zones en postcoderegels, bedrijfsgegevens, klanten, inbox, medewerkers,
+promoties (niet toegepast op prijzen), galerij (metadata) en het auditlog. Er wordt niets meer
+lokaal bewaard; elke wijziging wordt na het API-antwoord opnieuw geladen. De kolom “Frontend” in
+tabel 3 is daarmee voor al die rijen ✅. Details: `docs/BACKEND_ARCHITECTURE.md` §18.
 
 De tabellen hieronder beschrijven de stand van F4.0; rijen die F4.7 veranderde, zijn aangepast.
 

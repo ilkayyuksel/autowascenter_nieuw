@@ -92,6 +92,8 @@ const forbidden = () => json(403, { error: { code: "FORBIDDEN" } });
 const unauthenticated = () => json(401, { error: { code: "UNAUTHENTICATED" } });
 
 let fetchMock: import("vitest").Mock;
+/** The panel's data requests (F4.8); the API is "unavailable" for them unless a test says otherwise. */
+let dataFetchMock: import("vitest").Mock;
 let queryClient: QueryClient;
 
 function signIn(userId = "user_1") {
@@ -169,7 +171,14 @@ beforeEach(() => {
     clerk.set({ isSignedIn: false, userId: null, sessionId: null });
   });
   fetchMock = vi.fn(async () => forbidden());
-  vi.stubGlobal("fetch", fetchMock);
+  dataFetchMock = vi.fn(async () => json(503, { error: { code: "SERVICE_UNAVAILABLE" } }));
+  // The access check (GET /admin/session) and the panel's data calls are answered separately, so
+  // the guard tests keep exact counts of access checks.
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+    String(url).startsWith(`${API}/api/v1/admin/`) && String(url) !== `${API}/api/v1/admin/session`
+      ? dataFetchMock(url, init)
+      : fetchMock(url, init),
+  );
   queryClient = new QueryClient();
 });
 
@@ -294,13 +303,16 @@ describe("active owner", () => {
   it("opens /admin with every section, the name and the role", async () => {
     await renderAt("/admin");
     const nav = await screen.findByRole("navigation", { name: "Beheernavigatie" });
-    expect(nav.querySelectorAll("a")).toHaveLength(11);
+    expect(nav.querySelectorAll("a")).toHaveLength(16);
     expect(screen.getByTestId("admin-identity")).toHaveTextContent("Test Medewerker");
     expect(screen.getByTestId("admin-identity")).toHaveTextContent("Admin · Owner");
     expect(screen.getByRole("button", { name: "Afmelden" })).toBeInTheDocument();
     expect(screen.queryByText(/Geen toegangsbeveiliging/)).toBeNull();
     expect(screen.queryByText(/fictief profiel/)).toBeNull();
-    expect(screen.getByText(/fictieve demogegevens/)).toBeInTheDocument();
+    // F4.8: no demo data any more; the dashboard asks the API (unavailable here) and says so.
+    expect(screen.queryByText(/fictieve demogegevens/)).toBeNull();
+    expect((await screen.findAllByTestId("admin-error")).length).toBeGreaterThan(0);
+    expect(dataFetchMock).toHaveBeenCalled();
   });
 
   it("gets not-found on a made-up admin sub-route as well (sections are ?tab=)", async () => {
@@ -393,8 +405,8 @@ describe("active staff member", () => {
   it("opens /admin with only the sections the staff role may use", async () => {
     await renderAt("/admin");
     const nav = await screen.findByRole("navigation", { name: "Beheernavigatie" });
-    const labels = [...nav.querySelectorAll("a")].map((a) => a.textContent);
-    expect(labels).toEqual(["Dashboard", "Agenda", "Reservaties", "Blokkades", "Aanvragen"]);
+    const labels = [...nav.querySelectorAll("a")].map((a) => a.textContent?.trim());
+    expect(labels).toEqual(["Dashboard", "Boekingen", "Agenda", "Blokkades", "Inbox", "Klanten"]);
     expect(screen.getByTestId("admin-identity")).toHaveTextContent("Admin · Staff");
   });
 
@@ -422,7 +434,7 @@ describe("expired or refused session", () => {
       .mockImplementation(async () => owner());
     await renderAt("/admin");
     expect(await screen.findByRole("navigation", { name: "Beheernavigatie" })).toBeInTheDocument();
-    expect(clerk.getToken).toHaveBeenLastCalledWith({ skipCache: true });
+    expect(clerk.getToken).toHaveBeenCalledWith({ skipCache: true });
   });
 
   it("asks to sign in again on a persistent 401, without showing admin data or looping", async () => {

@@ -15,6 +15,9 @@ export type StaffRole = "owner" | "staff";
 export interface AdminSession {
   role: StaffRole;
   permissions: readonly string[];
+  /** F4.8: the signed-in staff member's own row (for "assign to me" and the header). */
+  staffMemberId?: string | undefined;
+  displayName?: string | null | undefined;
 }
 
 export type AdminAccess =
@@ -36,7 +39,13 @@ export function parseAdminSession(body: unknown): AdminSession | null {
   const { role, permissions } = data as { role?: unknown; permissions?: unknown };
   if (typeof role !== "string" || !roles.includes(role as StaffRole)) return null;
   if (!Array.isArray(permissions) || !permissions.every((p) => typeof p === "string")) return null;
-  return { role: role as StaffRole, permissions: [...permissions] };
+  const { staffMemberId, displayName } = data as { staffMemberId?: unknown; displayName?: unknown };
+  return {
+    role: role as StaffRole,
+    permissions: [...permissions],
+    ...(typeof staffMemberId === "string" ? { staffMemberId } : {}),
+    ...(typeof displayName === "string" ? { displayName } : {}),
+  };
 }
 
 export interface FetchAdminAccessOptions {
@@ -144,14 +153,19 @@ export const adminTabPermissions = {
   dashboard: ["bookings:read"],
   agenda: ["schedule:read"],
   reservaties: ["bookings:read"],
-  diensten: ["catalog:manage"],
-  prijzen: ["catalog:manage", "durations:manage"],
-  zones: ["zones:manage"],
-  blokkades: ["schedule:blocks:manage"],
-  galerij: ["gallery:manage"],
-  promoties: ["promotions:manage"],
+  blokkades: ["schedule:read", "schedule:blocks:manage"],
   aanvragen: ["enquiries:read"],
+  klanten: ["customers:read"],
+  diensten: ["catalog:manage"],
+  prijzen: ["catalog:manage"],
+  duur: ["durations:manage", "catalog:manage"],
+  uren: ["work_hours:manage"],
+  zones: ["zones:manage"],
+  promoties: ["promotions:manage", "catalog:manage"],
+  galerij: ["gallery:manage"],
   instellingen: ["settings:manage"],
+  medewerkers: ["staff:manage"],
+  audit: ["audit:read"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AdminTab = keyof typeof adminTabPermissions;
