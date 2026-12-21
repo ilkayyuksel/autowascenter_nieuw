@@ -9,6 +9,7 @@ import { createBookingRequest, getBookingRequest } from "../repositories/booking
 import type { Principal } from "../plugins/request-context.ts";
 import type { BookingRequestInput } from "../schemas/public.ts";
 import { presentQuote } from "./quote.service.ts";
+import { enqueueBookingEmails } from "../email/outbox.ts";
 
 /** Identical submissions within this window are refused as duplicates (security doc §5.2). */
 export const DUPLICATE_WINDOW_MINUTES = 10;
@@ -61,6 +62,8 @@ export async function submitBookingRequest(
       {
         expectedTotalCents: input.expectedTotalCents,
         duplicateWindowMinutes: DUPLICATE_WINDOW_MINUTES,
+        // Internal notification + customer confirmation, committed with the request (F4.5).
+        afterCreate: (tx, request) => enqueueBookingEmails(tx, request.id),
         ...(context.dailyQuota ? { dailyQuota: context.dailyQuota } : {}),
       },
     );

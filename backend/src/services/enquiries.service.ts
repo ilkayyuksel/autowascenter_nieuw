@@ -1,7 +1,8 @@
 /**
  * Contact, business quote and gift card enquiries. Validated with the website's own schemas
  * (src/lib/commercial.ts), stored in `enquiries` with a reference AV-<year>-<number>, and made
- * idempotent through `idempotency_keys`. No e-mail is sent in this phase.
+ * idempotent through `idempotency_keys`. The internal notification and the customer confirmation
+ * are queued in the same transaction (email_outbox, F4.5) and sent by the e-mail worker.
  */
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
@@ -11,6 +12,7 @@ import { businessSettings, enquiries, idempotencyKeys } from "../db/schema/index
 import { ApiError, issueFields } from "../http/errors.ts";
 import { localDate } from "../repositories/booking-requests.ts";
 import { giftCardInput } from "../schemas/public.ts";
+import { enqueueEnquiryEmails } from "../email/outbox.ts";
 import type { Principal } from "../plugins/request-context.ts";
 
 export type EnquiryKind = "contact" | "business_quote" | "gift_card";
@@ -136,11 +138,13 @@ export async function submitEnquiry(
       .insert(enquiries)
       .values({ reference, type: kind, ...record, customerId })
       .returning({
+        id: enquiries.id,
         reference: enquiries.reference,
         status: enquiries.status,
         createdAt: enquiries.createdAt,
       });
     if (!row) throw new Error("Insert returned no row");
+    await enqueueEnquiryEmails(tx, row.id, kind);
     const data = {
       reference: row.reference,
       type: kind,

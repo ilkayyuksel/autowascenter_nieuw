@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { PageIntro } from "./page-intro";
 import { Brand, ContactList, CtaBand, OpeningHours, SectionHeading, Visit } from "./layout";
+import { Honeypot, serverFieldErrors, useFormSubmission } from "./form-submit";
 import { media } from "@/lib/autowas";
 import {
   businessServiceDetails,
@@ -24,14 +25,8 @@ import {
   quoteSchema,
 } from "@/lib/commercial";
 import { euros } from "@/lib/booking";
-import {
-  business,
-  links,
-  mailtoUrl,
-  messageBody,
-  whatsappUrl,
-  type MessageField,
-} from "@/lib/site";
+import { business, links } from "@/lib/site";
+import type { SubmitResult } from "@/lib/public-api";
 
 function FieldError({ id, value }: { id: string; value: string | undefined }) {
   return value ? (
@@ -47,42 +42,46 @@ function invalid(errors: Record<string, string>, name: string) {
 }
 
 /**
- * Shown after a form validates. There is no backend yet, so the website sends nothing itself: the
- * visitor opens the filled-in message in their own e-mail program or WhatsApp and sends it there.
+ * Result of a real submission (F4.5). Success only when the API stored the request; the e-mails
+ * follow from the outbox, so success never waits for, or depends on, the mail server.
  */
-function Handoff({
-  subject,
-  fields,
-  intro,
+function SubmitFeedback({
+  result,
+  success,
 }: {
-  subject: string;
-  fields: readonly MessageField[];
-  intro: string;
+  result: SubmitResult | null;
+  /** The honest confirmation text for this form. */
+  success: string;
 }) {
-  const body = messageBody(intro, fields);
-  return (
-    <div className="aw-handoff" role="status">
-      <strong>Je gegevens zijn volledig.</strong>
-      <p>
-        Online verzenden via de website is nog niet actief. Verstuur je bericht met één klik via je
-        eigen e-mailprogramma of WhatsApp; je tekst staat al klaar. Er is nog niets verzonden.
-      </p>
-      <div className="aw-actions">
-        <a className="aw-btn aw-btn--primary" href={mailtoUrl(subject, body)}>
-          <Mail size={17} aria-hidden="true" /> Verstuur via e-mail
-        </a>
-        <a
-          className="aw-btn aw-btn--outline"
-          href={whatsappUrl(`${subject}\n\n${body}`)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <MessageCircle size={17} aria-hidden="true" /> Verstuur via WhatsApp
-        </a>
+  if (!result) return null;
+  if (result.kind === "stored") {
+    return (
+      <div className="aw-handoff aw-handoff--ok" role="status">
+        <strong>Bedankt, je aanvraag is ontvangen.</strong>
+        <p>{success}</p>
+        {result.reference && (
+          <p>
+            Je referentie: <strong>{result.reference}</strong>. Je ontvangt ook een
+            ontvangstbevestiging per e-mail.
+          </p>
+        )}
       </div>
+    );
+  }
+  return (
+    <div className="aw-handoff aw-handoff--error" role="alert">
+      <strong>Je aanvraag is niet verstuurd.</strong>
+      <p>
+        {result.kind === "duplicate" && result.reference
+          ? `${result.message} Je referentie: ${result.reference}.`
+          : result.message}
+      </p>
     </div>
   );
 }
+
+const sendLabel = (submitting: boolean, label: string) =>
+  submitting ? "Bezig met versturen…" : label;
 
 export function Reviews() {
   return (
@@ -126,32 +125,24 @@ export function Reviews() {
 
 export function Companies() {
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [fields, setFields] = useState<MessageField[] | null>(null);
-  function submit(e: FormEvent<HTMLFormElement>) {
+  const { submit, submitting, result } = useFormSubmission("business-quote");
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const result = quoteSchema.safeParse({
+    if (submitting) return;
+    const element = e.currentTarget;
+    const form = new FormData(element);
+    const parsed = quoteSchema.safeParse({
       ...Object.fromEntries(form),
       services: form.getAll("services"),
     });
-    if (!result.success) {
-      setErrors(formErrors(result.error));
-      setFields(null);
+    if (!parsed.success) {
+      setErrors(formErrors(parsed.error));
       return;
     }
-    const q = result.data;
     setErrors({});
-    setFields([
-      ["Bedrijf", q.company],
-      ["Contactpersoon", q.contact],
-      ["E-mail", q.email],
-      ["Telefoon", q.phone],
-      ["Aantal voertuigen", String(q.count)],
-      ["Type voertuigen", q.vehicle],
-      ["Gewenste dienstverlening", q.services.join(", ")],
-      ["Frequentie", q.frequency],
-      ["Extra informatie", q.information],
-    ]);
+    const sent = await submit({ ...parsed.data, website: String(form.get("website") ?? "") });
+    if (sent?.kind === "stored") element.reset();
+    if (sent?.kind === "invalid") setErrors(serverFieldErrors(sent.fields));
   }
   return (
     <>
@@ -229,11 +220,12 @@ export function Companies() {
           </div>
           <form
             className="aw-form"
-            onSubmit={submit}
-            onChange={() => setFields(null)}
+            onSubmit={onSubmit}
             noValidate
             aria-labelledby="quote-title"
+            aria-busy={submitting}
           >
+            <Honeypot />
             <div className="aw-form__row">
               <label className="aw-field">
                 <span>Bedrijfsnaam</span>
@@ -341,16 +333,14 @@ export function Companies() {
               />
               <FieldError id="information-error" value={errors["information"]} />
             </label>
-            <button className="aw-btn aw-btn--primary" type="submit">
-              Offerteaanvraag controleren <ArrowRight size={17} aria-hidden="true" />
+            <button className="aw-btn aw-btn--primary" type="submit" disabled={submitting}>
+              {sendLabel(submitting, "Offerteaanvraag versturen")}{" "}
+              <ArrowRight size={17} aria-hidden="true" />
             </button>
-            {fields && (
-              <Handoff
-                subject="Offerteaanvraag bedrijven"
-                intro="Beste Autowascenter, graag ontvang ik een offerte voor ons wagenpark."
-                fields={fields}
-              />
-            )}
+            <SubmitFeedback
+              result={result}
+              success="Wij hebben je offerteaanvraag ontvangen en bekijken je aanvraag. We nemen contact met je op voor een offerte op maat."
+            />
           </form>
         </div>
       </section>
@@ -367,30 +357,53 @@ export function Gift() {
   const [recipient, setRecipient] = useState("");
   const [sender, setSender] = useState("");
   const [message, setMessage] = useState("");
-  const [error, setError] = useState<string>();
-  const [ready, setReady] = useState<MessageField[] | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const error = errors["amount"] ?? errors["amountCents"];
+  const { submit, submitting, result, reset } = useFormSubmission("gift-card");
   const value = Number(amount.replace(",", "."));
   const shown = Number.isFinite(value) && value > 0 ? euros(value) : "€ …";
 
-  function submit(e: FormEvent) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const result = giftSchema.shape.amount.safeParse(amount.replace(",", "."));
-    if (!result.success) {
-      setError(result.error.issues[0]?.message ?? "Kies een geldig bedrag.");
-      setReady(null);
+    if (submitting) return;
+    const element = e.currentTarget;
+    const form = new FormData(element);
+    const email = String(form.get("email") ?? "");
+    const phone = String(form.get("phone") ?? "").trim();
+    const parsed = giftSchema.safeParse({
+      amount: amount.replace(",", "."),
+      recipient,
+      sender,
+      email,
+      message,
+    });
+    if (!parsed.success) {
+      setErrors(formErrors(parsed.error));
       return;
     }
-    setError(undefined);
-    setReady([
-      ["Bedrag", euros(result.data)],
-      ["Voor", recipient],
-      ["Van", sender],
-      ["Boodschap", message],
-    ]);
+    setErrors({});
+    const g = parsed.data;
+    const sent = await submit({
+      amountCents: Math.round(g.amount * 100),
+      recipient: g.recipient,
+      sender: g.sender,
+      email: g.email,
+      message: g.message,
+      ...(phone ? { phone } : {}),
+      website: String(form.get("website") ?? ""),
+    });
+    if (sent?.kind === "stored") {
+      element.reset();
+      setRecipient("");
+      setSender("");
+      setMessage("");
+    }
+    if (sent?.kind === "invalid") setErrors(serverFieldErrors(sent.fields));
   }
+  /** Editing after a stored request starts a new one: the old success message goes away. */
   const resetReady = (fn: () => void) => () => {
     fn();
-    setReady(null);
+    if (result?.kind === "stored") reset();
   };
 
   return (
@@ -425,8 +438,8 @@ export function Gift() {
               <span>03</span>
               <h3>Vraag je bon aan</h3>
               <p>
-                Je stuurt je aanvraag via e-mail of WhatsApp. Betaling en levering spreken we
-                persoonlijk met je af.
+                Je verstuurt je aanvraag via het formulier. Betaling en levering spreken we
+                persoonlijk met je af; pas daarna is de bon geldig.
               </p>
             </li>
           </ol>
@@ -459,7 +472,14 @@ export function Gift() {
             </article>
             <p className="aw-note">Voorbeeldweergave. Dit is nog geen geldige cadeaubon.</p>
           </div>
-          <form className="aw-form" onSubmit={submit} noValidate aria-labelledby="gift-title">
+          <form
+            className="aw-form"
+            onSubmit={onSubmit}
+            noValidate
+            aria-labelledby="gift-title"
+            aria-busy={submitting}
+          >
+            <Honeypot />
             <span className="aw-label">Jouw cadeaubon</span>
             <h2 className="aw-h3" id="gift-title">
               Stel je cadeaubon samen.
@@ -500,10 +520,7 @@ export function Gift() {
                   inputMode="decimal"
                   value={amount}
                   maxLength={12}
-                  onChange={(e) => {
-                    setAmount(e.target.value);
-                    setReady(null);
-                  }}
+                  onChange={(e) => resetReady(() => setAmount(e.target.value))()}
                   {...(error ? { "aria-invalid": true, "aria-describedby": "amount-error" } : {})}
                 />
               </label>
@@ -511,24 +528,49 @@ export function Gift() {
             <FieldError id="amount-error" value={error} />
             <div className="aw-form__row">
               <label className="aw-field">
-                <span>
-                  Voor <em>optioneel</em>
-                </span>
+                <span>Voor (naam ontvanger)</span>
                 <input
+                  name="recipient"
                   value={recipient}
                   onChange={(e) => resetReady(() => setRecipient(e.target.value))()}
                   maxLength={100}
+                  required
+                  {...invalid(errors, "recipient")}
                 />
+                <FieldError id="recipient-error" value={errors["recipient"]} />
               </label>
               <label className="aw-field">
-                <span>
-                  Van <em>optioneel</em>
-                </span>
+                <span>Van (jouw naam)</span>
                 <input
+                  name="sender"
+                  autoComplete="name"
                   value={sender}
                   onChange={(e) => resetReady(() => setSender(e.target.value))()}
                   maxLength={100}
+                  required
+                  {...invalid(errors, "sender")}
                 />
+                <FieldError id="sender-error" value={errors["sender"]} />
+              </label>
+            </div>
+            <div className="aw-form__row">
+              <label className="aw-field">
+                <span>Jouw e-mailadres</span>
+                <input
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  maxLength={255}
+                  required
+                  {...invalid(errors, "email")}
+                />
+                <FieldError id="email-error" value={errors["email"]} />
+              </label>
+              <label className="aw-field">
+                <span>
+                  Telefoon <em>optioneel</em>
+                </span>
+                <input type="tel" name="phone" autoComplete="tel" maxLength={30} />
               </label>
             </div>
             <label className="aw-field">
@@ -542,20 +584,18 @@ export function Gift() {
                 maxLength={300}
               />
             </label>
-            <button type="submit" className="aw-btn aw-btn--primary">
-              Cadeaubon aanvragen <ArrowRight size={17} aria-hidden="true" />
+            <button type="submit" className="aw-btn aw-btn--primary" disabled={submitting}>
+              {sendLabel(submitting, "Cadeaubon aanvragen")}{" "}
+              <ArrowRight size={17} aria-hidden="true" />
             </button>
             <p className="aw-note">
-              Online betalen is nog niet mogelijk. Je aanvraag gaat via e-mail of WhatsApp; wij
-              nemen contact op voor betaling en levering.
+              Online betalen is nog niet mogelijk. Na je aanvraag nemen wij contact met je op voor
+              betaling en levering; pas daarna is de cadeaubon geldig.
             </p>
-            {ready && (
-              <Handoff
-                subject="Aanvraag cadeaubon"
-                intro="Beste Autowascenter, ik wil graag een cadeaubon aanvragen."
-                fields={ready}
-              />
-            )}
+            <SubmitFeedback
+              result={result}
+              success="Wij hebben je aanvraag ontvangen. Dit is nog geen betaalde of aangemaakte cadeaubon. We nemen contact met je op voor betaling en levering."
+            />
           </form>
         </div>
       </section>
@@ -638,25 +678,21 @@ function ContactCard({
 
 export function Contact() {
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [fields, setFields] = useState<MessageField[] | null>(null);
-  const [subject, setSubject] = useState("Vraag via de website");
-  function submit(e: FormEvent<HTMLFormElement>) {
+  const { submit, submitting, result } = useFormSubmission("contact");
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const result = contactSchema.safeParse(Object.fromEntries(new FormData(e.currentTarget)));
-    if (!result.success) {
-      setErrors(formErrors(result.error));
-      setFields(null);
+    if (submitting) return;
+    const element = e.currentTarget;
+    const form = new FormData(element);
+    const parsed = contactSchema.safeParse(Object.fromEntries(form));
+    if (!parsed.success) {
+      setErrors(formErrors(parsed.error));
       return;
     }
-    const c = result.data;
     setErrors({});
-    setSubject(c.subject);
-    setFields([
-      ["Naam", c.name],
-      ["E-mail", c.email],
-      ["Telefoon", c.phone],
-      ["Bericht", c.message],
-    ]);
+    const sent = await submit({ ...parsed.data, website: String(form.get("website") ?? "") });
+    if (sent?.kind === "stored") element.reset();
+    if (sent?.kind === "invalid") setErrors(serverFieldErrors(sent.fields));
   }
   return (
     <>
@@ -729,11 +765,12 @@ export function Contact() {
           </div>
           <form
             className="aw-form"
-            onSubmit={submit}
-            onChange={() => setFields(null)}
+            onSubmit={onSubmit}
             noValidate
             aria-labelledby="contact-form-title"
+            aria-busy={submitting}
           >
+            <Honeypot />
             <div className="aw-form__row">
               <label className="aw-field">
                 <span>Naam</span>
@@ -788,10 +825,14 @@ export function Contact() {
               />
               <FieldError id="message-error" value={errors["message"]} />
             </label>
-            <button className="aw-btn aw-btn--primary" type="submit">
-              Bericht controleren <ArrowRight size={17} aria-hidden="true" />
+            <button className="aw-btn aw-btn--primary" type="submit" disabled={submitting}>
+              {sendLabel(submitting, "Bericht versturen")}{" "}
+              <ArrowRight size={17} aria-hidden="true" />
             </button>
-            {fields && <Handoff subject={subject} intro="Beste Autowascenter," fields={fields} />}
+            <SubmitFeedback
+              result={result}
+              success="Wij hebben je bericht goed ontvangen en nemen contact met je op."
+            />
           </form>
         </div>
       </section>

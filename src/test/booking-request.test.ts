@@ -410,7 +410,7 @@ describe("booking wizard: incomplete requests and stored drafts", () => {
   });
 });
 
-describe("booking wizard: request hand-off", () => {
+describe("booking wizard: request summary", () => {
   it("summarises every part of the request, marked as preferences", () => {
     const fields = Object.fromEntries(
       requestFields({ ...complete, alternativeDate: "2026-12-22" }),

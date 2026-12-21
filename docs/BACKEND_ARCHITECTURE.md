@@ -6,8 +6,10 @@ Status:
   Compose, het Drizzle-schema, de migraties, de catalogusseed en transactionele
   repositoryfuncties voor boekingsaanvragen. Zie §11 voor wat er gebouwd is en waar het
   afwijkt van het F2.1-ontwerp.
-- **Nog niet gebouwd:** de Fastify-API, Clerk, e-mail, betalingen, echte beschikbaarheid,
-  de koppeling frontend ↔ API en productiedeployment.
+- **Later gebouwd:** Fastify-API (F2.3, §12), levenscyclus (F2.4, §13), Clerk (F3.1, §14),
+  admin-API (F3.2, §15), publieke formulieren via de API met e-mailoutbox en Hostinger SMTP
+  (F4.5, §16).
+- **Nog niet gebouwd:** betalingen, echte beschikbaarheid en productiedeployment.
 
 Samenhangende documenten:
 
@@ -261,9 +263,9 @@ export async function api<T>(path: string, init: RequestInit & { token?: string 
 - TanStack Query (al aanwezig: `@tanstack/react-query`) cachet de catalogus. De wizard
   gebruikt de catalogus voor live indicaties, maar het **definitieve** bedrag komt uit de
   response van `POST /booking-requests`.
-- **Fallback tijdens de migratie:** zolang de API niet live is, blijft de huidige
-  hand-off via e-mail of WhatsApp de manier van indienen. Een feature-vlag
-  `VITE_BOOKING_API=on` schakelt over naar de API.
+- **Sinds F4.5** dienen alle publieke formulieren in via de API (`src/lib/public-api.ts`,
+  `src/components/autowas/form-submit.tsx`); de mailto-/WhatsApp-hand-off is verwijderd.
+  Contactlinks (`tel:`, WhatsApp) blijven bestaan. Er is geen feature-vlag.
 
 ## 7. Configuratie (`backend/src/config/env.ts`)
 
@@ -286,7 +288,8 @@ export async function api<T>(path: string, init: RequestInit & { token?: string 
 | `LOG_LEVEL` | nee | `info` |
 | `REQUEST_SIGNING_SECRET` | productie (API) | F2.4 · ≥ 32 tekens; ondertekent formuliertokens en IP-subjects van de daglimiet |
 | `BOOKING_REQUESTS_PER_IP_PER_DAY` | nee | F2.4 · `20` |
-| `FORM_MIN_FILL_SECONDS` / `FORM_TIMING_ACTION` / `FORM_TOKEN_MAX_AGE_HOURS` | nee | F2.4 · `3` / `log` (of `reject`) / `24` |
+| `FORM_MIN_FILL_SECONDS` / `FORM_TIMING_ACTION` / `FORM_TOKEN_MAX_AGE_HOURS` | nee | F2.4 · `3` / `log` (of `reject`; Compose: `reject` sinds F4.5) / `24` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM_EMAIL` / `SMTP_FROM_NAME` / `SMTP_NOTIFICATION_TO` | alleen e-mailworker | F4.5 · `docs/EMAIL_CONFIGURATION.md`; de API leest ze niet |
 
 De API faalt bij het opstarten als een verplichte variabele ontbreekt. Een geheime waarde
 wordt nooit gelogd.
@@ -502,3 +505,28 @@ Niet gebouwd in F3.2:
 - e-mail, betalingen, deployment;
 - uploads en object storage voor de galerij;
 - notities bij contactaanvragen (het model heeft daar geen kolom voor).
+
+## 16. Implementatie F4.5: formulieren, e-mailoutbox en Hostinger SMTP
+
+| Onderdeel | Locatie |
+|---|---|
+| Tabel `app.email_outbox` (geen persoonsgegevens, unieke Message-ID, één rij per bron en sjabloon) | `backend/src/db/schema/email.ts`, migratie `backend/drizzle/0006_f45_email_outbox.sql` |
+| Taken aanmaken in de transactie van de aanvraag | `services/enquiries.service.ts`, `services/booking-requests.service.ts` (`afterCreate` in `repositories/booking-requests.ts`), `email/outbox.ts` |
+| Claimen (`FOR UPDATE SKIP LOCKED`), back-off, markeren | `backend/src/email/outbox.ts` |
+| Sjablonen (8, HTML + tekst, escaping, headerbeveiliging) | `backend/src/email/templates.ts`, `email/render.ts` |
+| SMTP-transport (Nodemailer, 465 TLS / 587 STARTTLS verplicht, certificaatcontrole) en foutclassificatie | `backend/src/email/mailer.ts` |
+| Worker en controle | `backend/src/email/worker.ts`, `scripts/email-worker.ts`, `scripts/email-verify.ts` |
+| Configuratie (`SMTP_*`, `EMAIL_*`), samenvatting zonder waarden | `backend/src/config/env.ts` |
+| Website: API-client, token, idempotency, foutafhandeling, `PRICE_CHANGED` | `src/lib/public-api.ts`, `src/components/autowas/form-submit.tsx`, `commercial.tsx`, `booking.tsx` |
+| Docker | service `email-worker` in `deploy/compose.yaml` |
+| Tests | `backend/test/email.test.ts`; `src/test/public-forms.test.tsx`, `booking-submit.test.tsx`, `booking-wizard.test.tsx` |
+
+Beslissingen:
+
+- **De API kent het SMTP-wachtwoord niet;** alleen de worker. De API schrijft enkel de outbox.
+- Levering is *at least once* met een vaste Message-ID per taak; een herhaling na een crash is
+  voor de ontvanger dezelfde mail.
+- `FORM_TIMING_ACTION` staat in Compose standaard op `reject`, nu de website het token meestuurt.
+- De cadeaubon vraagt nu een e-mailadres (verplicht) en telefoon (optioneel), en ontvanger en
+  afzender zijn verplicht: dat eiste het bestaande API-schema `giftSchema` al.
+- Details: `docs/EMAIL_CONFIGURATION.md`.

@@ -280,7 +280,7 @@ export function travelLabel(draft: BookingDraft, quote: BookingQuote | null) {
     : `${zone.name} · + ${euros(quote?.travelFee ?? zone.fee)}`;
 }
 
-/** Text lines for the e-mail or WhatsApp hand-off of a completed request. */
+/** Readable "label: value" summary of a completed request (preferences, never a confirmed slot). */
 export function requestFields(draft: BookingDraft): MessageField[] {
   const quote = quoteForDraft(draft);
   const vehicle = vehicles.find((v) => v.id === draft.vehicle)?.name ?? "";

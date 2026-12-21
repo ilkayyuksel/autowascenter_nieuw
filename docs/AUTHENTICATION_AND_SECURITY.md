@@ -315,7 +315,7 @@ boekhouding bestaan.
 |---|---|
 | Daglimiet | `BOOKING_REQUESTS_PER_IP_PER_DAY` (standaard 20) opgeslagen aanvragen per IP per kalenderdag (Europe/Brussels), geteld in PostgreSQL in de transactie van de aanvraag: correct bij gelijktijdigheid en over herstarts heen. Subject = HMAC van het IP (IPv6 per /64); geen IP in de databank. Andere headers, een andere `Idempotency-Key` of een andere inhoud omzeilen de limiet niet. `429 DAILY_LIMIT_REACHED` + `Retry-After` |
 | Minimale invultijd | `POST /form-tokens` geeft een HMAC-ondertekend token met formulier en uitgiftemoment. De server meet zelf de tijd tot het indienen; een tijd van de browser wordt niet vertrouwd. `FORM_MIN_FILL_SECONDS` (3, uit F2.1 §5.2), `FORM_TOKEN_MAX_AGE_HOURS` (24, aanname, instelbaar) |
-| Actie bij een te snel formulier | `FORM_TIMING_ACTION=log` (standaard): alleen `spam.form_timing` in de log. `reject`: `422 FORM_CHECK_FAILED`. **Beleidsbeslissing open:** naar `reject` gaan zodra de website het token meestuurt |
+| Actie bij een te snel formulier | `FORM_TIMING_ACTION=log` (standaard): alleen `spam.form_timing` in de log. `reject`: `422 FORM_CHECK_FAILED`. Sinds F4.5 stuurt de website het token mee en staat `deploy/compose.yaml` standaard op `reject` |
 | Honeypot, idempotency, fingerprint, rate limits | ongewijzigd uit F2.3 |
 
 ### 9.3 Nieuw secret

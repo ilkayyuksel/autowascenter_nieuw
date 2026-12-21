@@ -37,6 +37,18 @@ docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml ps
 docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml down     # nooit "down -v"
 ```
 
+**E-mail (F4.5).** De service `email-worker` verstuurt de mails uit `app.email_outbox` via
+Hostinger SMTP. Vul daarvoor `AW_SMTP_PASS` (en zo nodig de andere `AW_SMTP_*`) in
+`deploy/.env` in; alleen deze service krijgt ze. Zonder wachtwoord verstuurt hij niets en blijft
+hij `unhealthy`; de formulieren werken wel en de mails wachten in de databank. Controle zonder
+klanten te mailen:
+
+```powershell
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml run --rm email-worker node src/scripts/email-verify.ts
+```
+
+Zie `docs/EMAIL_CONFIGURATION.md`.
+
 De poorten zijn aan `127.0.0.1` gebonden: alleen bereikbaar vanaf je eigen pc. De API verbindt
 als `aw_new_app` (alleen DML); `migrate` gebruikt `aw_new_migrator` en staat in het profiel
 `tools`, zodat `up` hem nooit start.

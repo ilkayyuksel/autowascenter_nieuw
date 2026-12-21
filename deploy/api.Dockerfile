@@ -6,8 +6,9 @@
 # packages/domain and reuses three website validation modules from src/lib; only those files are
 # copied. Never contains .env files: secrets arrive as environment variables at runtime.
 #
-# Same image, two commands:
-#   API (default)      node src/server.ts             never migrates on start-up
+# Same image, several commands:
+#   API (default)      node src/server.ts             never migrates on start-up, never mails
+#   e-mail worker      node src/scripts/email-worker.ts   compose service `email-worker` (F4.5)
 #   migrations         node src/scripts/migrate.ts    explicit step (compose service `migrate`)
 #   catalogue seed     node src/scripts/seed.ts       inserts only missing rows
 

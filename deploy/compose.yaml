@@ -93,10 +93,12 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    env_file:
-      - path: .env
-        required: false
+    # Only the database secrets, by name (F4.5): no env_file, so other secrets in deploy/.env
+    # (Clerk, SMTP) never reach this container.
     environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      AW_MIGRATOR_PASSWORD: ${AW_MIGRATOR_PASSWORD:-}
+      AW_APP_PASSWORD: ${AW_APP_PASSWORD:-}
       POSTGRES_DB: autowascenter_new
       POSTGRES_USER: aw_new_owner
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
@@ -138,7 +140,8 @@ services:
       # Abuse limits from docs/AUTHENTICATION_AND_SECURITY.md §5.2; override in deploy/.env.
       BOOKING_REQUESTS_PER_IP_PER_DAY: ${AW_BOOKING_REQUESTS_PER_IP_PER_DAY:-20}
       FORM_MIN_FILL_SECONDS: ${AW_FORM_MIN_FILL_SECONDS:-3}
-      FORM_TIMING_ACTION: ${AW_FORM_TIMING_ACTION:-log}
+      # F4.5: too-fast submissions (signed start token younger than the minimum) are refused.
+      FORM_TIMING_ACTION: ${AW_FORM_TIMING_ACTION:-reject}
       # Clerk (F3.1): networkless token verification with the instance's PEM public key, the exact
       # issuer and the website origins (azp). The secret key only serves customer linking and the
       # owner bootstrap. Empty = authentication off (every bearer token gets 401).
@@ -184,6 +187,48 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - internal
+    logging: *default-logging
+
+  # E-mail worker (F4.5): sends the rows of app.email_outbox through Hostinger SMTP, with retries
+  # and back-off. Same image as the API, other command. Only this service receives the SMTP
+  # secrets (AW_SMTP_* from deploy/.env, at runtime); the API only writes the outbox and the
+  # website never sees them. No ports. Without a complete SMTP configuration it sends nothing,
+  # logs `email.not_configured` and stays unhealthy. See docs/EMAIL_CONFIGURATION.md.
+  email-worker:
+    image: autowascenter-new-api:local
+    restart: unless-stopped
+    <<: *hardening
+    command: ["node", "src/scripts/email-worker.ts"]
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://aw_new_app:${AW_APP_PASSWORD:-}@postgres:5432/autowascenter_new
+      SMTP_HOST: ${AW_SMTP_HOST:-smtp.hostinger.com}
+      SMTP_PORT: ${AW_SMTP_PORT:-465}
+      SMTP_SECURE: ${AW_SMTP_SECURE:-true}
+      SMTP_USER: ${AW_SMTP_USER:-}
+      SMTP_PASS: ${AW_SMTP_PASS:-}
+      SMTP_FROM_EMAIL: ${AW_SMTP_FROM_EMAIL:-}
+      SMTP_FROM_NAME: ${AW_SMTP_FROM_NAME:-Autowascenter}
+      SMTP_NOTIFICATION_TO: ${AW_SMTP_NOTIFICATION_TO:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # Healthy = the worker completed a poll of the outbox within the last 60 seconds.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "try{process.exit(Date.now()-require('fs').statSync('/tmp/email-worker.heartbeat').mtimeMs<60000?0:1)}catch{process.exit(1)}",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     networks:
       - internal
     logging: *default-logging

@@ -34,6 +34,17 @@ const pemPublicKey = z
     "must be the PEM public key (-----BEGIN PUBLIC KEY----- … -----END PUBLIC KEY-----)",
   );
 
+/** A plain mailbox address without display name; also rejects CR/LF (header injection). */
+const mailbox = z
+  .string()
+  .trim()
+  .max(254)
+  .regex(/^[^\s@<>"(),;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/i, "must be a plain e-mail address");
+
+const booleanFlag = z
+  .enum(["true", "false", "1", "0"], "must be true or false")
+  .transform((value) => value === "true" || value === "1");
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -97,6 +108,33 @@ const schema = z
       .string()
       .regex(/^sk_(test|live)_[A-Za-z0-9]+$/, "must be a Clerk secret key (sk_test_… or sk_live_…)")
       .optional(),
+    /**
+     * SMTP (F4.5), read by the e-mail worker and `npm run email:verify`. Port 465 = implicit
+     * TLS (SMTP_SECURE=true); port 587 = STARTTLS, which is then required (SMTP_SECURE=false).
+     * Certificates are always verified. The password is never logged or echoed.
+     */
+    SMTP_HOST: z
+      .string()
+      .regex(/^[a-z0-9.-]+$/i, "must be a host name such as smtp.hostinger.com")
+      .optional(),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+    SMTP_SECURE: booleanFlag.default(true),
+    SMTP_USER: mailbox.optional(),
+    SMTP_PASS: z.string().min(1).max(512).optional(),
+    SMTP_FROM_EMAIL: mailbox.optional(),
+    SMTP_FROM_NAME: z
+      .string()
+      .trim()
+      .min(1)
+      .max(60)
+      .regex(/^[^\r\n"<>]+$/, "must be a plain name without quotes or line breaks")
+      .default("Autowascenter"),
+    /** Fixed inbox for internal notifications; never taken from a request. */
+    SMTP_NOTIFICATION_TO: mailbox.optional(),
+    /** Seconds between outbox polls of the e-mail worker. */
+    EMAIL_WORKER_POLL_SECONDS: z.coerce.number().int().min(1).max(3600).default(10),
+    /** Attempts before a job is marked failed. */
+    EMAIL_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(10),
   })
   .superRefine((env, ctx) => {
     const clerkParts = [env.CLERK_JWT_KEY, env.CLERK_ISSUER, env.CLERK_AUTHORIZED_PARTIES];
@@ -130,6 +168,20 @@ const schema = z
         code: "custom",
         path: ["CLERK_AUTHORIZED_PARTIES"],
         message: "must be https:// in production",
+      });
+    }
+    if (env.SMTP_SECURE && env.SMTP_PORT === 587) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SMTP_SECURE"],
+        message: "port 587 uses STARTTLS: set SMTP_SECURE=false",
+      });
+    }
+    if (!env.SMTP_SECURE && env.SMTP_PORT === 465) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SMTP_SECURE"],
+        message: "port 465 uses implicit TLS: set SMTP_SECURE=true",
       });
     }
     if (env.NODE_ENV === "production" && env.CORS_ORIGIN.includes("*")) {
@@ -260,6 +312,63 @@ export function describeEnv(env: Env) {
         ? "present (production instance)"
         : "present (development instance)"
       : "missing",
+  };
+}
+
+/** SMTP settings of the e-mail worker (F4.5). */
+export interface EmailConfig {
+  host: string;
+  port: number;
+  /** true: implicit TLS (465); false: STARTTLS required (587). */
+  secure: boolean;
+  user: string;
+  pass: string;
+  fromEmail: string;
+  fromName: string;
+  notificationTo: string;
+  pollSeconds: number;
+  maxAttempts: number;
+}
+
+const smtpRequired = [
+  "SMTP_HOST",
+  "SMTP_USER",
+  "SMTP_PASS",
+  "SMTP_FROM_EMAIL",
+  "SMTP_NOTIFICATION_TO",
+] as const;
+
+/** The SMTP settings, or the names (never values) of the missing variables. */
+export function emailConfig(
+  env: Env,
+): { ok: true; config: EmailConfig } | { ok: false; missing: string[] } {
+  const missing = smtpRequired.filter((name) => !env[name]);
+  if (missing.length > 0) return { ok: false, missing };
+  return {
+    ok: true,
+    config: {
+      host: env.SMTP_HOST!,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_SECURE,
+      user: env.SMTP_USER!,
+      pass: env.SMTP_PASS!,
+      fromEmail: env.SMTP_FROM_EMAIL!,
+      fromName: env.SMTP_FROM_NAME,
+      notificationTo: env.SMTP_NOTIFICATION_TO!,
+      pollSeconds: env.EMAIL_WORKER_POLL_SECONDS,
+      maxAttempts: env.EMAIL_MAX_ATTEMPTS,
+    },
+  };
+}
+
+/** What a log line may say about SMTP: host, port and mode, never the user or password. */
+export function describeEmailConfig(env: Env) {
+  const result = emailConfig(env);
+  return {
+    smtp: result.ok ? "configured" : `missing ${result.missing.join(", ")}`,
+    smtpEndpoint: env.SMTP_HOST ? `${env.SMTP_HOST}:${env.SMTP_PORT}` : null,
+    smtpTls: env.SMTP_SECURE ? "implicit TLS" : "STARTTLS required",
+    smtpPassword: env.SMTP_PASS ? "present" : "missing",
   };
 }
 

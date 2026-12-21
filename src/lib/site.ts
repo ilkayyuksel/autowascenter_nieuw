@@ -1,5 +1,5 @@
 // Central business information for the public website. Every page, the footer, structured data
-// and the contact hand-offs read from here, so a later API or CMS only has to replace this module.
+// and the contact links and the e-mail templates (backend) read from here, so a later API or CMS only has to replace this module.
 
 export const SITE_URL = "https://autowascenter.be";
 
@@ -58,23 +58,10 @@ export function absoluteUrl(path: string) {
 
 export type MessageField = readonly [label: string, value: string];
 
-/** Plain-text message body: one "Label: value" line per filled-in field. */
-export function messageBody(intro: string, fields: readonly MessageField[]) {
-  const lines = fields
-    .filter(([, value]) => value.trim() !== "")
-    .map(([label, value]) => `${label}: ${value.trim()}`);
-  return [intro, "", ...lines].join("\n");
-}
-
 /**
- * Opens the visitor's own e-mail program with the message filled in. Nothing is sent by the
- * website: until a backend exists, the visitor sends the e-mail themselves.
+ * WhatsApp contact link with a prefilled text; the visitor sends it themselves. Forms never use
+ * it to submit: since F4.5 they post to the API (src/lib/public-api.ts).
  */
-export function mailtoUrl(subject: string, body: string) {
-  return `mailto:${business.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-}
-
-/** Opens WhatsApp with the message filled in; the visitor sends it themselves. */
 export function whatsappUrl(text: string) {
   return `${links.whatsapp}?text=${encodeURIComponent(text)}`;
 }

@@ -9,8 +9,6 @@ import {
   business,
   links,
   localBusinessJsonLd,
-  mailtoUrl,
-  messageBody,
   openingHours,
   whatsappUrl,
 } from "@/lib/site";
@@ -39,25 +37,7 @@ describe("business information", () => {
   });
 });
 
-describe("contact hand-off without a backend", () => {
-  it("skips empty fields and keeps the labels", () => {
-    expect(
-      messageBody("Hallo", [
-        ["Naam", "Jan"],
-        ["Telefoon", " "],
-        ["Bericht", "Vraag"],
-      ]),
-    ).toBe("Hallo\n\nNaam: Jan\nBericht: Vraag");
-  });
-
-  it("encodes subject and body so user input cannot add mail headers", () => {
-    const url = mailtoUrl("Vraag & info", "Regel 1\nRegel 2&cc=x@y.z");
-    expect(url.startsWith(`mailto:${business.email}?subject=`)).toBe(true);
-    expect(url).toContain("subject=Vraag%20%26%20info");
-    expect(url).not.toContain("&cc=");
-    expect(new URL(url).searchParams.get("body")).toBe("Regel 1\nRegel 2&cc=x@y.z");
-  });
-
+describe("contact links", () => {
   it("prefills WhatsApp messages", () => {
     expect(whatsappUrl("Hallo & tot straks")).toBe(
       "https://wa.me/32470564063?text=Hallo%20%26%20tot%20straks",

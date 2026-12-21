@@ -440,6 +440,13 @@ html.aw-locked { overflow: hidden; }
 .aw-handoff strong { font-size: 16px; }
 .aw-handoff p { margin: 6px 0 0; color: var(--aw-text); font-size: 15px; line-height: 1.6; }
 .aw-handoff .aw-actions { margin-top: 16px; }
+/* F4.5: real submissions. Success only after the API stored the request; errors in the status red. */
+.aw-handoff--ok { border-left-color: var(--status-done-text); }
+.aw-handoff--error { border-left-color: var(--status-cancelled-text); background: var(--status-cancelled); }
+.aw-handoff--error .aw-btn { margin-top: 14px; }
+.aw-form button[disabled], .aw-bk-actions button[disabled] { opacity: .65; cursor: not-allowed; }
+/* Honeypot: off-screen, out of the tab order and hidden from assistive technology. */
+.aw-hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
 
 /* Gift voucher */
 .aw-gift { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 88px); align-items: start; }

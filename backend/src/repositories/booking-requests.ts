@@ -110,6 +110,11 @@ export interface CreateBookingRequestOptions {
   dailyQuota?: { subject: string; max: number };
   /** Reject the same request (same fingerprint) submitted again within this many minutes. */
   duplicateWindowMinutes?: number;
+  /**
+   * Runs inside the transaction after a NEW request was stored (never on an idempotent replay),
+   * e.g. to queue its e-mails (F4.5): both commit together or not at all.
+   */
+  afterCreate?: (tx: Executor, request: { id: string; reference: string }) => Promise<void>;
 }
 
 export async function createBookingRequest(
@@ -299,6 +304,7 @@ export async function createBookingRequest(
         actor: input.customerId ? "customer" : "guest",
         customerId: input.customerId,
       });
+      if (options.afterCreate) await options.afterCreate(tx, request);
       return { ...request, replayed: false };
     });
   } catch (error) {

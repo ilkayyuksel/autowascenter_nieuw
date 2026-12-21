@@ -43,6 +43,13 @@
       "when": 1797496238553,
       "tag": "0005_f32_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797855984923,
+      "tag": "0006_f45_email_outbox",
+      "breakpoints": true
     }
   ]
 }

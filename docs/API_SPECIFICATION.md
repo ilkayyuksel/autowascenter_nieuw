@@ -106,7 +106,12 @@ Gemeenschappelijk voor alle POST's die iets opslaan:
   ander formulier, geeft `409 IDEMPOTENCY_CONFLICT`. Aanvragen bewaren de key in
   `booking_requests.idempotency_key`, formulieren in `idempotency_keys` (scope
   `enquiry:<type>`, sha-256 van de inhoud, opgeslagen response).
-- Geen e-mail, geen betaling. Opgeslagen formulieren krijgen status `new` in `enquiries`.
+- Geen betaling. Opgeslagen formulieren krijgen status `new` in `enquiries`.
+- **E-mail (F4.5):** in dezelfde transactie als de opslag komen twee rijen in
+  `app.email_outbox` (interne melding + bevestiging aan de klant). De response wacht niet op
+  SMTP; de aparte e-mailworker verstuurt ze. Geen mail bij honeypot, validatiefout,
+  `FORM_CHECK_FAILED`, `PRICE_CHANGED`, `DUPLICATE_REQUEST` of een replay. Zie
+  `docs/EMAIL_CONFIGURATION.md`.
 - Optioneel veld `formToken` (string, max. 512) in de body: zie §2.4.
 - Algemene limiet voor alle andere routes: 120/min per IP. Limieten zijn in-memory (één
   API-proces); achter Caddy telt het echte client-IP pas als `TRUST_PROXY` op het Caddy-netwerk
@@ -137,10 +142,16 @@ server:
 | `expired` | ouder dan `FORM_TOKEN_MAX_AGE_HOURS` (24 uur) |
 | `too_fast` | sneller ingediend dan `FORM_MIN_FILL_SECONDS` (3 s, F2.1 §5.2) |
 
-Standaard (`FORM_TIMING_ACTION=log`) wordt een afwijking alleen gelogd (`spam.form_timing`)
-en gaat de aanvraag door, zodat de huidige website zonder token blijft werken. Met `reject`
-volgt `422 FORM_CHECK_FAILED`. Overschakelen naar `reject` is een beslissing voor wanneer de
-website het token meestuurt (F3).
+Met `FORM_TIMING_ACTION=log` (standaard in `env.ts`, voor lokale scripts zonder token) wordt
+een afwijking alleen gelogd (`spam.form_timing`) en gaat de aanvraag door. Met `reject` volgt
+`422 FORM_CHECK_FAILED`. Sinds F4.5 vraagt de website bij elk formulier een token aan en stuurt
+het mee, en staat `deploy/compose.yaml` standaard op `reject`.
+
+**CSRF.** De publieke POST's gebruiken geen cookies of andere ambient credentials (de website
+stuurt `credentials: "omit"`), vereisen `Content-Type: application/json` (dus een
+CORS-preflight vanuit een vreemde origin, die alleen de toegestane origins doorlaat), een
+`Idempotency-Key`-header en een ondertekend formuliertoken. Een andere site kan zo geen
+formulier namens een bezoeker indienen.
 
 ## 3. Klantendpoints (`/me`, Clerk-token verplicht)
 

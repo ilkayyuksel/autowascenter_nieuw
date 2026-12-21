@@ -35,10 +35,32 @@ function futureDate(days: number) {
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
-beforeEach(() => sessionStorage.clear());
+// F4.5: the wizard sends to the API. A stand-in answers like the real endpoints.
+let fetchMock: ReturnType<typeof vi.fn>;
+const bookingCalls = () =>
+  fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/v1/booking-requests")) as [
+    string,
+    RequestInit,
+  ][];
+beforeEach(() => {
+  sessionStorage.clear();
+  fetchMock = vi.fn(async (url: string) =>
+    String(url).endsWith("/form-tokens")
+      ? new Response(JSON.stringify({ data: { formToken: "signed-token" } }), { status: 201 })
+      : new Response(
+          JSON.stringify({ data: { reference: "AF-2027-00042", status: "requested" } }),
+          {
+            status: 201,
+          },
+        ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
 afterEach(cleanup);
 
-describe("booking wizard UI", () => {
+// Full six-step flows through the real router; under a parallel suite run they can pass 5 s.
+describe("booking wizard UI", { timeout: 20_000 }, () => {
   it("shows errors instead of continuing when a step is incomplete", async () => {
     await renderWizard();
     next();
@@ -48,7 +70,7 @@ describe("booking wizard UI", () => {
     ).toBeInTheDocument();
   });
 
-  it("completes a Detailcenter request and hands it off without claiming it was sent", async () => {
+  it("completes a Detailcenter request and sends it to the API without claiming an appointment", async () => {
     await renderWizard();
     click(/In ons detailcenter/);
     next();
@@ -80,21 +102,40 @@ describe("booking wizard UI", () => {
     expect(screen.getByText(/Detailcenter · Raapstraat 34/)).toBeInTheDocument();
     expect(screen.getByText("Namiddag")).toBeInTheDocument();
     expect(screen.getByText(/ligt pas\s+vast na onze bevestiging/)).toBeInTheDocument();
-    click(/Aanvraag klaarzetten/);
+    expect(screen.queryByRole("link", { name: /e-mail|WhatsApp/ })).toBeNull();
+    click(/Aanvraag versturen/);
 
-    const handoff = screen.getByRole("status");
-    expect(handoff).toHaveTextContent("Er is nog niets verzonden");
-    const mail = within(handoff).getByRole("link", { name: /e-mail/ });
-    expect(mail.getAttribute("href")).toMatch(/^mailto:/);
-    expect(
-      decodeURIComponent(mail.getAttribute("href") ?? "").replace(/[\u00a0\u202f]/g, " "),
-    ).toContain("Prijsindicatie (incl. btw): Vanaf € 478");
-    expect(
-      within(handoff)
-        .getByRole("link", { name: /WhatsApp/ })
-        .getAttribute("href"),
-    ).toMatch(/^https:\/\/wa\.me\/32470564063\?text=/);
-    expect(document.body.textContent).not.toMatch(/bevestigd|geboekt|succesvol/i);
+    const sent = await screen.findByTestId("booking-sent");
+    expect(sent).toHaveTextContent("Je afspraak is nog niet definitief bevestigd.");
+    expect(sent).toHaveTextContent("AF-2027-00042");
+    const calls = bookingCalls();
+    expect(calls).toHaveLength(1);
+    const [url, init] = calls[0]!;
+    expect(url).toBe("/api/v1/booking-requests");
+    const headers = init.headers as Record<string, string>;
+    expect(headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({
+      location: "detailcenter",
+      coveredGarage: null,
+      vehicle: { category: "suv" },
+      preference: { date: futureDate(5), alternativeDate: null, period: "afternoon" },
+      customer: {
+        firstName: "Alex",
+        lastName: "Voorbeeld",
+        email: "alex@example.be",
+        phone: "0470 00 00 00",
+      },
+      expectedTotalCents: 47800,
+      website: "",
+      formToken: "signed-token",
+    });
+    expect(body.services).toEqual(["interior", "polish-1"]);
+    expect(body).not.toHaveProperty("address");
+    expect(document.body.textContent).not.toMatch(/afspraak is bevestigd|geboekt|gereserveerd/i);
+    expect(sessionStorage.getItem("autowas-booking-request") ?? "").not.toContain(
+      "alex@example.be",
+    );
   });
 
   it("applies the travel zone on location and enforces the minimum and coating rules", async () => {

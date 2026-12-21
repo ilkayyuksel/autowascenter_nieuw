@@ -9,9 +9,7 @@ import {
   Caravan,
   Check,
   Info,
-  Mail,
   MapPin,
-  MessageCircle,
   Pencil,
   RotateCcw,
   Truck,
@@ -43,7 +41,6 @@ import {
   preferredPeriods,
   prefillCustomer,
   quoteForDraft,
-  requestFields,
   restoreDraft,
   stepErrors,
   totalLabel,
@@ -54,7 +51,14 @@ import {
   type StepField,
 } from "@/lib/booking-request";
 import { normalizedPostcode, type BookingCustomer } from "@/lib/demo-validation";
-import { business, mailtoUrl, messageBody, whatsappUrl } from "@/lib/site";
+import { business } from "@/lib/site";
+import {
+  bookingPayload,
+  expectedTotalCents,
+  serverTotalLabel,
+  type SubmitResult,
+} from "@/lib/public-api";
+import { useFormSubmission } from "./form-submit";
 import { detailSections } from "./detail-prices";
 
 /** Kept in sessionStorage only, so a later sign-in redirect (Clerk) does not lose the request. */
@@ -204,7 +208,11 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
   const [step, setStep] = useState(0);
   const [furthest, setFurthest] = useState(0);
   const [showErrors, setShowErrors] = useState(false);
-  const [ready, setReady] = useState(false);
+  // F4.5: the request goes to the API; success only after it was stored.
+  const { submit, submitting, result, reset } = useFormSubmission("booking-request");
+  /** Server total the customer explicitly agreed to after 409 PRICE_CHANGED. */
+  const [acceptedTotal, setAcceptedTotal] = useState<number | null | undefined>(undefined);
+  const [sent, setSent] = useState<{ reference: string | null } | null>(null);
   const [today, setToday] = useState("");
   const restored = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -251,7 +259,9 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
   const current = bookingSteps[step] ?? bookingSteps[0];
 
   function update(patch: Partial<BookingDraft>) {
-    setReady(false);
+    // A changed request needs a new price check and a new agreement.
+    reset();
+    setAcceptedTotal(undefined);
     setDraft((previous) => {
       const next = { ...previous, ...patch };
       if (next.location)
@@ -265,6 +275,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
   }
 
   function go(target: number) {
+    setSent(null);
     setStep(target);
     setFurthest((value) => Math.max(value, target));
     setShowErrors(false);
@@ -285,19 +296,33 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
     go(step + 1);
   }
 
-  function prepare() {
+  async function send() {
+    if (submitting) return;
     const open = firstIncompleteStep(draft, today);
     if (open !== -1) {
       go(open);
       setShowErrors(true);
       return;
     }
-    setReady(true);
+    // Never resent automatically with a new price: only a total the customer agreed to.
+    const expected = acceptedTotal !== undefined ? acceptedTotal : expectedTotalCents(quote);
+    const response = await submit(bookingPayload(draft, expected));
+    if (response?.kind === "stored") {
+      setSent({ reference: response.reference });
+      setAcceptedTotal(undefined);
+      setDraft({ ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) });
+      try {
+        sessionStorage.removeItem(DRAFT_KEY);
+      } catch {
+        /* storage unavailable */
+      }
+    }
   }
 
   function restart() {
     setDraft({ ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) });
-    setReady(false);
+    reset();
+    setAcceptedTotal(undefined);
     setFurthest(0);
     go(0);
   }
@@ -308,11 +333,6 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
     draft.vehicle && draft.location
       ? totalDuration(draft.serviceIds, draft.vehicle, undefined, draft.location)
       : null;
-  const subject = "Aanvraag exclusieve detailing";
-  const body = messageBody(
-    "Hallo Autowascenter, graag vraag ik een afspraak aan voor exclusieve detailing. Datum en periode zijn voorkeuren; ik wacht op jullie bevestiging.",
-    requestFields(draft),
-  );
 
   return (
     <section
@@ -757,7 +777,24 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
               </div>
             )}
 
-            {step === 5 && (
+            {sent && (
+              <div className="aw-handoff aw-handoff--ok" role="status" data-testid="booking-sent">
+                <strong>Je boekingsaanvraag is ontvangen.</strong>
+                <p>
+                  Wij hebben je boekingsaanvraag ontvangen. Je afspraak is nog niet definitief
+                  bevestigd. We nemen contact met je op om de prijs, de datum en het uur samen vast
+                  te leggen.
+                </p>
+                {sent.reference && (
+                  <p>
+                    Je referentie: <strong>{sent.reference}</strong>. Je ontvangt ook een
+                    ontvangstbevestiging per e-mail.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {step === 5 && !sent && (
               <div className="aw-bk-step">
                 <dl className="aw-bk-review">
                   {[
@@ -843,29 +880,11 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                   </li>
                 </ul>
 
-                {ready ? (
-                  <div className="aw-handoff" role="status">
-                    <strong>Je aanvraag staat klaar.</strong>
-                    <p>
-                      Online versturen via de website is nog niet actief. Stuur je aanvraag met één
-                      klik via e-mail of WhatsApp; de tekst staat al klaar. Er is nog niets
-                      verzonden en er is nog niets gereserveerd.
-                    </p>
-                    <div className="aw-actions">
-                      <a className="aw-btn aw-btn--primary" href={mailtoUrl(subject, body)}>
-                        <Mail size={17} aria-hidden="true" /> Verstuur via e-mail
-                      </a>
-                      <a
-                        className="aw-btn aw-btn--outline"
-                        href={whatsappUrl(`${subject}\n\n${body}`)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <MessageCircle size={17} aria-hidden="true" /> Verstuur via WhatsApp
-                      </a>
-                    </div>
-                  </div>
-                ) : null}
+                <BookingSubmitFeedback
+                  result={result}
+                  acceptedTotal={acceptedTotal}
+                  onAccept={setAcceptedTotal}
+                />
               </div>
             )}
 
@@ -895,12 +914,22 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                 <button type="button" className="aw-btn aw-btn--primary" onClick={next}>
                   Verder <ArrowRight size={17} aria-hidden="true" />
                 </button>
+              ) : sent ? (
+                <span />
               ) : (
-                !ready && (
-                  <button type="button" className="aw-btn aw-btn--primary" onClick={prepare}>
-                    Aanvraag klaarzetten <ArrowRight size={17} aria-hidden="true" />
-                  </button>
-                )
+                <button
+                  type="button"
+                  className="aw-btn aw-btn--primary"
+                  onClick={() => void send()}
+                  disabled={
+                    submitting ||
+                    (result?.kind === "price-changed" && acceptedTotal !== result.quote.totalCents)
+                  }
+                  aria-busy={submitting}
+                >
+                  {submitting ? "Bezig met versturen…" : "Aanvraag versturen"}{" "}
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
               )}
             </div>
             {furthest > 0 && (
@@ -916,5 +945,59 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * Outcome of sending the wizard (F4.5). On 409 PRICE_CHANGED the server's own price is shown and
+ * the customer must agree to it explicitly before sending again; nothing is resent automatically.
+ */
+function BookingSubmitFeedback({
+  result,
+  acceptedTotal,
+  onAccept,
+}: {
+  result: SubmitResult | null;
+  acceptedTotal: number | null | undefined;
+  onAccept: (totalCents: number | null) => void;
+}) {
+  if (!result || result.kind === "stored") return null;
+  if (result.kind === "price-changed") {
+    const agreed = acceptedTotal === result.quote.totalCents;
+    return (
+      <div className="aw-handoff aw-handoff--error" role="alert" data-testid="price-changed">
+        <strong>De prijs is gewijzigd.</strong>
+        <p>
+          Volgens onze actuele tarieven is de prijsindicatie nu{" "}
+          <strong>{serverTotalLabel(result.quote, euros)}</strong> (incl. btw). Je aanvraag is nog
+          niet verstuurd.
+        </p>
+        {agreed ? (
+          <p>
+            Je gaat akkoord met deze prijsindicatie. Klik op Aanvraag versturen om te versturen.
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="aw-btn aw-btn--outline"
+            onClick={() => onAccept(result.quote.totalCents)}
+          >
+            Ik ga akkoord met deze prijsindicatie
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="aw-handoff aw-handoff--error" role="alert">
+      <strong>Je aanvraag is niet verstuurd.</strong>
+      <p>
+        {result.kind === "duplicate" && result.reference
+          ? `${result.message} Je referentie: ${result.reference}.`
+          : result.kind === "invalid" && Object.keys(result.fields).length
+            ? `${result.message} ${Object.values(result.fields).join(" ")}`
+            : result.message}
+      </p>
+    </div>
   );
 }
