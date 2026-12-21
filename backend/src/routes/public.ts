@@ -23,6 +23,7 @@ import {
   listVehicleCategories,
   locations,
   lookupPostcode,
+  publicBusiness,
   publicOpeningHours,
 } from "../services/catalog.service.ts";
 import { calculateQuote } from "../services/quote.service.ts";
@@ -107,8 +108,12 @@ export const publicRoutes =
     });
 
     // ---- Catalogue -------------------------------------------------------------------------
+    // Prices change through the admin: a short browser cache, always revalidated with the ETag.
     app.get("/catalog", async (request, reply) =>
-      cached(request, reply, await fullCatalog(app.db)),
+      cached(request, reply, await fullCatalog(app.db), 30),
+    );
+    app.get("/business", async (request, reply) =>
+      cached(request, reply, await publicBusiness(app.db), 120),
     );
     app.get("/vehicle-categories", async (request, reply) =>
       cached(request, reply, await listVehicleCategories(app.db)),
@@ -134,7 +139,7 @@ export const publicRoutes =
       cached(request, reply, await listTravelZones(app.db)),
     );
     app.get("/opening-hours", async (request, reply) =>
-      cached(request, reply, await publicOpeningHours(app.db), 300),
+      cached(request, reply, await publicOpeningHours(app.db), 120),
     );
 
     app.get(

@@ -1,7 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ReactNode } from 'react';
 import type { Appointment } from '@/lib/portal';
-import { euros, formatDuration, serviceDurations, services, totalDuration, type DurationTable, type VehicleId } from '@/lib/booking';
+import { euros, formatDuration, serviceDurations, totalDuration, type DurationTable, type VehicleId } from '@/lib/booking';
+import { demoBooking } from '@/lib/demo-catalog';
+
+const { services } = demoBooking;
 
 export function Modal({ title, description, children, onClose }: { title: string; description: string; children: ReactNode; onClose: () => void }) {
   return (

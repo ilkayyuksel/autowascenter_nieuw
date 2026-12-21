@@ -1,5 +1,8 @@
-// Central business information for the public website. Every page, the footer, structured data
-// and the contact links and the e-mail templates (backend) read from here, so a later API or CMS only has to replace this module.
+// Published business information (F1) and the static site structure. Since F4.7 the website shows
+// the live values from PostgreSQL (`business_settings`, `opening_hours`) through
+// src/lib/site-info.ts; the values below are the catalogue seed (backend/src/db/seed-catalog.ts),
+// the e-mail templates' footer, and the website's fallback for contact details when the API is
+// briefly unreachable. Name, tagline and Instagram are not in the database.
 
 export const SITE_URL = "https://autowascenter.be";
 
@@ -18,8 +21,6 @@ export const business = {
   instagram: { handle: "@autowascenter", url: "https://www.instagram.com/autowascenter/" },
 } as const;
 
-export const addressLine = `${business.street}, ${business.postcode} ${business.city}`;
-
 /** Opening hours as published by the owner. `days` uses schema.org day names for structured data. */
 export const openingHours = [
   {
@@ -30,17 +31,6 @@ export const openingHours = [
   },
   { label: "Zondag", opens: "09:00", closes: "18:00", days: ["Sunday"] },
 ] as const;
-
-const mapsQuery = encodeURIComponent(`${business.name} ${addressLine}`);
-export const links = {
-  tel: `tel:${business.phone.e164}`,
-  whatsapp: `https://wa.me/${business.whatsapp.e164.slice(1)}`,
-  mail: `mailto:${business.email}`,
-  maps: `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`,
-  mapsEmbed: `https://maps.google.com/maps?q=${encodeURIComponent(addressLine)}&output=embed`,
-  // The Google Maps listing shows the public reviews and the "write a review" action.
-  reviews: `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`,
-} as const;
 
 export const navigation = [
   { to: "/carwash", label: "Carwash" },
@@ -57,40 +47,3 @@ export function absoluteUrl(path: string) {
 }
 
 export type MessageField = readonly [label: string, value: string];
-
-/**
- * WhatsApp contact link with a prefilled text; the visitor sends it themselves. Forms never use
- * it to submit: since F4.5 they post to the API (src/lib/public-api.ts).
- */
-export function whatsappUrl(text: string) {
-  return `${links.whatsapp}?text=${encodeURIComponent(text)}`;
-}
-
-/** schema.org AutoWash description of the business, for the home and contact pages. */
-export function localBusinessJsonLd(imagePath: string) {
-  return {
-    "@context": "https://schema.org",
-    "@type": "AutoWash",
-    "@id": `${SITE_URL}/#business`,
-    name: business.name,
-    url: SITE_URL,
-    telephone: business.phone.e164,
-    email: business.email,
-    image: absoluteUrl(imagePath),
-    vatID: business.vat,
-    address: {
-      "@type": "PostalAddress",
-      streetAddress: business.street,
-      postalCode: business.postcode,
-      addressLocality: business.city,
-      addressCountry: business.countryCode,
-    },
-    openingHoursSpecification: openingHours.map((h) => ({
-      "@type": "OpeningHoursSpecification",
-      dayOfWeek: h.days,
-      opens: h.opens,
-      closes: h.closes,
-    })),
-    sameAs: [business.instagram.url],
-  };
-}

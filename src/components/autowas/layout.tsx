@@ -11,7 +11,9 @@ import {
   Phone,
   X,
 } from "lucide-react";
-import { addressLine, business, links, navigation, openingHours } from "@/lib/site";
+import { navigation } from "@/lib/site";
+import { hoursText, shortHours } from "@/lib/site-info";
+import { useSiteInfo } from "./site-data";
 import { AccountMenu, MobileAccountMenu } from "@/components/autowas/auth";
 
 export function Brand() {
@@ -34,6 +36,7 @@ export function Brand() {
 }
 
 export function Header() {
+  const { business, links, addressLine, openingHours } = useSiteInfo();
   const [open, setOpen] = useState(false);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -62,8 +65,8 @@ export function Header() {
             <MapPin size={14} aria-hidden="true" /> {addressLine}
           </span>
           <span className="aw-topbar__hours">
-            <Clock3 size={14} aria-hidden="true" /> Ma – za 09:00 – 19:00 · Zo 09:00 – 18:00 ·
-            Carwash zonder afspraak
+            <Clock3 size={14} aria-hidden="true" /> {shortHours(openingHours)} · Carwash zonder
+            afspraak
           </span>
           <a href={links.tel}>
             <Phone size={14} aria-hidden="true" /> {business.phone.display}
@@ -146,6 +149,7 @@ export function OpeningHours({
   compact?: boolean;
   dark?: boolean;
 }) {
+  const { openingHours } = useSiteInfo();
   return (
     <dl
       className={`aw-hours ${compact ? "aw-hours--compact" : ""} ${dark ? "aw-hours--dark" : ""}`}
@@ -153,9 +157,7 @@ export function OpeningHours({
       {openingHours.map((h) => (
         <div key={h.label}>
           <dt>{h.label}</dt>
-          <dd>
-            {h.opens} – {h.closes}
-          </dd>
+          <dd>{hoursText(h)}</dd>
         </div>
       ))}
     </dl>
@@ -164,6 +166,7 @@ export function OpeningHours({
 
 /** Address, phone, WhatsApp, e-mail and Instagram as working links. */
 export function ContactList({ dark = false }: { dark?: boolean }) {
+  const { business, links } = useSiteInfo();
   return (
     <ul className={`aw-contact ${dark ? "aw-contact--dark" : ""}`}>
       <li>
@@ -228,6 +231,7 @@ export function SectionHeading({
 
 /** Address, opening hours and route: the "come and visit" block shared by several pages. */
 export function Visit({ title = "Kom langs in Sint-Niklaas." }: { title?: string }) {
+  const { links } = useSiteInfo();
   return (
     <section className="aw-section aw-section--dark aw-visit" aria-labelledby="visit-title">
       <div className="aw-container aw-visit__grid">
@@ -273,6 +277,7 @@ export function CtaBand({
   /** Replaces the default "book detailing" and WhatsApp buttons. */
   actions?: ReactNode;
 }) {
+  const { links } = useSiteInfo();
   return (
     <section className="aw-cta">
       <div className="aw-container aw-cta__inner">
@@ -304,6 +309,7 @@ export function CtaBand({
 }
 
 export function Footer() {
+  const { business, links } = useSiteInfo();
   return (
     <footer className="aw-footer">
       <div className="aw-container aw-footer__grid">

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { businessServices, contactSchema, giftSchema, quoteSchema } from '@/lib/commercial';
-import { getRegion, regionFee, regionHead, regions } from '@/lib/regions';
+import { getRegionContent, regionFee, regionFor, regionHead, regionsFor } from '@/lib/regions';
+import { demoBooking } from '@/lib/demo-catalog';
+/** Regions as the website builds them from the (here: seeded) API catalogue. */
+const regions = regionsFor(demoBooking.catalog);
+const getRegion = (slug: string) => { const content = getRegionContent(slug); return content && regionFor(content, demoBooking.catalog); };
 import { SITE_URL } from '@/lib/site';
 describe('commercial demo validation',()=>{
  const quote={company:'Firma',contact:'Jan',email:'jan@example.be',phone:'0484 46 11 66',count:'3',vehicle:'Bestelwagens',services:[businessServices[0]],frequency:'Maandelijks',information:''};

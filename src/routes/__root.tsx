@@ -13,7 +13,9 @@ import { useEffect, type ReactNode } from "react";
 
 import { AuthProvider } from "@/components/autowas/auth";
 import { Header, Footer } from "@/components/autowas/layout";
+import { PublicSiteProvider } from "@/components/autowas/site-data";
 import { getClerkPublicConfig } from "@/lib/clerk-config";
+import { getPublicSiteData } from "@/lib/site-data";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
@@ -107,10 +109,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
   }),
-  // Clerk's publishable key and the API origin, read once on the server at runtime
-  // (src/lib/clerk-config.ts). Both are public values.
-  loader: () => getClerkPublicConfig(),
-  staleTime: Infinity,
+  // Clerk's publishable key and the API origin, read on the server at runtime
+  // (src/lib/clerk-config.ts), plus the live public catalogue, business details and opening hours
+  // (F4.7, src/lib/site-data.ts). All public values. SSR renders with this data and hands it to the
+  // browser, so hydration uses exactly the same data. After 15 s a navigation reloads it in the
+  // background; "Opnieuw proberen" (router.invalidate) reloads it at once.
+  loader: async () => {
+    const [config, site] = await Promise.all([getClerkPublicConfig(), getPublicSiteData()]);
+    return { ...config, site };
+  },
+  staleTime: 15_000,
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
@@ -133,18 +141,20 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const { publishableKey, apiOrigin } = Route.useLoaderData();
+  const { publishableKey, apiOrigin, site } = Route.useLoaderData();
   const adminLayout = useRouterState({ select: (s) => s.location.pathname === "/admin" });
 
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider publishableKey={publishableKey} apiOrigin={apiOrigin}>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        {!adminLayout && <Header />}
-        <main id="main">
-          <Outlet />
-        </main>
-        {!adminLayout && <Footer />}
+        <PublicSiteProvider value={site}>
+          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+          {!adminLayout && <Header />}
+          <main id="main">
+            <Outlet />
+          </main>
+          {!adminLayout && <Footer />}
+        </PublicSiteProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

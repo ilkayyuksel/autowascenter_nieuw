@@ -37,7 +37,11 @@ export type SubmitResult =
   | { kind: "form-check"; message: string }
   | { kind: "key-conflict"; message: string }
   | { kind: "rate-limited"; message: string }
+  | { kind: "session-expired"; message: string }
   | { kind: "unavailable"; message: string };
+
+export const sessionExpiredMessage =
+  "Je sessie is verlopen. Je aanvraag is niet verstuurd. Log opnieuw in of vernieuw de pagina en probeer het opnieuw.";
 
 export const unavailableMessage =
   "Je aanvraag kon niet worden verstuurd en is niet opgeslagen. Controleer je verbinding en probeer het opnieuw, of bel ons.";
@@ -70,7 +74,16 @@ export async function submitPublicForm(
   apiOrigin: string,
   form: FormName,
   body: Record<string, unknown>,
-  options: { idempotencyKey: string; formToken: string | null; fetchImpl?: typeof fetch },
+  options: {
+    idempotencyKey: string;
+    formToken: string | null;
+    /**
+     * Clerk session token of a signed-in visitor (F4.7): the API then links the request to the
+     * customer. Guests send none; the request is accepted either way.
+     */
+    sessionToken?: string | null;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<SubmitResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   let response: Response;
@@ -81,6 +94,7 @@ export async function submitPublicForm(
         "content-type": "application/json",
         accept: "application/json",
         "idempotency-key": options.idempotencyKey,
+        ...(options.sessionToken ? { authorization: `Bearer ${options.sessionToken}` } : {}),
       },
       // `website` is the honeypot: empty unless a bot filled the hidden field.
       body: JSON.stringify({
@@ -107,6 +121,7 @@ export async function submitPublicForm(
   const error = json.error ?? {};
   const code = str(error["code"]);
   const message = str(error["message"]);
+  if (response.status === 401) return { kind: "session-expired", message: sessionExpiredMessage };
   if (response.status === 400) {
     const fields = (error["fields"] ?? {}) as Record<string, string>;
     return { kind: "invalid", message: message || "Controleer de ingevulde gegevens.", fields };

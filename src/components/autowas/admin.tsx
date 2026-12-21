@@ -1,7 +1,11 @@
 import { useEffect,useState,type FormEvent } from 'react';
 import { getRouteApi,Link,ClientOnly } from '@tanstack/react-router';
 import { LayoutDashboard,CalendarDays,ClipboardList,Sparkles,Car,LockKeyhole,Images,Tag,Settings,Search,Bell,ChevronDown,Plus,ArrowUpRight,Menu,X,MapPinned,Inbox } from 'lucide-react';
-import { dateKey,euros,formatDuration,serviceDurations,services as bookingServices,vehicles as bookingVehicles,priceFor,type DurationTable,type VehicleId } from '@/lib/booking';
+import { dateKey,euros,formatDuration,serviceDurations,type DurationTable,type VehicleId } from '@/lib/booking';
+import { demoBooking } from '@/lib/demo-catalog';
+
+/** Demo workspace sections still use the seeded price board (F4.8 wires them to the admin API). */
+const { services: bookingServices, vehicles: bookingVehicles, priceFor } = demoBooking;
 import { mockAppointments,initialSettings,demoRevenue,initialGallery,statuses,promotionState,validPromotion,isBlocked,type Appointment,type Block,type Promotion,type Status } from '@/lib/portal';
 import { appointmentSchema,blockSchema,serviceSchema,gallerySchema,validDurationInputs,validMatrixValue,validSettings,dateSchema } from '@/lib/demo-validation';
 import { initialServiceCatalog,serviceCategories,galleryCategories as initialGalleryCategories,availabilityKey,serviceLocations,type ManagedService } from '@/lib/service-content';

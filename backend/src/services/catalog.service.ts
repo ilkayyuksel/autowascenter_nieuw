@@ -12,6 +12,7 @@ import {
   businessSettings,
   detailingWorkHours,
   openingHours,
+  postcodeZoneRules,
   serviceCategories,
   serviceOffers,
   services,
@@ -194,6 +195,45 @@ export async function locations(db: Executor) {
   ];
 }
 
+/**
+ * Active postcode rules of active zones, for the website's own zone indication (F4.7). The
+ * website runs the same `resolveZone` from packages/domain on exactly these rules. The internal
+ * `note` is not published: only zone, range and priority.
+ */
+export async function listPublicZoneRules(db: Executor) {
+  return db
+    .select({
+      zone: travelZones.slug,
+      postcodeFrom: postcodeZoneRules.postcodeFrom,
+      postcodeTo: postcodeZoneRules.postcodeTo,
+      priority: postcodeZoneRules.priority,
+    })
+    .from(postcodeZoneRules)
+    .innerJoin(travelZones, eq(postcodeZoneRules.zoneId, travelZones.id))
+    .where(and(eq(postcodeZoneRules.active, true), eq(travelZones.active, true)))
+    .orderBy(
+      asc(postcodeZoneRules.priority),
+      asc(postcodeZoneRules.postcodeFrom),
+      asc(postcodeZoneRules.postcodeTo),
+    );
+}
+
+/**
+ * Public business details (F4.7), from `business_settings` through an explicit allowlist. Never
+ * ids, versions, `updated_by`, internal limits or anything from the environment (SMTP, database).
+ */
+export async function publicBusiness(db: Executor) {
+  const s = await settings(db);
+  return {
+    phone: s.phone,
+    whatsapp: s.whatsapp,
+    email: s.email,
+    address: { street: s.street, postcode: s.postcode, city: s.city },
+    vatNumber: s.vatNumber,
+    timezone: s.timezone,
+  };
+}
+
 /** Zone for a postcode, using the active rules and zones (the only zone calculation). */
 export async function lookupPostcode(db: Executor, postcode: string) {
   const catalog = await loadCatalog(db);
@@ -264,16 +304,17 @@ export async function publicOpeningHours(db: Executor, now = new Date()) {
 /** Everything the booking wizard needs in one response. */
 export async function fullCatalog(db: Executor) {
   const s = await settings(db);
-  const [version, vehicles, categories, serviceList, prices, zones, rules] = [
+  const [version, vehicles, categories, serviceList, prices, zones, zoneRules, rules] = [
     await catalogVersion(db),
     await listVehicleCategories(db),
     await listServiceCategories(db),
     await listServices(db),
     await listPrices(db, {}),
     await listTravelZones(db),
+    await listPublicZoneRules(db),
     await combinationRules(db),
   ];
-  return {
+  const content = {
     catalogVersion: version,
     vatIncluded: true,
     vehicleCategories: vehicles,
@@ -281,11 +322,15 @@ export async function fullCatalog(db: Executor) {
     services: serviceList,
     prices,
     travelZones: zones,
+    zoneRules,
     combinationRules: rules,
     onSiteMinimumCents: s.onSiteMinimumCents,
     maxPreferenceDaysAhead: s.maxPreferenceDaysAhead,
     timezone: s.timezone,
   };
+  // Content hash: changes with every visible change, also a deleted rule (F4.7). `catalogVersion`
+  // (last updated_at) stays for compatibility but does not see deletions.
+  return { ...content, revision: etagOf(content).slice(3, -1) };
 }
 
 /** Weak ETag of a response body, for conditional GET requests. */

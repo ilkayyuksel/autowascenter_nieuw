@@ -1,12 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Lightbulb, MessageCircle } from "lucide-react";
-import { carwashNearby, regionFee, regions, type Region } from "@/lib/regions";
+import { carwashNearby, regionDirectory, regionFee, regionsFor, type Region } from "@/lib/regions";
 import { media } from "@/lib/autowas";
-import { euros, priceFor, services, vehicles, zones } from "@/lib/booking";
-import { business, links, whatsappUrl } from "@/lib/site";
+import { euros, type BookingModel } from "@/lib/booking";
+import { whatsappLink } from "@/lib/site-info";
 import { PageIntro } from "./page-intro";
 import { CtaBand, SectionHeading } from "./layout";
-import { LocationComparison, ON_LOCATION_MINIMUM, ZoneList, detailSections } from "./detail-prices";
+import { LocationComparison, ZoneList, detailSectionsFor } from "./detail-prices";
+import { CatalogUnavailable, useBookingModel, useSiteInfo } from "./site-data";
 import { CarwashTerms, FormulaCards } from "./formulas";
 
 export function RegionLinks() {
@@ -27,7 +28,7 @@ export function RegionLinks() {
           </Link>
         </SectionHeading>
         <ul className="aw-cities">
-          {regions.map((r) => (
+          {regionDirectory.map((r) => (
             <li key={r.slug}>
               <Link to="/detailing/$stad" params={{ stad: r.slug }}>
                 {r.name}
@@ -41,13 +42,19 @@ export function RegionLinks() {
   );
 }
 
-function feeText(region: Region) {
+/** Travel cost for a region from the live zones; "unknown" when the catalogue is unavailable. */
+function feeText(region: Region, model: BookingModel | null) {
+  if (region.zone === undefined) return "Nu niet beschikbaar";
   const fee = regionFee(region);
   if (fee === null) return "Op aanvraag";
-  return fee === 0 ? `${euros(0)} tot 10 km` : `+ ${euros(fee)}`;
+  const zone = model?.zones.find((z) => z.id === region.zone);
+  return fee === 0 ? `${euros(0)}${zone ? ` · ${zone.name}` : ""}` : `+ ${euros(fee)}`;
 }
 
 export function RegionIndex() {
+  const { business, links } = useSiteInfo();
+  const model = useBookingModel();
+  const regions = regionsFor(model?.catalog ?? null);
   return (
     <>
       <PageIntro
@@ -69,8 +76,13 @@ export function RegionIndex() {
               bepaalt de zone.
             </p>
           </SectionHeading>
+          {!model && (
+            <CatalogUnavailable compact>
+              De actuele zones en verplaatsingskosten kunnen we nu niet laden.
+            </CatalogUnavailable>
+          )}
           <div className="aw-zonegroups">
-            {zones.map((z) => {
+            {(model?.zones ?? []).map((z) => {
               const inZone = regions.filter((r) => r.zone === z.id);
               if (!inZone.length) return null;
               return (
@@ -118,18 +130,63 @@ export function RegionIndex() {
   );
 }
 
-const onLocationGroups = detailSections.filter((s) => s.id !== "extra");
-const extras = detailSections.find((s) => s.id === "extra")?.items ?? [];
-
-function onLocationPrice(serviceId: string) {
-  const s = services.find((x) => x.id === serviceId);
-  if (!s) return "";
-  const p = priceFor(s, "compact", "Op locatie");
-  return p === null ? "Op aanvraag" : `${s.from ? "vanaf " : ""}${euros(p)}`;
+/** On-location prices per category from the live catalogue; extras are shown separately. */
+function RegionPrices({ model }: { model: BookingModel }) {
+  const sections = detailSectionsFor(model);
+  const groups = sections.filter((s) => !s.items.every(model.isExtra));
+  const extras = sections.filter((s) => s.items.every(model.isExtra)).flatMap((s) => s.items);
+  const boardVehicle = model.vehicles[0]?.id ?? "";
+  const label = (service: BookingModel["services"][number], vehicle = boardVehicle) =>
+    model.priceLabel(service, vehicle, "Op locatie");
+  return (
+    <div className="aw-pricecols">
+      {groups.map((g) => (
+        <section key={g.id} aria-label={g.title}>
+          <h3>{g.title}</h3>
+          <dl>
+            {g.perVehicle && g.items[0]
+              ? model.vehicles.map((v) => (
+                  <div key={v.id}>
+                    <dt>{v.name}</dt>
+                    <dd>{label(g.items[0]!, v.id)}</dd>
+                  </div>
+                ))
+              : g.items.map((s) => (
+                  <div key={s.id}>
+                    <dt>{s.name}</dt>
+                    <dd>{label(s)}</dd>
+                  </div>
+                ))}
+          </dl>
+        </section>
+      ))}
+      {extras.length > 0 && (
+        <section aria-label="Extra behandelingen">
+          <h3>Extra behandelingen</h3>
+          <dl>
+            {extras.map((s) => (
+              <div key={s.id}>
+                <dt>{s.name}</dt>
+                <dd>{label(s)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="aw-note">Op locatie alleen samen met een andere exclusieve behandeling.</p>
+        </section>
+      )}
+    </div>
+  );
 }
 
-export function RegionPage({ region }: { region: Region }) {
+export function RegionPage({ region: loaded }: { region: Region }) {
+  const { business, links } = useSiteInfo();
+  const model = useBookingModel();
+  const regions = regionsFor(model?.catalog ?? null);
+  // The live zone wins over the one resolved in the loader (same catalogue, or a newer one).
+  const region = regions.find((r) => r.slug === loaded.slug) ?? loaded;
   const fee = regionFee(region);
+  const zoneName = model?.zones.find((z) => z.id === region.zone)?.name;
+  const minimum = model ? euros(model.ON_LOCATION_MINIMUM) : null;
   const nearbyCarwash = carwashNearby(region);
   const neighbours = regions
     .filter((r) => r.slug !== region.slug && r.zone === region.zone)
@@ -137,7 +194,6 @@ export function RegionPage({ region }: { region: Region }) {
   const others = neighbours.length
     ? neighbours
     : regions.filter((r) => r.slug !== region.slug).slice(0, 6);
-  const interior = services.find((s) => s.id === "interior");
   return (
     <>
       <PageIntro
@@ -160,7 +216,8 @@ export function RegionPage({ region }: { region: Region }) {
           Afspraak aanvragen <ArrowRight size={17} aria-hidden="true" />
         </Link>
         <a
-          href={whatsappUrl(
+          href={whatsappLink(
+            links,
             `Hallo Autowascenter, ik heb een vraag over detailing op locatie in ${region.name}.`,
           )}
           target="_blank"
@@ -174,11 +231,11 @@ export function RegionPage({ region }: { region: Region }) {
         <dl className="aw-container">
           <div>
             <dt>Verplaatsing naar {region.name}</dt>
-            <dd>{feeText(region)}</dd>
+            <dd>{feeText(region, model)}</dd>
           </div>
           <div>
             <dt>Minimum op locatie</dt>
-            <dd>{euros(ON_LOCATION_MINIMUM)} aan behandelingen</dd>
+            <dd>{minimum ? `${minimum} aan behandelingen` : "Nu niet beschikbaar"}</dd>
           </div>
           <div>
             <dt>Coating op locatie</dt>
@@ -219,49 +276,12 @@ export function RegionPage({ region }: { region: Region }) {
             id="region-prices"
           >
             <p>
-              Prijzen inclusief btw, voor behandelingen bij jou op locatie. De verplaatsing (
-              {feeText(region).toLowerCase()}) komt er apart bij.
+              Prijzen inclusief btw, voor behandelingen bij jou op locatie
+              {model?.vehicles[0] ? ` (${model.vehicles[0].name.toLowerCase()})` : ""}. De
+              verplaatsing ({feeText(region, model).toLowerCase()}) komt er apart bij.
             </p>
           </SectionHeading>
-          <div className="aw-pricecols">
-            {onLocationGroups.map((g) => (
-              <section key={g.id} aria-label={g.title}>
-                <h3>{g.title}</h3>
-                <dl>
-                  {g.perVehicle && interior
-                    ? vehicles.map((v) => {
-                        const p = priceFor(interior, v.id, "Op locatie");
-                        return (
-                          <div key={v.id}>
-                            <dt>{v.name}</dt>
-                            <dd>{p === null ? "Op aanvraag" : euros(p)}</dd>
-                          </div>
-                        );
-                      })
-                    : g.items.map((s) => (
-                        <div key={s.id}>
-                          <dt>{s.name}</dt>
-                          <dd>{onLocationPrice(s.id)}</dd>
-                        </div>
-                      ))}
-                </dl>
-              </section>
-            ))}
-            <section aria-label="Extra behandelingen">
-              <h3>Extra behandelingen</h3>
-              <dl>
-                {extras.map((s) => (
-                  <div key={s.id}>
-                    <dt>{s.name}</dt>
-                    <dd>{onLocationPrice(s.id)}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="aw-note">
-                Op locatie alleen samen met een andere exclusieve behandeling.
-              </p>
-            </section>
-          </div>
+          {model ? <RegionPrices model={model} /> : <CatalogUnavailable />}
           <div className="aw-actions">
             <Link to="/exclusieve-detailing" hash="boeken" className="aw-btn aw-btn--primary">
               Stel je behandeling samen <ArrowRight size={17} aria-hidden="true" />
@@ -280,25 +300,27 @@ export function RegionPage({ region }: { region: Region }) {
             <h2 className="aw-h2" id="region-faq">
               Detailing op locatie in {region.name}.
             </h2>
-            <ZoneList highlight={region.zone} />
+            <ZoneList highlight={region.zone ?? null} />
           </div>
           <div className="aw-faq">
             <details open>
               <summary>Wat kost de verplaatsing naar {region.name}?</summary>
               <p>
-                {fee === null
-                  ? `Voor ${region.name} bevestigen we de verplaatsingskost persoonlijk.`
-                  : fee === 0
-                    ? `Tot 10 km rond ons detailcenter rekenen we geen verplaatsingskost. Je exacte adres bepaalt of je binnen die zone valt.`
-                    : `Voor ${region.name} rekenen we ${euros(fee)} verplaatsingskost, bovenop je behandeling. Je exacte adres bepaalt de zone.`}
+                {region.zone === undefined
+                  ? `De actuele verplaatsingskost voor ${region.name} kunnen we nu niet tonen. Probeer het later opnieuw of vraag het ons.`
+                  : fee === null
+                    ? `Voor ${region.name} bevestigen we de verplaatsingskost persoonlijk.`
+                    : fee === 0
+                      ? `In zone ${zoneName ?? region.name} rekenen we geen verplaatsingskost. Je exacte adres bepaalt of je binnen die zone valt.`
+                      : `Voor ${region.name} rekenen we ${euros(fee)} verplaatsingskost, bovenop je behandeling. Je exacte adres bepaalt de zone.`}
               </p>
             </details>
             <details>
               <summary>Is er een minimumbedrag?</summary>
               <p>
-                Op locatie geldt een minimum van {euros(ON_LOCATION_MINIMUM)} aan behandelingen. De
-                verplaatsingskost telt daar niet voor mee. In het detailcenter in Sint-Niklaas is er
-                geen minimum.
+                Op locatie geldt {minimum ? `een minimum van ${minimum}` : "een minimumbedrag"} aan
+                behandelingen. De verplaatsingskost telt daar niet voor mee. In het detailcenter in{" "}
+                {business.city} is er geen minimum.
               </p>
             </details>
             <details>

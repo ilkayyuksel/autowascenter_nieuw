@@ -25,7 +25,7 @@ import {
   quoteSchema,
 } from "@/lib/commercial";
 import { euros } from "@/lib/booking";
-import { business, links } from "@/lib/site";
+import { useSiteInfo } from "./site-data";
 import type { SubmitResult } from "@/lib/public-api";
 
 function FieldError({ id, value }: { id: string; value: string | undefined }) {
@@ -84,6 +84,7 @@ const sendLabel = (submitting: boolean, label: string) =>
   submitting ? "Bezig met versturen…" : label;
 
 export function Reviews() {
+  const { links } = useSiteInfo();
   return (
     <section className="aw-section aw-reviews" aria-labelledby="reviews-title">
       <div className="aw-container aw-reviews__grid">
@@ -124,6 +125,7 @@ export function Reviews() {
 }
 
 export function Companies() {
+  const { business, links } = useSiteInfo();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { submit, submitting, result } = useFormSubmission("business-quote");
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -352,6 +354,7 @@ export function Companies() {
 const giftAmounts = [25, 50, 75, 100, 150] as const;
 
 export function Gift() {
+  const { business, links } = useSiteInfo();
   const [amount, setAmount] = useState("50");
   const [custom, setCustom] = useState(false);
   const [recipient, setRecipient] = useState("");
@@ -620,6 +623,7 @@ export function Gift() {
 
 /** Loads the Google Maps iframe only after a click, so no third-party request happens before consent. */
 function MapEmbed() {
+  const { business, links } = useSiteInfo();
   const [shown, setShown] = useState(false);
   return (
     <div className="aw-map">
@@ -677,6 +681,7 @@ function ContactCard({
 }
 
 export function Contact() {
+  const { business, links } = useSiteInfo();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { submit, submitting, result } = useFormSubmission("contact");
   async function onSubmit(e: FormEvent<HTMLFormElement>) {

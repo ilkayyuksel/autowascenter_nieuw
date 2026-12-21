@@ -21,6 +21,11 @@ import {
 export interface SiteAuth {
   enabled: boolean;
   apiOrigin: string;
+  /**
+   * The signed-in visitor's Clerk session token, or null for a guest (F4.7). `fresh` skips
+   * Clerk's token cache, for one retry after the API answered 401. Absent without Clerk.
+   */
+  sessionToken?: (fresh: boolean) => Promise<string | null>;
 }
 const SiteAuthContext = createContext<SiteAuth>({ enabled: false, apiOrigin: "" });
 export const SiteAuthProvider = SiteAuthContext.Provider;

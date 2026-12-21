@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Companies, Contact, Gift } from "@/components/autowas/commercial";
 import { bookingPayload, expectedTotalCents, submitPublicForm } from "@/lib/public-api";
 import { emptyDraft } from "@/lib/booking-request";
-import { bookingQuote } from "@/lib/booking";
+import { demoBooking } from "@/lib/demo-catalog";
+
+const { bookingQuote } = demoBooking;
 
 /** F4.5: contact, business quote and gift card forms send to the API. */
 async function renderPage(Page: ComponentType) {

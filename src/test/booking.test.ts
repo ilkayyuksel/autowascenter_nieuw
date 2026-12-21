@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { availableSlots, priceFor, quoteFor, serviceErrors, services, suggestZone, toggleService, zones } from '@/lib/booking';
+import { availableSlots } from '@/lib/booking';
+import { demoBooking } from '@/lib/demo-catalog';
+/** The seeded price board through the same model the website builds from the API catalogue. */
+const { priceFor, quoteFor, serviceErrors, services, suggestZone, toggleService, zones, outsideServiceArea } = demoBooking;
 const service=(id:string)=>{const s=services.find(s=>s.id===id);if(!s)throw new Error('Missing service');return s};
 describe('price board and exclusive booking rules',()=>{
  it('has no standard carwash service',()=>expect(services.some(s=>/carwash|essential|comfort|premium/i.test(s.name))).toBe(false));
@@ -17,7 +20,7 @@ describe('price board and exclusive booking rules',()=>{
  it('unknown postcode is not silently free',()=>{expect(suggestZone('9999')).toBe('');expect(suggestZone('abc')).toBe('');expect(suggestZone('9100')).toBe('local');expect(suggestZone('2000')).toBe('cities')});
  it('mock availability includes unavailable days',()=>{expect(availableSlots('2026-12-14')).toEqual([]);expect(availableSlots('2026-12-15')).toEqual(['10:00','13:30','16:00'])});
 });
-import { durationFor, totalDuration, outsideServiceArea, formatDuration } from '@/lib/booking';
+import { durationFor, totalDuration, formatDuration } from '@/lib/booking';
 describe('durations and service area',()=>{
  it('reports no duration until the owner configures one',()=>{expect(durationFor('interior','compact')).toBeNull();expect(totalDuration(['interior'],'compact')).toBeNull()});
  it('sums configured durations per vehicle',()=>{const t={interior:{compact:180},exterior:{compact:90}};expect(totalDuration(['interior','exterior'],'compact',t)).toBe(270);expect(totalDuration(['interior'],'suv',t)).toBeNull()});

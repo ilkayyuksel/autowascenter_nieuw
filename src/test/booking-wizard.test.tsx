@@ -8,10 +8,17 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Booking } from "@/components/autowas/booking";
+import { WithSite } from "./site-fixtures";
 import type { BookingCustomer } from "@/lib/demo-validation";
 
 async function renderWizard(customer?: Partial<BookingCustomer>) {
-  const rootRoute = createRootRoute({ component: () => <Booking customer={customer} /> });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <WithSite>
+        <Booking customer={customer} />
+      </WithSite>
+    ),
+  });
   const router = createRouter({
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ["/"] }),

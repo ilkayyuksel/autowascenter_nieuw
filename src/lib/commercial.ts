@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { links } from './site.ts';
 const name = z.string().trim().min(1, 'Vul dit veld in.').max(100, 'Gebruik maximaal 100 tekens.');
 const email = z.string().trim().email('Vul een geldig e-mailadres in.').max(255);
 const phone = z.string().trim().min(6, 'Vul een telefoonnummer in.').max(30).regex(/^[+\d\s()./-]+$/, 'Controleer je telefoonnummer.').refine(v=>v.replace(/\D/g,'').length>=8,'Vul een geldig telefoonnummer in.');
@@ -11,6 +10,3 @@ export const quoteSchema = z.object({ company: name, contact: name, email, phone
 export const contactSchema = z.object({ name, email, phone: z.union([z.literal(''), phone]), subject: name, message: z.string().trim().min(1, 'Vul je bericht in.').max(2000) });
 export const giftSchema = z.object({ amount: z.coerce.number().finite().positive('Kies een bedrag groter dan nul.').refine(n => Math.abs(n * 100 - Math.round(n * 100)) < 0.00001, 'Gebruik maximaal twee decimalen.'), recipient: name, sender: name, email, message: z.string().trim().max(500) });
 export function formErrors(error: z.ZodError) { return Object.fromEntries(error.issues.map(i => [String(i.path[0]), i.message])); }
-// Kept as named exports for existing imports; the values live in site.ts.
-export const googleMapsUrl = links.maps;
-export const googleReviewUrl = links.reviews;

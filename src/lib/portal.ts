@@ -1,6 +1,8 @@
 import { dateSchema } from './demo-validation';
 import { media } from './autowas';
-import { dateKey, quoteFor } from './booking';
+import { dateKey } from './booking';
+import { demoBooking } from './demo-catalog';
+const quoteFor = demoBooking.quoteFor;
 export const demoCustomer='customer-demo';
 export const statuses=['Aangevraagd','Bevestigd','In behandeling','Afgerond','Geannuleerd'] as const;
 export type Status=typeof statuses[number];

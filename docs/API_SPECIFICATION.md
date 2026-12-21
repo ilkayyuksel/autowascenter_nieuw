@@ -23,7 +23,7 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | Identifiers | publiek: slugs (`interior`, `suv`, `waasland`) en referenties (`AW-2026-00042` voor aanvragen, `AV-2026-00007` voor contactaanvragen) |
 | Validatie | Zod `strict()`: onbekende velden zijn een fout (`400`). Zo kunnen `totalCents`, `customerId`, `status` of `role` niet worden meegesmokkeld |
 | Idempotentie | `Idempotency-Key: <uuid>` verplicht op `POST /booking-requests` en `POST /enquiries/*` (§2.3) |
-| Caching | catalogus-GET's: `Cache-Control: public, max-age=60` (openingsuren 300) + zwakke `ETag`, `If-None-Match` geeft `304`. Postcode-lookup, health en alle POST's: `no-store` |
+| Caching | catalogus-GET's: `Cache-Control: public, max-age=60`; `/catalog` 30 (prijzen), `/business` en `/opening-hours` 120 (F4.7) + zwakke `ETag`, `If-None-Match` geeft `304`. Postcode-lookup, health en alle POST's: `no-store` |
 | Auth | F3.1: zonder `Authorization`-header is een request een gast; de publieke API werkt zonder login. Met `Authorization: Bearer <Clerk-sessietoken>` verifieert de API het token zelf; een ongeldig of verlopen token geeft **altijd** `401` (nooit stil terug naar gast), ook op publieke routes. Rol en klant komen uit de databank, nooit uit het token of de body (§9) |
 | Taal | `message` in het Nederlands (veilig om te tonen); `code` stabiel in het Engels |
 
@@ -73,7 +73,8 @@ Volgorde bij meerdere schendingen in een aanvraag: de hoofd-`code` is de ernstig
 
 | Methode | Endpoint | Query | Response (`data`) |
 |---|---|---|---|
-| GET | `/catalog` | — | Alles voor de wizard in één call: `catalogVersion`, `vatIncluded`, `vehicleCategories`, `serviceCategories`, `services`, `prices`, `travelZones`, `locations`, `combinationRules`, `onSiteMinimumCents`, `maxPreferenceDaysAhead` |
+| GET | `/catalog` | — | Alles voor de website en de wizard in één call: `catalogVersion`, `revision`, `vatIncluded`, `vehicleCategories`, `serviceCategories`, `services`, `prices`, `travelZones`, `zoneRules`, `locations`, `combinationRules`, `onSiteMinimumCents`, `maxPreferenceDaysAhead`, `timezone`. **F4.7:** `zoneRules` = `[{zone,postcodeFrom,postcodeTo,priority}]` (actieve regels van actieve zones, **zonder** interne notitie), zodat de website met dezelfde `resolveZone` dezelfde zone berekent als de backend. `revision` = inhoudshash van het antwoord: verandert bij elke zichtbare wijziging (prijs, dienst, zone, regel, minimum) |
+| GET | `/business` | — | **F4.7.** Publieke bedrijfsgegevens, expliciete allowlist: `{phone, whatsapp, email, address:{street,postcode,city}, vatNumber, timezone}` (telefoon en WhatsApp in E.164). Geen interne instellingen (minimum, versies, wie wijzigde), geen SMTP- of databasegegevens. Beheerd via `PATCH /admin/settings` |
 | GET | `/vehicle-categories` | — | `[{slug,name,description,examples}]`, alleen actieve |
 | GET | `/service-categories` | — | `[{slug,name,description}]`, alleen actieve |
 | GET | `/services` | `category?` (slug) | `[{slug,name,description,category,role,exclusiveGroup,requiresCoveredGarageOnSite,bookable}]`, alleen actief **en** zichtbaar |

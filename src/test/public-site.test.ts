@@ -2,16 +2,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { carwashPrices, carwashTerms, media, pageHead } from "@/lib/autowas";
-import { suggestZone, zones } from "@/lib/booking";
-import { carwashNearby, regionFee, regionHead, regions } from "@/lib/regions";
-import {
-  SITE_URL,
-  business,
-  links,
-  localBusinessJsonLd,
-  openingHours,
-  whatsappUrl,
-} from "@/lib/site";
+import { demoBooking } from "@/lib/demo-catalog";
+import { carwashNearby, regionFee, regionHead, regionsFor } from "@/lib/regions";
+import { SITE_URL, business, openingHours } from "@/lib/site";
+import { localBusinessJsonLd, publishedSiteInfo, whatsappLink } from "@/lib/site-info";
+
+const { suggestZone, zones } = demoBooking;
+const { links } = publishedSiteInfo;
+const regions = regionsFor(demoBooking.catalog);
 
 const root = resolve(__dirname, "../..");
 
@@ -30,7 +28,7 @@ describe("business information", () => {
   });
 
   it("describes the business as structured data with every day of the week", () => {
-    const data = localBusinessJsonLd(media.hero);
+    const data = localBusinessJsonLd(publishedSiteInfo, media.hero);
     expect(data.address.streetAddress).toBe("Raapstraat 34");
     expect(data.openingHoursSpecification.flatMap((h) => h.dayOfWeek)).toHaveLength(7);
     expect(data.image).toBe(`${SITE_URL}${media.hero}`);
@@ -39,7 +37,7 @@ describe("business information", () => {
 
 describe("contact links", () => {
   it("prefills WhatsApp messages", () => {
-    expect(whatsappUrl("Hallo & tot straks")).toBe(
+    expect(whatsappLink(links, "Hallo & tot straks")).toBe(
       "https://wa.me/32470564063?text=Hallo%20%26%20tot%20straks",
     );
   });

@@ -1,69 +1,64 @@
 import { Building2, Car, Check, MapPin, ShieldCheck, Warehouse } from "lucide-react";
 import {
-  ON_LOCATION_MINIMUM,
   euros,
-  priceFor,
-  services,
-  vehicles,
-  zones,
   type BookingLocation,
+  type BookingModel,
   type Service,
+  type VehicleId,
 } from "@/lib/booking";
+import { CatalogUnavailable, useBookingModel, useSiteInfo } from "./site-data";
 
-export { ON_LOCATION_MINIMUM };
-
-const interior = services.find((s) => s.id === "interior");
-
-export const detailSections: {
+export type DetailSection = {
   id: string;
   title: string;
   text: string;
   items: Service[];
+  /** Prices differ per vehicle category: shown per vehicle (interior). */
   perVehicle?: boolean;
-}[] = [
-  {
-    id: "interieur",
-    title: "Dieptereiniging interieur",
-    text: "Zetels, tapijten, panelen, naden en moeilijk bereikbare plekken grondig gereinigd. De prijs hangt af van de grootte van je wagen.",
-    items: interior ? [interior] : [],
-    perVehicle: true,
-  },
-  {
-    id: "exterieur",
-    title: "Dieptereiniging exterieur",
-    text: "Verder dan een wasbeurt: aandacht voor teer, vliegroest en een kleibehandeling van de lak.",
-    items: services.filter((s) => s.id === "exterior"),
-  },
-  {
-    id: "extra",
-    title: "Extra behandelingen",
-    text: "Gerichte behandelingen als aanvulling. Op locatie alleen in combinatie met een andere exclusieve behandeling.",
-    items: services.filter((s) => s.category === "Extra behandelingen"),
-  },
-  {
-    id: "polijsten",
-    title: "Polijsten",
-    text: "Eén, twee of drie stappen, afgestemd op de staat van de lak. Je kiest één polijstbehandeling; de grootte en staat van de lak bepalen de eindprijs.",
-    items: services.filter((s) => s.polish && !s.coating),
-  },
-  {
-    id: "coating",
-    title: "Coating",
-    text: "Langdurige bescherming voor lak, velgen en ruiten. Op locatie uitsluitend in een overdekte, stofvrije garage.",
-    items: services.filter((s) => s.coating),
-  },
-];
+};
+
+/**
+ * Price board sections from the live catalogue (F4.7): one per service category, in the order and
+ * with the names and descriptions the owner manages. A category shows a row per vehicle when its
+ * amounts differ between vehicle categories.
+ */
+export function detailSectionsFor(model: BookingModel): DetailSection[] {
+  return model.categories.flatMap((category) => {
+    const items = model.services.filter((s) => s.categorySlug === category.id);
+    if (!items.length) return [];
+    const perVehicle =
+      items.length === 1 &&
+      new Set(
+        model.vehicles
+          .map((v) => model.priceFor(items[0]!, v.id, "Detailcenter"))
+          .filter((p) => p !== null),
+      ).size > 1;
+    return [
+      {
+        id: category.id,
+        title: category.name,
+        text: category.description,
+        items,
+        ...(perVehicle ? { perVehicle: true } : {}),
+      },
+    ];
+  });
+}
 
 function priceLabel(
+  model: BookingModel,
   service: Service,
   location: BookingLocation,
-  vehicle: (typeof vehicles)[number]["id"] = "compact",
+  vehicle: VehicleId = model.vehicles[0]?.id ?? "",
 ) {
-  const price = priceFor(service, vehicle, location);
-  return price === null ? "Op aanvraag" : `${service.from ? "vanaf " : ""}${euros(price)}`;
+  return model.priceLabel(service, vehicle, location);
 }
 
 export function DetailPriceBoard() {
+  const model = useBookingModel();
+  if (!model) return <CatalogUnavailable />;
+  const sections = detailSectionsFor(model);
+  const boardVehicle = model.vehicles[0]?.name.toLowerCase() ?? "personenwagen";
   return (
     <div className="aw-prices">
       <div className="aw-prices__head" aria-hidden="true">
@@ -75,7 +70,7 @@ export function DetailPriceBoard() {
           <MapPin size={16} /> Bij jou op locatie
         </span>
       </div>
-      {detailSections.map((section) => (
+      {sections.map((section) => (
         <section
           key={section.id}
           id={section.id}
@@ -88,31 +83,35 @@ export function DetailPriceBoard() {
           </div>
           <dl>
             {section.perVehicle
-              ? vehicles.map((v) => {
+              ? model.vehicles.map((v) => {
                   const service = section.items[0];
                   if (!service) return null;
                   return (
                     <div className="aw-prices__row" key={v.id}>
                       <dt>{v.name}</dt>
-                      <dd data-label="Detailcenter">{priceLabel(service, "Detailcenter", v.id)}</dd>
-                      <dd data-label="Op locatie">{priceLabel(service, "Op locatie", v.id)}</dd>
+                      <dd data-label="Detailcenter">
+                        {priceLabel(model, service, "Detailcenter", v.id)}
+                      </dd>
+                      <dd data-label="Op locatie">
+                        {priceLabel(model, service, "Op locatie", v.id)}
+                      </dd>
                     </div>
                   );
                 })
               : section.items.map((s) => (
                   <div className="aw-prices__row" key={s.id}>
                     <dt>{s.name}</dt>
-                    <dd data-label="Detailcenter">{priceLabel(s, "Detailcenter")}</dd>
-                    <dd data-label="Op locatie">{priceLabel(s, "Op locatie")}</dd>
+                    <dd data-label="Detailcenter">{priceLabel(model, s, "Detailcenter")}</dd>
+                    <dd data-label="Op locatie">{priceLabel(model, s, "Op locatie")}</dd>
                   </div>
                 ))}
           </dl>
         </section>
       ))}
       <p className="aw-note">
-        Alle prijzen inclusief btw. Behalve bij de interieurreiniging geldt één prijs voor
-        personenwagens, SUV’s en bestelwagens; voor caravans en mobilhomes maken we een prijs op
-        aanvraag. Je betaalt na de behandeling.
+        Alle prijzen inclusief btw. Waar geen prijs per voertuig staat, toont het bord de prijs voor
+        een {boardVehicle}; je aanvraag toont de prijs voor jouw voertuig. “Op aanvraag” betekent
+        dat we de prijs persoonlijk bespreken. Je betaalt na de behandeling.
       </p>
     </div>
   );
@@ -120,14 +119,16 @@ export function DetailPriceBoard() {
 
 /** Detailcenter versus on-location comparison with the on-location rules. */
 export function LocationComparison() {
+  const model = useBookingModel();
+  const { business } = useSiteInfo();
   return (
     <div className="aw-compare">
       <article>
         <Building2 size={26} aria-hidden="true" />
         <h3>In het detailcenter</h3>
         <p>
-          Je brengt je wagen naar Raapstraat 34 in Sint-Niklaas. Alle behandelingen zijn mogelijk,
-          ook coating, in een gecontroleerde omgeving.
+          Je brengt je wagen naar {business.street} in {business.city}. Alle behandelingen zijn
+          mogelijk, ook coating, in een gecontroleerde omgeving.
         </p>
         <ul>
           <li>
@@ -150,7 +151,8 @@ export function LocationComparison() {
         </p>
         <ul>
           <li>
-            <Check size={16} aria-hidden="true" /> Minimum {euros(ON_LOCATION_MINIMUM)} aan
+            <Check size={16} aria-hidden="true" />{" "}
+            {model ? `Minimum ${euros(model.ON_LOCATION_MINIMUM)}` : "Een minimumbedrag"} aan
             behandelingen, exclusief verplaatsing
           </li>
           <li>
@@ -171,17 +173,24 @@ export function LocationComparison() {
 }
 
 export function ZoneList({ highlight }: { highlight?: string | null }) {
+  const model = useBookingModel();
+  if (!model)
+    return (
+      <CatalogUnavailable compact>
+        De actuele verplaatsingszones kunnen we nu niet laden.
+      </CatalogUnavailable>
+    );
   return (
     <div className="aw-zones">
       <div className="aw-zones__intro">
         <ShieldCheck size={22} aria-hidden="true" />
         <p>
           De verplaatsingskost komt bovenop je behandeling en telt niet mee voor het minimum van{" "}
-          {euros(ON_LOCATION_MINIMUM)}. Je exacte adres bepaalt de zone.
+          {euros(model.ON_LOCATION_MINIMUM)}. Je exacte adres bepaalt de zone.
         </p>
       </div>
       <dl>
-        {zones.map((z) => (
+        {model.zones.map((z) => (
           <div key={z.id} className={highlight === z.id ? "is-highlighted" : ""}>
             <dt>{z.name}</dt>
             <dd>{z.fee === 0 ? `${euros(0)} verplaatsing` : `+ ${euros(z.fee)}`}</dd>

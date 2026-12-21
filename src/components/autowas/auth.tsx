@@ -7,10 +7,11 @@ import {
   SignOutButton,
   SignUp,
   UserButton,
+  useAuth,
   useUser,
 } from "@clerk/tanstack-react-start";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { LogIn, ShieldCheck } from "lucide-react";
 
 import {
@@ -63,11 +64,33 @@ export function AuthProvider({
       telemetry={{ disabled: true }}
       appearance={appearance}
     >
-      <SiteAuthProvider value={{ enabled: true, apiOrigin }}>
+      <ClerkSiteAuth apiOrigin={apiOrigin}>
         <AdminAccessProvider apiOrigin={apiOrigin}>{children}</AdminAccessProvider>
-      </SiteAuthProvider>
+      </ClerkSiteAuth>
     </ClerkProvider>
   );
+}
+
+/** Inside ClerkProvider: exposes the session token so public forms can link a signed-in customer. */
+function ClerkSiteAuth({ apiOrigin, children }: { apiOrigin: string; children: ReactNode }) {
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const signedIn = isLoaded && isSignedIn === true;
+  const sessionToken = useCallback(
+    async (fresh: boolean) => {
+      if (!signedIn) return null;
+      try {
+        return await getToken(fresh ? { skipCache: true } : undefined);
+      } catch {
+        return null;
+      }
+    },
+    [signedIn, getToken],
+  );
+  const value = useMemo(
+    () => ({ enabled: true, apiOrigin, sessionToken }),
+    [apiOrigin, sessionToken],
+  );
+  return <SiteAuthProvider value={value}>{children}</SiteAuthProvider>;
 }
 
 /** Header: "Inloggen" when signed out, Clerk's user menu (profile, sign out) when signed in. */

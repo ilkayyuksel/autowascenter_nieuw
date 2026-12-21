@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Clock3, MapPin, ShieldCheck } from "lucide-react";
 import { media } from "@/lib/autowas";
-import { addressLine } from "@/lib/site";
+import { openEveryDay, shortHours } from "@/lib/site-info";
+import { useSiteInfo } from "./site-data";
 import { CtaBand, SectionHeading, Visit } from "./layout";
 import { FormulaCards } from "./formulas";
 import { Reviews } from "./commercial";
@@ -10,6 +11,7 @@ import { Reasons, ServiceOverview, ServicePaths } from "./showcase";
 import { LocationComparison } from "./detail-prices";
 
 export function Home() {
+  const { addressLine, openingHours } = useSiteInfo();
   return (
     <>
       <section className="aw-hero" aria-labelledby="hero-title">
@@ -44,7 +46,8 @@ export function Home() {
             <li>
               <Clock3 size={18} aria-hidden="true" />
               <span>
-                <strong>Elke dag open</strong> Ma – za 09:00 – 19:00 · Zo 09:00 – 18:00
+                <strong>{openEveryDay(openingHours) ? "Elke dag open" : "Openingsuren"}</strong>{" "}
+                {shortHours(openingHours)}
               </span>
             </li>
             <li>

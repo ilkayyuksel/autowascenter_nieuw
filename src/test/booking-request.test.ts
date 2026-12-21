@@ -1,19 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  allowedSelection,
-  bookingQuote,
-  durationFor,
-  linePrice,
-  ON_LOCATION_MINIMUM,
-  selectionBlock,
-  serviceDurations,
-  services,
-  suggestZone,
-  totalDuration,
-  vehicleHints,
-  vehicles,
-  zones,
-} from "@/lib/booking";
+import { durationFor, linePrice, serviceDurations, totalDuration } from "@/lib/booking";
+import { demoBooking } from "@/lib/demo-catalog";
 import {
   bookingSteps,
   emptyDraft,
@@ -30,7 +17,24 @@ import {
   type BookingDraft,
 } from "@/lib/booking-request";
 import { bookingCustomerSchema } from "@/lib/demo-validation";
-import { regions } from "@/lib/regions";
+import { regionsFor } from "@/lib/regions";
+import { publishedSiteInfo } from "@/lib/site-info";
+
+/** The seeded price board through the same model the website builds from the API catalogue. */
+const model = demoBooking;
+const {
+  allowedSelection,
+  bookingQuote,
+  ON_LOCATION_MINIMUM,
+  selectionBlock,
+  services,
+  suggestZone,
+  vehicleHints,
+  vehicles,
+  zones,
+} = model;
+const center = publishedSiteInfo.business;
+const regions = regionsFor(model.catalog);
 
 const TODAY = "2026-12-13";
 /** euros() uses a non-breaking space between € and the amount. */
@@ -69,22 +73,23 @@ describe("booking wizard: location and travel zones", () => {
       "Gegevens",
       "Overzicht",
     ]);
-    expect(stepErrors(emptyDraft, 0, TODAY).location).toBeTruthy();
-    expect(stepErrors({ ...emptyDraft, location: "Detailcenter" }, 0, TODAY)).toEqual({});
+    expect(stepErrors(model, emptyDraft, 0, TODAY).location).toBeTruthy();
+    expect(stepErrors(model, { ...emptyDraft, location: "Detailcenter" }, 0, TODAY)).toEqual({});
   });
 
   it("requires a valid postcode on location, but no address at the Detailcenter", () => {
     const onSite = { ...emptyDraft, location: "Op locatie" as const };
-    expect(stepErrors(onSite, 0, TODAY).postcode).toContain("postcode");
-    expect(stepErrors({ ...onSite, postcode: "91" }, 0, TODAY).postcode).toBeTruthy();
-    expect(stepErrors({ ...onSite, postcode: "9100" }, 0, TODAY)).toEqual({});
-    expect(stepErrors({ ...emptyDraft, location: "Detailcenter", postcode: "" }, 0, TODAY)).toEqual(
-      {},
-    );
+    expect(stepErrors(model, onSite, 0, TODAY).postcode).toContain("postcode");
+    expect(stepErrors(model, { ...onSite, postcode: "91" }, 0, TODAY).postcode).toBeTruthy();
+    expect(stepErrors(model, { ...onSite, postcode: "9100" }, 0, TODAY)).toEqual({});
+    expect(
+      stepErrors(model, { ...emptyDraft, location: "Detailcenter", postcode: "" }, 0, TODAY),
+    ).toEqual({});
   });
 
   it("blocks postcodes outside the five zones instead of charging nothing", () => {
     const errors = stepErrors(
+      model,
       { ...emptyDraft, location: "Op locatie", postcode: "3500" },
       0,
       TODAY,
@@ -105,7 +110,7 @@ describe("booking wizard: location and travel zones", () => {
     ["8400", "coast", 60],
   ] as const)("postcode %s is zone %s with a %i euro travel fee", (postcode, zone, fee) => {
     expect(suggestZone(postcode)).toBe(zone);
-    const quote = quoteForDraft({ ...complete, postcode });
+    const quote = quoteForDraft(model, { ...complete, postcode });
     expect(quote?.travelFee).toBe(fee);
     expect(quote?.zone?.id).toBe(zone);
   });
@@ -113,17 +118,18 @@ describe("booking wizard: location and travel zones", () => {
   it("uses the same zone as every regional page (one zone calculation)", () => {
     for (const region of regions) {
       if (!region.zone) continue;
-      expect(quoteForDraft({ ...complete, postcode: region.postcode })?.zone?.id, region.slug).toBe(
-        region.zone,
-      );
+      expect(
+        quoteForDraft(model, { ...complete, postcode: region.postcode })?.zone?.id,
+        region.slug,
+      ).toBe(region.zone);
     }
   });
 
   it("never charges travel at the Detailcenter", () => {
-    const quote = quoteForDraft({ ...complete, location: "Detailcenter", postcode: "8400" });
+    const quote = quoteForDraft(model, { ...complete, location: "Detailcenter", postcode: "8400" });
     expect(quote?.travelFee).toBe(0);
     expect(quote?.minimum.applies).toBe(false);
-    expect(plain(travelLabel({ ...complete, location: "Detailcenter" }, quote))).toBe(
+    expect(plain(travelLabel(model, { ...complete, location: "Detailcenter" }, quote))).toBe(
       "Geen verplaatsing",
     );
   });
@@ -132,16 +138,18 @@ describe("booking wizard: location and travel zones", () => {
     expect(
       plain(
         travelLabel(
+          model,
           { ...complete, postcode: "8400" },
-          quoteForDraft({ ...complete, postcode: "8400" }),
+          quoteForDraft(model, { ...complete, postcode: "8400" }),
         ),
       ),
     ).toBe("Kust, Brugge, Knokke-Heist en Oostende · + € 60");
     expect(
       plain(
         travelLabel(
+          model,
           { ...complete, postcode: "9100" },
-          quoteForDraft({ ...complete, postcode: "9100" }),
+          quoteForDraft(model, { ...complete, postcode: "9100" }),
         ),
       ),
     ).toContain("geen toeslag");
@@ -152,9 +160,11 @@ describe("booking wizard: location and travel zones", () => {
 describe("booking wizard: vehicles", () => {
   it("uses the existing vehicle categories with a hint for each", () => {
     expect(vehicles.map((v) => v.id)).toEqual(["compact", "suv", "large", "camper"]);
-    for (const v of vehicles) expect(vehicleHints[v.id].length).toBeGreaterThan(10);
-    expect(stepErrors({ ...emptyDraft, location: "Detailcenter" }, 1, TODAY).vehicle).toBeTruthy();
-    expect(stepErrors({ ...emptyDraft, vehicle: "large" }, 1, TODAY)).toEqual({});
+    for (const v of vehicles) expect(vehicleHints[v.id]?.length).toBeGreaterThan(10);
+    expect(
+      stepErrors(model, { ...emptyDraft, location: "Detailcenter" }, 1, TODAY).vehicle,
+    ).toBeTruthy();
+    expect(stepErrors(model, { ...emptyDraft, vehicle: "large" }, 1, TODAY)).toEqual({});
   });
 
   it.each([
@@ -222,13 +232,13 @@ describe("booking wizard: €150 minimum on location", () => {
 
   it("blocks the service step below the minimum and passes at or above it", () => {
     const below = { ...complete, serviceIds: ["exterior"] };
-    expect(stepErrors(below, 2, TODAY).services).toContain("€150");
-    expect(stepErrors({ ...complete, serviceIds: ["interior"] }, 2, TODAY)).toEqual({});
+    expect(stepErrors(model, below, 2, TODAY).services).toContain("€150");
+    expect(stepErrors(model, { ...complete, serviceIds: ["interior"] }, 2, TODAY)).toEqual({});
   });
 
   it("does not apply at the Detailcenter", () => {
     expect(
-      stepErrors({ ...complete, location: "Detailcenter", serviceIds: ["glass"] }, 2, TODAY),
+      stepErrors(model, { ...complete, location: "Detailcenter", serviceIds: ["glass"] }, 2, TODAY),
     ).toEqual({});
   });
 
@@ -256,7 +266,7 @@ describe("booking wizard: extras, coating and invalid combinations", () => {
   });
 
   it("rejects an extras-only request on location", () => {
-    const errors = stepErrors({ ...complete, serviceIds: ["seats", "odour"] }, 2, TODAY);
+    const errors = stepErrors(model, { ...complete, serviceIds: ["seats", "odour"] }, 2, TODAY);
     expect(errors.services).toContain("alleen samen");
   });
 
@@ -275,17 +285,17 @@ describe("booking wizard: extras, coating and invalid combinations", () => {
 
   it("asks about the garage when coating is chosen on location", () => {
     const withCoating = { ...complete, serviceIds: ["polish-1-coat"], garage: null };
-    const errors = stepErrors(withCoating, 2, TODAY);
+    const errors = stepErrors(model, withCoating, 2, TODAY);
     expect(errors.garage).toContain("garage");
-    expect(stepErrors({ ...withCoating, garage: true }, 2, TODAY)).toEqual({});
-    expect(stepErrors({ ...complete, garage: null }, 2, TODAY).garage).toBeUndefined();
+    expect(stepErrors(model, { ...withCoating, garage: true }, 2, TODAY)).toEqual({});
+    expect(stepErrors(model, { ...complete, garage: null }, 2, TODAY).garage).toBeUndefined();
   });
 
   it("requires at least one treatment and a known location and vehicle", () => {
-    expect(stepErrors({ ...complete, serviceIds: [] }, 2, TODAY).services).toContain(
+    expect(stepErrors(model, { ...complete, serviceIds: [] }, 2, TODAY).services).toContain(
       "minstens één",
     );
-    expect(stepErrors({ ...complete, vehicle: "" }, 2, TODAY).services).toContain(
+    expect(stepErrors(model, { ...complete, vehicle: "" }, 2, TODAY).services).toContain(
       "locatie en het voertuig",
     );
   });
@@ -313,7 +323,7 @@ describe("booking wizard: durations are never invented", () => {
   });
 
   it("says in the request that the duration is still to be set", () => {
-    const fields = Object.fromEntries(requestFields(complete));
+    const fields = Object.fromEntries(requestFields(model, complete, center));
     expect(fields["Behandelingsduur"]).toBe("Nog te bepalen door Autowascenter");
   });
 
@@ -326,19 +336,21 @@ describe("booking wizard: durations are never invented", () => {
 
 describe("booking wizard: preferred moment", () => {
   it("accepts a future preference and an optional different alternative", () => {
-    expect(stepErrors(complete, 3, TODAY)).toEqual({});
-    expect(stepErrors({ ...complete, alternativeDate: "2026-12-22" }, 3, TODAY)).toEqual({});
+    expect(stepErrors(model, complete, 3, TODAY)).toEqual({});
+    expect(stepErrors(model, { ...complete, alternativeDate: "2026-12-22" }, 3, TODAY)).toEqual({});
   });
 
   it("rejects missing, past, invalid, far-future and duplicate dates", () => {
-    expect(stepErrors({ ...complete, date: "" }, 3, TODAY).date).toBeTruthy();
-    expect(stepErrors({ ...complete, date: "2026-12-12" }, 3, TODAY).date).toContain("verleden");
-    expect(stepErrors({ ...complete, date: "2026-02-30" }, 3, TODAY).date).toBeTruthy();
-    expect(stepErrors({ ...complete, date: "2028-01-01" }, 3, TODAY).date).toContain(
+    expect(stepErrors(model, { ...complete, date: "" }, 3, TODAY).date).toBeTruthy();
+    expect(stepErrors(model, { ...complete, date: "2026-12-12" }, 3, TODAY).date).toContain(
+      "verleden",
+    );
+    expect(stepErrors(model, { ...complete, date: "2026-02-30" }, 3, TODAY).date).toBeTruthy();
+    expect(stepErrors(model, { ...complete, date: "2028-01-01" }, 3, TODAY).date).toContain(
       "komende jaar",
     );
     expect(
-      stepErrors({ ...complete, alternativeDate: complete.date }, 3, TODAY).alternativeDate,
+      stepErrors(model, { ...complete, alternativeDate: complete.date }, 3, TODAY).alternativeDate,
     ).toContain("andere datum");
     expect(latestPreferredDate(TODAY)).toBe("2027-12-13");
   });
@@ -346,7 +358,12 @@ describe("booking wizard: preferred moment", () => {
 
 describe("booking wizard: customer details", () => {
   it("validates every required field with its own message", () => {
-    const errors = stepErrors({ ...complete, customer: { ...emptyDraft.customer } }, 4, TODAY);
+    const errors = stepErrors(
+      model,
+      { ...complete, customer: { ...emptyDraft.customer } },
+      4,
+      TODAY,
+    );
     expect(errors).toMatchObject({
       firstName: "Vul je voornaam in.",
       lastName: "Vul je familienaam in.",
@@ -379,18 +396,23 @@ describe("booking wizard: customer details", () => {
 
 describe("booking wizard: incomplete requests and stored drafts", () => {
   it("points to the first incomplete step", () => {
-    expect(firstIncompleteStep(emptyDraft, TODAY)).toBe(0);
-    expect(firstIncompleteStep({ ...complete, date: "" }, TODAY)).toBe(3);
+    expect(firstIncompleteStep(model, emptyDraft, TODAY)).toBe(0);
+    expect(firstIncompleteStep(model, { ...complete, date: "" }, TODAY)).toBe(3);
     expect(
-      firstIncompleteStep({ ...complete, customer: { ...complete.customer, email: "" } }, TODAY),
+      firstIncompleteStep(
+        model,
+        { ...complete, customer: { ...complete.customer, email: "" } },
+        TODAY,
+      ),
     ).toBe(4);
-    expect(firstIncompleteStep(complete, TODAY)).toBe(-1);
+    expect(firstIncompleteStep(model, complete, TODAY)).toBe(-1);
   });
 
   it("restores only valid values from sessionStorage", () => {
     expect(restoreDraft(null)).toEqual(emptyDraft);
     expect(restoreDraft("{not json")).toEqual(emptyDraft);
-    expect(restoreDraft(JSON.stringify(complete))).toEqual(complete);
+    const vehicleIds = vehicles.map((v) => v.id);
+    expect(restoreDraft(JSON.stringify(complete), vehicleIds)).toEqual(complete);
     const tampered = restoreDraft(
       JSON.stringify({
         location: "Maan",
@@ -399,6 +421,7 @@ describe("booking wizard: incomplete requests and stored drafts", () => {
         period: "nacht",
         garage: "ja",
       }),
+      vehicleIds,
     );
     expect(tampered).toMatchObject({
       location: "",
@@ -407,13 +430,18 @@ describe("booking wizard: incomplete requests and stored drafts", () => {
       period: "geen-voorkeur",
       garage: null,
     });
+    // Without the live list only well-formed slugs survive; step 1 then checks the catalogue.
+    expect(restoreDraft(JSON.stringify({ vehicle: "<script>" })).vehicle).toBe("");
+    expect(stepErrors(model, { ...complete, vehicle: "tank" }, 1, TODAY).vehicle).toMatch(
+      /niet meer beschikbaar/,
+    );
   });
 });
 
 describe("booking wizard: request summary", () => {
   it("summarises every part of the request, marked as preferences", () => {
     const fields = Object.fromEntries(
-      requestFields({ ...complete, alternativeDate: "2026-12-22" }),
+      requestFields(model, { ...complete, alternativeDate: "2026-12-22" }, center),
     );
     expect(fields["Locatie"]).toBe("Op locatie · Voorbeeldstraat 1, 9000 Gent");
     expect(fields["Voertuig"]).toBe("SUV / crossover");
@@ -429,7 +457,7 @@ describe("booking wizard: request summary", () => {
   });
 
   it("labels the Detailcenter with its address", () => {
-    expect(locationLabel({ ...complete, location: "Detailcenter" })).toBe(
+    expect(locationLabel({ ...complete, location: "Detailcenter" }, center)).toBe(
       "Detailcenter · Raapstraat 34, 9100 Sint-Niklaas",
     );
   });

@@ -58,6 +58,9 @@ services:
       CLERK_TELEMETRY_DISABLED: "1"
       # F4.1: where the browser reaches the API. Empty = same origin (Caddy routes /api/*). Public.
       PUBLIC_API_ORIGIN: ${AW_PUBLIC_API_ORIGIN:-}
+      # F4.7: where the web SERVER reads the public catalogue, business details and opening
+      # hours (SSR). The service name on the `internal` network, never a public address; no secret.
+      API_INTERNAL_ORIGIN: http://api:3001
     # No ports here: reachable only on the project network (and, with the ingress overlay,
     # from the existing Caddy).
     healthcheck:

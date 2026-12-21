@@ -1,4 +1,8 @@
-import { services, vehicles, type BookingLocation } from './booking';
+import type { BookingLocation } from './booking';
+import { demoBooking } from './demo-catalog';
+
+/** Admin demo only: the seeded price board, never the live catalogue. */
+const { services, vehicles } = demoBooking;
 
 export const serviceDescriptions: Record<string, string> = {
   interior: 'Dieptereiniging van het interieur, met aandacht voor bekleding en moeilijk bereikbare plekken.',

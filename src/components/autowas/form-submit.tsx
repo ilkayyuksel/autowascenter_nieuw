@@ -27,7 +27,7 @@ function newKey(): string {
 }
 
 export function useFormSubmission(form: FormName) {
-  const { apiOrigin } = useSiteAuth();
+  const { apiOrigin, sessionToken } = useSiteAuth();
   const [state, setState] = useState<SubmissionState>({ status: "idle" });
   const busy = useRef(false);
   const token = useRef<Promise<string | null> | null>(null);
@@ -54,10 +54,19 @@ export function useFormSubmission(form: FormName) {
         }
         if (!token.current) refreshToken();
         const formToken = await token.current;
-        const result = await submitPublicForm(apiOrigin, form, body, {
-          idempotencyKey: attempt.current.key,
-          formToken,
-        });
+        const key = attempt.current.key;
+        const send = (session: string | null) =>
+          submitPublicForm(apiOrigin, form, body, {
+            idempotencyKey: key,
+            formToken,
+            sessionToken: session,
+          });
+        // Signed in (F4.7): the session token links the request to the customer; a guest sends none.
+        const session = sessionToken ? await sessionToken(false) : null;
+        let result = await send(session);
+        // A cached Clerk token may just have expired: retry once with a fresh one, same key.
+        if (result.kind === "session-expired" && session && sessionToken)
+          result = await send(await sessionToken(true));
         if (result.kind === "stored" || result.kind === "key-conflict") attempt.current = null;
         if (result.kind === "stored" || result.kind === "form-check" || !formToken) refreshToken();
         setState({ status: "done", result });
@@ -66,7 +75,7 @@ export function useFormSubmission(form: FormName) {
         busy.current = false;
       }
     },
-    [apiOrigin, form, refreshToken],
+    [apiOrigin, form, refreshToken, sessionToken],
   );
 
   const reset = useCallback(() => setState({ status: "idle" }), []);

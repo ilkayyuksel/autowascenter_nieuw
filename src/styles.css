@@ -439,6 +439,11 @@ html.aw-locked { overflow: hidden; }
 .aw-handoff { border-left: 3px solid var(--aw-blue); background: var(--aw-sky); padding: 20px 22px; }
 .aw-handoff strong { font-size: 16px; }
 .aw-handoff p { margin: 6px 0 0; color: var(--aw-text); font-size: 15px; line-height: 1.6; }
+/* F4.7: live catalogue unavailable: no price is shown, only this notice with a retry. */
+.aw-unavailable { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; border-left: 3px solid var(--aw-blue); background: var(--aw-sky); padding: 22px 24px; margin: 8px 0 24px; }
+.aw-unavailable p { margin: 0; max-width: 62ch; color: var(--aw-text); font-size: 15px; line-height: 1.6; }
+.aw-unavailable--compact { padding: 16px 18px; margin: 0 0 16px; }
+.aw-unavailable--compact p { font-size: 14px; }
 .aw-handoff .aw-actions { margin-top: 16px; }
 /* F4.5: real submissions. Success only after the API stored the request; errors in the status red. */
 .aw-handoff--ok { border-left-color: var(--status-done-text); }

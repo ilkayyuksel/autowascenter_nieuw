@@ -331,7 +331,7 @@ describe("public catalogue", () => {
     assert.equal(data.onSiteMinimumCents, 15000);
     assert.equal(data.vatIncluded, true);
     assert.match(data.catalogVersion, /^\d{4}-\d{2}-\d{2}T/);
-    assert.equal(response.headers["cache-control"], "public, max-age=60");
+    assert.equal(response.headers["cache-control"], "public, max-age=30");
     const etag = String(response.headers["etag"]);
     const notModified = await app.inject({
       method: "GET",

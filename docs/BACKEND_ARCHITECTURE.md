@@ -530,3 +530,81 @@ Beslissingen:
 - De cadeaubon vraagt nu een e-mailadres (verplicht) en telefoon (optioneel), en ontvanger en
   afzender zijn verplicht: dat eiste het bestaande API-schema `giftSchema` al.
 - Details: `docs/EMAIL_CONFIGURATION.md`.
+
+## 17. Implementatie F4.7: publieke website leest de live catalogus
+
+Sinds F4.7 komen alle prijzen, diensten, voertuigcategorieën, combinatieregels, zones,
+postcoderegels, het minimum op locatie, de bedrijfsgegevens en de openingsuren van de website uit
+PostgreSQL via de publieke REST API. Er is geen tweede API en geen statische prijskopie meer in
+publieke code.
+
+| Onderdeel | Locatie |
+|---|---|
+| Publieke endpoints: `GET /catalog` (+ `zoneRules`, `revision`), nieuw `GET /business` (allowlist), `GET /opening-hours` | `backend/src/routes/public.ts`, `services/catalog.service.ts` (`fullCatalog`, `listPublicZoneRules`, `publicBusiness`) |
+| Getypeerde client: zod-schema's, time-out (3 s), foutredenen, korte cache per bron, één verzoek tegelijk per bron, fouten nooit gecachet | `src/lib/public-site.ts` (`fetchPublicResource`, `createPublicDataLoader`, `toDomainCatalog`) |
+| Serverfunctie voor SSR en navigatie (`POST`, nooit door browser of proxy gecachet) | `src/lib/site-data.ts` (`getPublicSiteData`, `serverApiOrigin`) |
+| Root-loader (`staleTime` 15 s) en context voor alle pagina's | `src/routes/__root.tsx`, `src/components/autowas/site-data.tsx` (`PublicSiteProvider`, `useBookingModel`, `useSiteInfo`, `CatalogUnavailable`) |
+| Prijs-, zone- en regelmodel uit één API-antwoord (dezelfde domeinfuncties als de backend) | `src/lib/booking.ts` (`createBookingModel`) |
+| Bedrijfsgegevens, openingsuren, links, JSON-LD | `src/lib/site-info.ts` |
+| Regiopagina's: vaste SEO-teksten, zone en bedragen live | `src/lib/regions.ts` (`regionFor`, `regionsFor`), `routes/detailing.$stad.tsx` |
+| Clerk-sessietoken bij formulieren | `components/autowas/auth.tsx` (`ClerkSiteAuth`), `form-submit.tsx`, `lib/public-api.ts` |
+| Demo-model voor admin-/portaldemo's (gemarkeerd, nooit publiek) | `src/lib/demo-catalog.ts` |
+| Tests | `backend/test/public-catalog.test.ts`; `src/test/live-catalog.test.tsx` |
+
+### 17.1 Drie paden naar de API
+
+- **Webserver (SSR en serverfunctie):** `API_INTERNAL_ORIGIN`, in Compose vast `http://api:3001`
+  op het netwerk `internal`. Geen publiek adres, geen CORS, geen geheim.
+- **Browser:** formulieren posten naar `PUBLIC_API_ORIGIN` (`""` = zelfde origin). Lokaal
+  `http://127.0.0.1:3101` via `compose.local.yaml`.
+- **Productie later:** Caddy routeert `/api/*` naar de API; de browser blijft dezelfde origin
+  gebruiken, de webcontainer het interne adres. Er staan geen productie-IP's in de code.
+- Zonder `API_INTERNAL_ORIGIN` valt de server terug op een absolute `PUBLIC_API_ORIGIN`
+  (`vite dev`); zonder beide is de catalogus “niet geconfigureerd” en tonen pagina's geen prijzen.
+- `web` heeft bewust **geen** `depends_on: api`: de website moet blijven werken als de API
+  ontbreekt.
+
+### 17.2 Cachebeleid
+
+| Laag | Catalogus (prijzen) | Bedrijf, openingsuren |
+|---|---|---|
+| API `Cache-Control` + ETag/304 | 30 s | 120 s |
+| Webserver (in-proces, per container) | 10 s | 60 s |
+| Router (`staleTime` root-loader) | 15 s | 15 s |
+
+Een adminwijziging is dus zonder redeploy binnen ongeveer een halve minuut zichtbaar. De
+`revision` (inhoudshash) laat de website het prijsmodel alleen herbouwen als de inhoud echt
+veranderde. Geen Redis, geen onbeperkte prijscache. Een mislukte call wordt nooit gecachet:
+tijdens een storing wacht een pagina met verlopen cache hooguit de time-out (3 s) en probeert
+het volgende verzoek opnieuw.
+
+### 17.3 Geen oude prijzen
+
+- Zonder catalogus is het model `null`: prijsbord, zonelijst, locatievergelijking, regioprijzen
+  en de wizard tonen `CatalogUnavailable` (duidelijke melding + “Opnieuw proberen”, dat de
+  router-loaders opnieuw uitvoert). Geen enkel bedrag, ook niet in meta-beschrijvingen.
+- De wizard bewaart het concept in `sessionStorage`; na een geslaagde nieuwe poging gaat de
+  klant verder waar hij was. Een voertuig of dienst die intussen verdween, wordt bij stap 2 en 3
+  als fout gemeld; `PRICE_CHANGED` werkt ongewijzigd.
+- Contactgegevens en openingsuren zijn geen prijzen: bij een storing gebruikt de website de
+  gepubliceerde waarden uit `src/lib/site.ts` (vlag `live` in `SiteInfo`), zodat een bezoeker
+  altijd kan bellen of de weg vindt.
+
+### 17.4 Clerk bij boeken
+
+Een aangemelde gebruiker stuurt zijn Clerk-sessietoken (`Authorization: Bearer`) mee met de
+publieke formulieren; de API koppelt de aanvraag dan aan de klant (bestaand gedrag van de
+auth-plugin). Bij `401` volgt één nieuwe poging met een vers token en dezelfde
+Idempotency-Key; daarna meldt het formulier dat de sessie verlopen is. Gasten sturen geen token
+en kunnen gewoon blijven aanvragen.
+
+### 17.5 Bewust statisch gebleven
+
+| Gegeven | Waarom | Later |
+|---|---|---|
+| Carwashformules en -prijzen (`src/lib/autowas.ts`) | Niet in de database (ontwerpbeslissing B10: carwash blijft walk-in, geen reservatie) | Eigen tabel + admin in een latere fase |
+| Bedrijfsnaam, tagline, Instagram, navigatie | Niet in `business_settings` | F4.10 bedrijfsprofiel |
+| SEO-teksten van de 22 regio's | Redactionele inhoud; bedragen erin zijn plaatshouders die live worden ingevuld | — |
+| Afbeeldingen | `public/media/` | F4.11 media |
+| Adres in e-mailsjablonen van de backend | Gebruikt nog de gepubliceerde waarden uit `src/lib/site.ts` | F4.10 |
+| Admin- en klantportaaldemo's | Ephemere demo-state op het seed-prijsbord (`demo-catalog.ts`), zichtbaar gemarkeerd | F4.8 / F4.9 |

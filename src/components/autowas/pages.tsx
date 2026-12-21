@@ -1,13 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Check, MapPin } from "lucide-react";
 import { carwashIncluded, media } from "@/lib/autowas";
-import { links } from "@/lib/site";
+import { euros } from "@/lib/booking";
+import { useBookingModel, useSiteInfo } from "./site-data";
 import { CarwashPriceTable, CarwashTerms, FormulaCards } from "./formulas";
 import { CtaBand, SectionHeading, Visit } from "./layout";
 import { Booking } from "./booking";
 import { RegionLinks } from "./regions";
 import { PageIntro } from "./page-intro";
-import { DetailPriceBoard, LocationComparison, ZoneList, detailSections } from "./detail-prices";
+import { DetailPriceBoard, LocationComparison, ZoneList, detailSectionsFor } from "./detail-prices";
 
 function Facts({ items }: { items: readonly string[] }) {
   return (
@@ -25,12 +26,13 @@ function Facts({ items }: { items: readonly string[] }) {
 }
 
 export function Carwash() {
+  const { links, business } = useSiteInfo();
   return (
     <>
       <PageIntro
         label="Carwash · zonder afspraak"
         title="Even binnen. Helemaal proper."
-        text="Een zorgvuldige handwas met wax, wanneer het jou past. Kom gewoon langs aan de Raapstraat 34 in Sint-Niklaas, elke dag van de week."
+        text={`Een zorgvuldige handwas met wax, wanneer het jou past. Kom gewoon langs aan de ${business.street} in ${business.city}, elke dag van de week.`}
         image={media.wash}
         imageAlt="Sfeerbeeld van een handwas met schuim op een donkere wagen"
         crumbs={[{ label: "Carwash" }]}
@@ -116,6 +118,8 @@ export function Carwash() {
 }
 
 export function Detailing() {
+  const model = useBookingModel();
+  const sections = model ? detailSectionsFor(model) : [];
   return (
     <>
       <PageIntro
@@ -135,7 +139,7 @@ export function Detailing() {
       </PageIntro>
       <nav className="aw-strip aw-strip--nav" aria-label="Behandelingen">
         <ul className="aw-container">
-          {detailSections.map((s) => (
+          {sections.map((s) => (
             <li key={s.id}>
               <a href={`#${s.id}`}>{s.title}</a>
             </li>
@@ -210,8 +214,9 @@ export function Detailing() {
             </h2>
             <ul className="aw-checklist">
               <li>
-                <Check size={16} aria-hidden="true" /> Minimum €150 aan behandelingen, exclusief
-                verplaatsing
+                <Check size={16} aria-hidden="true" />{" "}
+                {model ? `Minimum ${euros(model.ON_LOCATION_MINIMUM)}` : "Een minimumbedrag"} aan
+                behandelingen, exclusief verplaatsing
               </li>
               <li>
                 <Check size={16} aria-hidden="true" /> Extra behandelingen alleen samen met een

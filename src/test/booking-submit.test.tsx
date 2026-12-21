@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Booking } from "@/components/autowas/booking";
+import { WithSite } from "./site-fixtures";
 
 /** F4.5: sending the detailing wizard to POST /api/v1/booking-requests. */
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -20,7 +21,13 @@ function futureDate(days: number) {
 }
 
 async function completeRequest() {
-  const rootRoute = createRootRoute({ component: () => <Booking /> });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <WithSite>
+        <Booking />
+      </WithSite>
+    ),
+  });
   const router = createRouter({
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ["/"] }),

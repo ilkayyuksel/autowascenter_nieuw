@@ -15,19 +15,11 @@ import {
   Truck,
 } from "lucide-react";
 import {
-  allowedSelection,
   euros,
   linePrice,
-  ON_LOCATION_MINIMUM,
-  priceFor,
-  selectionBlock,
-  toggleService,
   totalDuration,
-  vehicleHints,
-  vehicles,
-  zones,
+  type BookingModel,
   type BookingQuote,
-  type VehicleId,
 } from "@/lib/booking";
 import {
   bookingSteps,
@@ -51,7 +43,6 @@ import {
   type StepField,
 } from "@/lib/booking-request";
 import { normalizedPostcode, type BookingCustomer } from "@/lib/demo-validation";
-import { business } from "@/lib/site";
 import {
   bookingPayload,
   expectedTotalCents,
@@ -59,12 +50,14 @@ import {
   type SubmitResult,
 } from "@/lib/public-api";
 import { useFormSubmission } from "./form-submit";
-import { detailSections } from "./detail-prices";
+import { detailSectionsFor } from "./detail-prices";
+import { CatalogUnavailable, useBookingModel, useSiteInfo } from "./site-data";
 
 /** Kept in sessionStorage only, so a later sign-in redirect (Clerk) does not lose the request. */
 const DRAFT_KEY = "autowas-booking-request";
 
-const vehicleIcons: Record<VehicleId, typeof Car> = {
+/** Icons for the seeded vehicle categories; a category the owner adds later gets the car icon. */
+const vehicleIcons: Partial<Record<string, typeof Car>> = {
   compact: Car,
   suv: Car,
   large: Truck,
@@ -133,8 +126,16 @@ function errorProps(errors: StepErrors, field: StepField) {
     : {};
 }
 
-function PriceSummary({ draft, quote }: { draft: BookingDraft; quote: BookingQuote | null }) {
-  const vehicle = vehicles.find((v) => v.id === draft.vehicle);
+function PriceSummary({
+  model,
+  draft,
+  quote,
+}: {
+  model: BookingModel;
+  draft: BookingDraft;
+  quote: BookingQuote | null;
+}) {
+  const vehicle = model.vehicles.find((v) => v.id === draft.vehicle);
   return (
     <div className="aw-bk-summary__inner">
       <span className="aw-label">Jouw prijsindicatie</span>
@@ -184,7 +185,7 @@ function PriceSummary({ draft, quote }: { draft: BookingDraft; quote: BookingQuo
       {draft.location === "Op locatie" && quote?.minimum.met === false && (
         <p className="aw-bk-note aw-bk-note--warn">
           Nog {euros(quote.minimum.shortfall)} aan behandelingen nodig voor het minimum van{" "}
-          {euros(ON_LOCATION_MINIMUM)}. De verplaatsing telt niet mee.
+          {euros(model.ON_LOCATION_MINIMUM)}. De verplaatsing telt niet mee.
         </p>
       )}
       {quote?.kind === "from" && (
@@ -203,7 +204,38 @@ function PriceSummary({ draft, quote }: { draft: BookingDraft; quote: BookingQuo
   );
 }
 
-export function Booking({ customer }: { customer?: Partial<BookingCustomer> | undefined } = {}) {
+type BookingProps = { customer?: Partial<BookingCustomer> | undefined };
+
+/**
+ * The detailing request wizard (F4.7: vehicles, services, prices, zones and combination rules come
+ * from the live API catalogue). Without a catalogue no price is shown at all; the draft stays in
+ * sessionStorage, so a retry continues where the customer was.
+ */
+export function Booking(props: BookingProps = {}) {
+  const model = useBookingModel();
+  if (!model)
+    return (
+      <section className="aw-section aw-section--tint aw-bk" id="boeken" aria-labelledby="bk-title">
+        <div className="aw-container">
+          <header className="aw-bk-head">
+            <div>
+              <span className="aw-label">Exclusieve detailing · Afspraak aanvragen</span>
+              <h2 className="aw-h2" id="bk-title">
+                Stel je behandeling samen.
+              </h2>
+            </div>
+          </header>
+          <CatalogUnavailable>
+            Je aanvraag kan je even niet samenstellen. Wat je al invulde, blijft bewaard.
+          </CatalogUnavailable>
+        </div>
+      </section>
+    );
+  return <BookingWizard model={model} customer={props.customer} />;
+}
+
+function BookingWizard({ model, customer }: BookingProps & { model: BookingModel }) {
+  const { business } = useSiteInfo();
   const [draft, setDraft] = useState<BookingDraft>(emptyDraft);
   const [step, setStep] = useState(0);
   const [furthest, setFurthest] = useState(0);
@@ -226,7 +258,10 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
       stored = null;
     }
     const now = dateKey(new Date());
-    const draftFromStorage = restoreDraft(stored);
+    const draftFromStorage = restoreDraft(
+      stored,
+      model.vehicles.map((v) => v.id),
+    );
     const next = {
       ...draftFromStorage,
       customer: prefillCustomer(draftFromStorage.customer, customer),
@@ -234,7 +269,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
     setToday(now);
     setDraft(next);
     if (stored) {
-      const open = firstIncompleteStep(next, now);
+      const open = firstIncompleteStep(model, next, now);
       const resume = open === -1 ? LAST_STEP : open;
       setStep(resume);
       setFurthest(resume);
@@ -253,8 +288,9 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
     }
   }, [draft]);
 
-  const quote = quoteForDraft(draft);
-  const errors = stepErrors(draft, step, today);
+  const quote = quoteForDraft(model, draft);
+  const errors = stepErrors(model, draft, step, today);
+  const sections = detailSectionsFor({ ...model, services: model.bookableServices });
   const visibleErrors = showErrors ? errors : {};
   const current = bookingSteps[step] ?? bookingSteps[0];
 
@@ -265,7 +301,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
     setDraft((previous) => {
       const next = { ...previous, ...patch };
       if (next.location)
-        next.serviceIds = allowedSelection(next.serviceIds, next.location, next.garage);
+        next.serviceIds = model.allowedSelection(next.serviceIds, next.location, next.garage);
       return next;
     });
   }
@@ -298,7 +334,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
 
   async function send() {
     if (submitting) return;
-    const open = firstIncompleteStep(draft, today);
+    const open = firstIncompleteStep(model, draft, today);
     if (open !== -1) {
       go(open);
       setShowErrors(true);
@@ -327,7 +363,14 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
     go(0);
   }
 
-  const zone = zones.find((z) => z.id === zoneFor(draft));
+  const zone = model.zones.find((z) => z.id === zoneFor(model, draft));
+  /** A vehicle category for which no service has a listed price: everything is on request. */
+  const onRequestOnly = (vehicle: string) =>
+    model.bookableServices.every(
+      (service) =>
+        model.priceFor(service, vehicle, "Detailcenter") === null &&
+        model.priceFor(service, vehicle, "Op locatie") === null,
+    );
   const municipality = municipalityFor(draft.postcode);
   const duration =
     draft.vehicle && draft.location
@@ -412,8 +455,8 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                     title="Bij jou op locatie"
                     meta="Toeslag per zone"
                   >
-                    Thuis of op het werk. Minimum {euros(ON_LOCATION_MINIMUM)} aan behandelingen,
-                    exclusief verplaatsing.
+                    Thuis of op het werk. Minimum {euros(model.ON_LOCATION_MINIMUM)} aan
+                    behandelingen, exclusief verplaatsing.
                   </Choice>
                 </div>
                 <FieldError errors={visibleErrors} field="location" />
@@ -489,7 +532,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                         </p>
                       )}
                       <ul aria-label="Verplaatsingszones">
-                        {zones.map((z) => (
+                        {model.zones.map((z) => (
                           <li key={z.id} className={zone?.id === z.id ? "is-active" : undefined}>
                             <span>{z.name}</span>
                             <strong>{z.fee === 0 ? "€ 0" : `+ ${euros(z.fee)}`}</strong>
@@ -505,8 +548,8 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
             {step === 1 && (
               <div className="aw-bk-step">
                 <div className="aw-bk-grid aw-bk-grid--2" role="group" aria-label="Voertuig">
-                  {vehicles.map((vehicle, index) => {
-                    const Icon = vehicleIcons[vehicle.id];
+                  {model.vehicles.map((vehicle, index) => {
+                    const Icon = vehicleIcons[vehicle.id] ?? Car;
                     return (
                       <Choice
                         key={vehicle.id}
@@ -515,9 +558,9 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                         onSelect={() => update({ vehicle: vehicle.id })}
                         icon={<Icon size={26} />}
                         title={vehicle.name}
-                        meta={vehicle.id === "camper" ? "Op aanvraag" : undefined}
+                        meta={onRequestOnly(vehicle.id) ? "Op aanvraag" : undefined}
                       >
-                        {vehicleHints[vehicle.id]}
+                        {model.vehicleHints[vehicle.id]}
                       </Choice>
                     );
                   })}
@@ -538,8 +581,8 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                   <FieldError errors={visibleErrors} field="vehicleModel" />
                 </label>
                 <p className="aw-bk-note">
-                  Alleen de interieurreiniging hangt af van de categorie. Twijfel je? Kies de
-                  categorie die het best past; we stemmen af bij de bevestiging.
+                  Sommige prijzen hangen af van de categorie. Twijfel je? Kies de categorie die het
+                  best past; we stemmen af bij de bevestiging.
                 </p>
               </div>
             )}
@@ -552,12 +595,13 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                   maximaal één polijstbehandeling, met of zonder coating; een nieuwe keuze vervangt
                   de vorige.
                 </p>
-                {detailSections.map((section) => {
-                  const coatingOnSite = section.id === "coating" && draft.location === "Op locatie";
+                {sections.map((section) => {
+                  const coatingOnSite =
+                    draft.location === "Op locatie" && section.items.some((s) => s.coating);
                   return (
                     <fieldset className="aw-bk-group" key={section.id}>
                       <legend>{section.title}</legend>
-                      {section.id === "extra" && draft.location === "Op locatie" && (
+                      {section.items.every(model.isExtra) && draft.location === "Op locatie" && (
                         <p className="aw-bk-group__hint">
                           Op locatie alleen samen met een andere exclusieve behandeling.
                         </p>
@@ -601,7 +645,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                       <div className="aw-bk-grid aw-bk-grid--2">
                         {section.items.map((service) => {
                           const block = draft.location
-                            ? selectionBlock(
+                            ? model.selectionBlock(
                                 service,
                                 draft.serviceIds,
                                 draft.location,
@@ -611,7 +655,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                           const selected = draft.serviceIds.includes(service.id);
                           const price =
                             draft.vehicle && draft.location
-                              ? priceFor(service, draft.vehicle, draft.location)
+                              ? model.priceFor(service, draft.vehicle, draft.location)
                               : null;
                           return (
                             <Choice
@@ -619,10 +663,25 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                               selected={selected}
                               disabled={!selected && block !== null}
                               onSelect={() =>
-                                update({ serviceIds: toggleService(draft.serviceIds, service.id) })
+                                update({
+                                  serviceIds: model.toggleService(draft.serviceIds, service.id),
+                                })
                               }
                               title={service.name}
-                              meta={linePrice({ service, price })}
+                              meta={linePrice({
+                                service: {
+                                  ...service,
+                                  from:
+                                    draft.vehicle && draft.location
+                                      ? model.priceKindFor(
+                                          service,
+                                          draft.vehicle,
+                                          draft.location,
+                                        ) === "from"
+                                      : service.from,
+                                },
+                                price,
+                              })}
                             >
                               {!selected && block ? block : undefined}
                             </Choice>
@@ -798,11 +857,11 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
               <div className="aw-bk-step">
                 <dl className="aw-bk-review">
                   {[
-                    { label: "Locatie", value: locationLabel(draft), to: 0 },
+                    { label: "Locatie", value: locationLabel(draft, business), to: 0 },
                     {
                       label: "Voertuig",
                       value: [
-                        vehicles.find((v) => v.id === draft.vehicle)?.name,
+                        model.vehicles.find((v) => v.id === draft.vehicle)?.name,
                         draft.vehicleModel.trim(),
                       ]
                         .filter(Boolean)
@@ -813,7 +872,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                       label: "Behandelingen",
                       value:
                         quote?.lines
-                          .filter((l) => l.service.category !== "Extra behandelingen")
+                          .filter((l) => !model.isExtra(l.service))
                           .map((l) => l.service.name)
                           .join(", ") || "—",
                       to: 2,
@@ -822,7 +881,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                       label: "Extra behandelingen",
                       value:
                         quote?.lines
-                          .filter((l) => l.service.category === "Extra behandelingen")
+                          .filter((l) => model.isExtra(l.service))
                           .map((l) => l.service.name)
                           .join(", ") || "Geen",
                       to: 2,
@@ -847,7 +906,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
                       value: `${draft.customer.firstName} ${draft.customer.lastName} · ${draft.customer.email} · ${draft.customer.phone}`,
                       to: 4,
                     },
-                    { label: "Verplaatsing", value: travelLabel(draft, quote), to: 0 },
+                    { label: "Verplaatsing", value: travelLabel(model, draft, quote), to: 0 },
                   ].map((row) => (
                     <div key={row.label}>
                       <dt>{row.label}</dt>
@@ -940,7 +999,7 @@ export function Booking({ customer }: { customer?: Partial<BookingCustomer> | un
           </div>
 
           <aside className="aw-bk-summary" aria-label="Prijsindicatie">
-            <PriceSummary draft={draft} quote={quote} />
+            <PriceSummary model={model} draft={draft} quote={quote} />
           </aside>
         </div>
       </div>
