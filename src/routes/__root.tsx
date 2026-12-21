@@ -23,7 +23,9 @@ function NotFoundComponent() {
       <div className="aw-container">
         <span className="aw-label">Fout 404</span>
         <h1 className="aw-h1">Deze pagina bestaat niet.</h1>
-        <p className="aw-lead">De pagina is verplaatst of het adres is niet juist. Hiermee kom je wel verder:</p>
+        <p className="aw-lead">
+          De pagina is verplaatst of het adres is niet juist. Hiermee kom je wel verder:
+        </p>
         <div className="aw-actions">
           <Link to="/" className="aw-btn aw-btn--primary">
             Naar de homepagina
@@ -85,13 +87,19 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { name: "theme-color", content: "#0b1a33" },
       { title: "Autowascenter — Premium carwash & detailing in Sint-Niklaas" },
-      { name: "description", content: "Carwash zonder afspraak en exclusieve detailing op afspraak in Sint-Niklaas." },
+      {
+        name: "description",
+        content: "Carwash zonder afspraak en exclusieve detailing op afspraak in Sint-Niklaas.",
+      },
       { name: "author", content: "Autowascenter" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap",
+      },
       {
         rel: "stylesheet",
         href: appCss,
@@ -99,7 +107,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
   }),
-  // Clerk's publishable key, read once on the server at runtime (src/lib/clerk-config.ts).
+  // Clerk's publishable key and the API origin, read once on the server at runtime
+  // (src/lib/clerk-config.ts). Both are public values.
   loader: () => getClerkPublicConfig(),
   staleTime: Infinity,
   shellComponent: RootShell,
@@ -124,14 +133,18 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const { publishableKey } = Route.useLoaderData();
-  const adminLayout = useRouterState({select:s=>s.location.pathname === "/admin"});
+  const { publishableKey, apiOrigin } = Route.useLoaderData();
+  const adminLayout = useRouterState({ select: (s) => s.location.pathname === "/admin" });
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider publishableKey={publishableKey}>
+      <AuthProvider publishableKey={publishableKey} apiOrigin={apiOrigin}>
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        {!adminLayout && <Header />}<main id="main"><Outlet /></main>{!adminLayout && <Footer />}
+        {!adminLayout && <Header />}
+        <main id="main">
+          <Outlet />
+        </main>
+        {!adminLayout && <Footer />}
       </AuthProvider>
     </QueryClientProvider>
   );

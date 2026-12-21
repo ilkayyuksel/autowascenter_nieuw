@@ -9,11 +9,19 @@ import {
   UserButton,
   useUser,
 } from "@clerk/tanstack-react-start";
-import { Link } from "@tanstack/react-router";
-import { createContext, useContext, type ReactNode } from "react";
-import { LogIn } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { LogIn, ShieldCheck } from "lucide-react";
 
+import {
+  AdminAccessProvider,
+  AdminSignOutButton,
+  SiteAuthProvider,
+  useAdminAccess,
+  useSiteAuth,
+} from "@/components/autowas/admin-access";
 import { PageIntro } from "@/components/autowas/page-intro";
+import { roleLabel, signInDestination, signInHref } from "@/lib/admin-access";
 
 /**
  * Clerk in the website (F3.1): ClerkProvider only, without Clerk's global server middleware, so
@@ -21,8 +29,7 @@ import { PageIntro } from "@/components/autowas/page-intro";
  * browser only. Showing or hiding UI here is never authorisation: the API checks every token and
  * every role itself.
  */
-const AuthEnabled = createContext(false);
-const useAuthEnabled = () => useContext(AuthEnabled);
+const useAuthEnabled = () => useSiteAuth().enabled;
 
 const appearance = {
   variables: {
@@ -35,12 +42,16 @@ const appearance = {
 
 export function AuthProvider({
   publishableKey,
+  apiOrigin = "",
   children,
 }: {
   publishableKey: string | null;
+  apiOrigin?: string;
   children: ReactNode;
 }) {
-  if (!publishableKey) return <AuthEnabled.Provider value={false}>{children}</AuthEnabled.Provider>;
+  if (!publishableKey) {
+    return <SiteAuthProvider value={{ enabled: false, apiOrigin }}>{children}</SiteAuthProvider>;
+  }
   return (
     <ClerkProvider
       publishableKey={publishableKey}
@@ -52,7 +63,9 @@ export function AuthProvider({
       telemetry={{ disabled: true }}
       appearance={appearance}
     >
-      <AuthEnabled.Provider value={true}>{children}</AuthEnabled.Provider>
+      <SiteAuthProvider value={{ enabled: true, apiOrigin }}>
+        <AdminAccessProvider apiOrigin={apiOrigin}>{children}</AdminAccessProvider>
+      </SiteAuthProvider>
     </ClerkProvider>
   );
 }
@@ -68,9 +81,29 @@ export function AccountMenu() {
         </Link>
       </Show>
       <Show when="signed-in">
+        <AdminLink compact />
         <UserButton />
       </Show>
     </div>
+  );
+}
+
+/**
+ * "Beheer" with the role, only after the API confirmed active owner or staff rights. Customers
+ * never see it. Showing it is a convenience: /admin and the API check access again.
+ */
+function AdminLink({ compact = false }: { compact?: boolean }) {
+  const state = useAdminAccess();
+  if (state.phase !== "checked" || state.access.status !== "granted") return null;
+  return (
+    <Link
+      to="/admin"
+      className={`aw-btn aw-btn--outline aw-admin-link${compact ? " aw-btn--sm" : ""}`}
+      data-testid="admin-link"
+    >
+      <ShieldCheck size={16} aria-hidden="true" /> Beheer
+      <span className="aw-admin-link__role">{roleLabel(state.access.session.role)}</span>
+    </Link>
   );
 }
 
@@ -89,6 +122,7 @@ export function MobileAccountMenu() {
       </Show>
       <Show when="signed-in">
         <SignedInStatus />
+        <AdminLink />
         <SignOutButton>
           <button type="button" className="aw-btn aw-btn--outline">
             Afmelden
@@ -106,9 +140,19 @@ function SignedInStatus() {
 }
 
 /** /sign-in and /sign-up: Clerk's own forms inside the site layout. */
-export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
+export function AuthPage({
+  mode,
+  returnPath = null,
+}: {
+  mode: "sign-in" | "sign-up";
+  /** Already checked with safeReturnPath() by the route. */
+  returnPath?: string | null;
+}) {
   const enabled = useAuthEnabled();
   const signIn = mode === "sign-in";
+  // Kept from the first render: Clerk's sub-steps (/sign-in/factor-one, …) drop the query string.
+  const [continueUrl] = useState(() => signInHref(returnPath));
+  const [frozenReturn] = useState(returnPath);
   return (
     <>
       <PageIntro
@@ -134,16 +178,85 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
                 </p>
               </ClerkLoading>
               <ClerkLoaded>
-                {signIn ? (
-                  <SignIn path="/sign-in" routing="path" signUpUrl="/sign-up" />
-                ) : (
-                  <SignUp path="/sign-up" routing="path" signInUrl="/sign-in" />
-                )}
+                <Show when="signed-out">
+                  {/* Every completed sign-in or sign-up comes back here for the admin check. */}
+                  {signIn ? (
+                    <SignIn
+                      path="/sign-in"
+                      routing="path"
+                      signUpUrl="/sign-up"
+                      forceRedirectUrl={continueUrl}
+                      signUpForceRedirectUrl={continueUrl}
+                    />
+                  ) : (
+                    <SignUp
+                      path="/sign-up"
+                      routing="path"
+                      signInUrl="/sign-in"
+                      forceRedirectUrl={continueUrl}
+                      signInForceRedirectUrl={continueUrl}
+                    />
+                  )}
+                </Show>
+                <Show when="signed-in">
+                  <PostSignIn returnPath={frozenReturn} />
+                </Show>
               </ClerkLoaded>
             </>
           )}
         </div>
       </section>
     </>
+  );
+}
+
+/**
+ * After sign-in: ask the API, then go to /admin for active owner or staff, else to /account (or a
+ * safe non-admin return path). A refused token or an unreachable API stays here with a message:
+ * no automatic redirect, so no loop between /sign-in and /admin.
+ */
+export function PostSignIn({ returnPath }: { returnPath: string | null }) {
+  const state = useAdminAccess();
+  const navigate = useNavigate();
+  const target = state.phase === "checked" ? signInDestination(state.access, returnPath) : null;
+
+  useEffect(() => {
+    if (target) void navigate({ href: target, replace: true });
+  }, [target, navigate]);
+
+  if (state.phase === "checked" && state.access.status === "unauthenticated") {
+    return (
+      <div className="aw-auth__notice" role="alert">
+        <p>Je aanmelding kon niet bevestigd worden. Meld je af en probeer opnieuw.</p>
+        <AdminSignOutButton className="aw-btn aw-btn--primary" redirectUrl={signInHref(returnPath)}>
+          Afmelden en opnieuw proberen
+        </AdminSignOutButton>
+      </div>
+    );
+  }
+  if (state.phase === "checked" && state.access.status === "unavailable") {
+    return (
+      <div className="aw-auth__notice" role="alert">
+        <p>Je bent aangemeld, maar de server is tijdelijk niet bereikbaar.</p>
+        <div className="aw-actions">
+          <button
+            type="button"
+            className="aw-btn aw-btn--primary"
+            onClick={state.recheck}
+            disabled={state.checking}
+          >
+            Opnieuw proberen
+          </button>
+          <Link to="/" className="aw-btn aw-btn--outline">
+            Naar de homepagina
+          </Link>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <p className="aw-auth__notice" role="status">
+      Je bent aangemeld. Je wordt doorgestuurd…
+    </p>
   );
 }

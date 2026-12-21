@@ -696,3 +696,12 @@ nav.aw-quickbar { display: none; }
 .aw-auth { display: flex; justify-content: center; min-height: 420px; }
 .aw-auth__notice { max-width: 560px; margin: 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius-lg, 5px); background: var(--secondary); color: var(--foreground); }
 @media (max-width: 1040px) { .aw-header__actions > .aw-account { display: none; } }
+/* F4.1: admin link (only after the API confirmed owner/staff), admin gate and sign-out. */
+.aw-admin-link__role { padding: 2px 7px; border-radius: 3px; background: var(--aw-navy); color: var(--aw-on-dark); font-size: .72rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.aw-auth__notice > p { margin: 0 0 14px; }
+.aw-auth__notice > p:last-child { margin-bottom: 0; }
+.admin-gate { min-height: 100vh; display: flex; align-items: center; background: var(--secondary); }
+.admin-signout { display: block; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
+.admin-signout:hover { color: var(--on-dark); }
+.admin-popover__signout { display: block; margin-top: 14px; min-height: 36px; padding: 8px 14px; font-size: 11px; }
+.admin-popover a { display: block; margin-top: 8px; }

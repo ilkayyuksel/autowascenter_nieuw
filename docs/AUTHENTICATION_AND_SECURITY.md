@@ -405,7 +405,8 @@ staffbeheer leest de rol van de handelende owner opnieuw uit de databank.
   en zonder sleutel: alle routes 200, een onbekende stad 404.
 - Prijs van deze keuze: de server kent de aanmeldstatus niet; de knoppen verschijnen pas in de
   browser.
-- `/account` en `/admin` blijven demo's tot F4. UI tonen of verbergen is nooit autorisatie.
+- `/account` blijft een demo tot F4. `/admin` is sinds F4.1 beveiligd (§18). UI tonen of
+  verbergen is nooit autorisatie.
 
 ### 10.5 Rollen en rechten
 
@@ -681,3 +682,42 @@ Elk van deze kan later een apart `…:read`-recht voor staff krijgen. Dat is é�
   met de website meegeleverd wordt. Er is **geen uploadendpoint en geen object storage**; dat
   vraagt een aparte keuze van opslag en scanning. Een klantresultaat (`kind = result`) vraagt
   `resultConsent = true` (API en databank).
+
+## 18. Beveiligde adminomgeving in de website (F4.1)
+
+Twee lagen. De API blijft de autoriteit (§17); de website opent de beheeromgeving pas nadat de
+API de sessie bevestigd heeft.
+
+| Onderdeel | Plaats |
+|---|---|
+| Pure regels: sessie-antwoord lezen, veilige return-URL, bestemming na login, secties per recht | `src/lib/admin-access.ts` |
+| Eén query naar `GET /api/v1/admin/session` (Bearer-token van Clerk), `AdminGuard`, afmelden | `src/components/autowas/admin-access.tsx` |
+| Doorsturen na login (`PostSignIn`), link "Beheer · Owner/Staff" in header en mobiel menu | `src/components/autowas/auth.tsx` |
+| API-origin voor de browser (`PUBLIC_API_ORIGIN`, leeg = zelfde origin via Caddy) | `src/lib/clerk-config.ts` |
+
+- **Routes.** Het adminpaneel is één route, `/admin`; de secties zijn `?tab=…` (dashboard,
+  agenda, reservaties, diensten, prijzen, zones, blokkades, galerij, promoties, aanvragen,
+  instellingen). Ze gaan allemaal door dezelfde `AdminGuard`. `/admin/<iets>` bestaat niet en geeft
+  404, nooit het paneel.
+- **Toegang.** Alleen een 200 met rol `owner` of `staff` opent het paneel. 401 → "meld je
+  opnieuw aan" (eerst één nieuwe poging met een vers token), 403 → "Je hebt geen toegang tot deze
+  pagina.", netwerkfout, time-out (8 s), 5xx of een onverwacht antwoord → gesloten met "Opnieuw
+  proberen". Geen rol uit Clerk-metadata, frontendstate of request.
+- **Secties.** Een sectie verschijnt alleen als de sessie alle rechten heeft die de API ervoor
+  vraagt (`adminTabPermissions`); staff ziet dashboard, agenda, reservaties, blokkades en
+  aanvragen. Een owner-sectie via URL geeft staff een weigering in plaats van de inhoud.
+- **Gast.** `/admin` stuurt (met `replace`) naar `/sign-in?redirect=/admin…`. De server rendert voor
+  `/admin` alleen de laadstatus: Clerk-status bestaat enkel in de browser, dus de HTML bevat geen
+  admingegevens.
+- **Na login.** `SignIn` en `SignUp` keren via `forceRedirectUrl` terug naar `/sign-in`, waar de
+  API gevraagd wordt: owner/staff → return-URL of `/admin`; anderen → `/account` (of een veilige
+  niet-admin return-URL), nooit `/admin`. Bij 401 of een onbereikbare API blijft de gebruiker op
+  `/sign-in` met een melding: geen lus.
+- **Return-URL.** Alleen `/`, `/account` en `/admin` (met query) zijn toegestaan; absolute,
+  protocol-relatieve, backslash- en controletekens-URL's en `/sign-in` worden geweigerd.
+- **Sessies.** Het antwoord hangt aan Clerk-user en -sessie, wordt bij afmelden gewist, bij focus
+  en netwerkherstel opnieuw gevraagd, en elke minuut zolang het toegang geeft. Een mislukte
+  hercontrole vervangt een eerdere toegang (fail closed); een rolwijziging of deactivering geldt
+  bij de volgende controle.
+- **Nog demo.** De inhoud van het paneel (klanten, afspraken, omzet, prijsaanpassingen) is nog
+  fictief en wordt zo gelabeld; het koppelen aan de admin-API is een volgende fase.

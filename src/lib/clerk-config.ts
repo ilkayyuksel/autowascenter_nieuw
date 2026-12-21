@@ -13,12 +13,39 @@ export function validPublishableKey(value: string | undefined | null): string | 
   return publishableKey.test(trimmed) ? trimmed : null;
 }
 
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Where the browser reaches the API (F4.1). "" = the same origin, as in production where Caddy
+ * routes /api/* to the API. A local stack sets e.g. http://127.0.0.1:3101. Only a bare origin is
+ * accepted: https, or http on a loopback host; anything else falls back to the same origin.
+ */
+export function validApiOrigin(value: string | undefined | null): string {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) return "";
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return "";
+  }
+  const secure = url.protocol === "https:";
+  const loopback = url.protocol === "http:" && loopbackHosts.has(url.hostname);
+  if (!secure && !loopback) return "";
+  if (url.username || url.password || url.search || url.hash) return "";
+  if (url.pathname !== "/" || !/^https?:\/\/[^/]+\/?$/.test(trimmed)) return "";
+  return url.origin;
+}
+
 export const getClerkPublicConfig = createServerFn({ method: "GET" }).handler(async () => {
   const env = typeof process === "undefined" ? undefined : process.env;
   return {
     publishableKey: validPublishableKey(
       // Self-hosted: runtime variable. Lovable preview: the Vite variable of the build.
       env?.["CLERK_PUBLISHABLE_KEY"] ?? import.meta.env["VITE_CLERK_PUBLISHABLE_KEY"],
+    ),
+    apiOrigin: validApiOrigin(
+      env?.["PUBLIC_API_ORIGIN"] ?? import.meta.env["VITE_PUBLIC_API_ORIGIN"],
     ),
   };
 });

@@ -56,6 +56,8 @@ services:
       # F3.1: only Clerk's PUBLIC key, read at runtime (never a build argument). No secret here.
       CLERK_PUBLISHABLE_KEY: ${AW_CLERK_PUBLISHABLE_KEY:-}
       CLERK_TELEMETRY_DISABLED: "1"
+      # F4.1: where the browser reaches the API. Empty = same origin (Caddy routes /api/*). Public.
+      PUBLIC_API_ORIGIN: ${AW_PUBLIC_API_ORIGIN:-}
     # No ports here: reachable only on the project network (and, with the ingress overlay,
     # from the existing Caddy).
     healthcheck:

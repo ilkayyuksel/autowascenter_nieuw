@@ -3,7 +3,7 @@
 #   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up -d --build
 #   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml run --rm migrate
 #   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml run --rm migrate node src/scripts/seed.ts
-#   open http://127.0.0.1:3100                      (website)
+#   open http://localhost:3100                      (website; the origin Clerk sign-in expects)
 #   curl http://127.0.0.1:3101/health/ready          (API)
 #   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml down
 #
@@ -17,10 +17,16 @@ services:
   web:
     ports:
       - "127.0.0.1:3100:3000"
+    environment:
+      # No Caddy locally: the browser calls the API port directly (CORS allows the site origin).
+      PUBLIC_API_ORIGIN: http://127.0.0.1:3101
   api:
     ports:
       - "127.0.0.1:3101:3001"
     environment:
+      # Clerk Development sessions carry an http://localhost origin in azp; env.ts accepts http://
+      # authorized parties outside production only. compose.yaml (and so the VPS) keeps production.
+      NODE_ENV: development
       # The local website origin may call the API directly from the browser.
       CORS_ORIGIN: http://127.0.0.1:3100,http://localhost:3100
   postgres:
