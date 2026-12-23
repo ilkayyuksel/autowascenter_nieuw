@@ -115,19 +115,27 @@ opruimtaak verwijdert die. Beide foutpaden zijn getest.
 ## 6. Publieke levering
 
 - `GET /api/v1/gallery`: alleen `published` items, in volgorde, met `src`, `srcset` (480/1280/2048 w),
-  breedte en hoogte. `Cache-Control: public, max-age=60` plus ETag.
+  breedte en hoogte. `Cache-Control: public, no-cache` plus ETag (F4.14): elke lezer vraagt de API
+  opnieuw, een ongewijzigde lijst kost alleen een `304`.
 - `GET /api/v1/media/:assetId/:variant`: alleen een geldige UUID en `thumb|standard|large`. Het
   bestand wordt alleen geleverd als het asset **actief** is en door een **gepubliceerd** item
-  getoond wordt; anders `404`. Een verborgen, vervangen of verwijderde foto is dus niet meer
-  publiek bereikbaar, ook niet met een bekende id.
+  getoond wordt; anders `404` met `Cache-Control: no-store` (F4.14: een 404 wordt nergens
+  bewaard). Een verborgen, vervangen of verwijderde foto is dus niet meer publiek bereikbaar, ook
+  niet met een bekende id.
 - Headers: `Content-Type: image/webp` (vast, niet afgeleid), `X-Content-Type-Options: nosniff`,
   `Content-Disposition: inline`, CSP `default-src 'none'`,
   `Cache-Control: public, max-age=86400`, ETag (304), `Cross-Origin-Resource-Policy: cross-origin`
   (de website mag de foto tonen, ook lokaal op een andere poort).
 - Een foto verandert nooit onder dezelfde id: vervangen maakt een nieuw asset met een nieuwe URL.
-  Een nieuwe foto staat daardoor nooit achter een oude browsercache; een verborgen foto verdwijnt
-  binnen ongeveer een minuut uit de lijst (API-cache 60 s plus 30 s cache van de webserver) en
-  uiterlijk na een dag uit browsercaches.
+  Een nieuwe foto staat daardoor nooit achter een oude browsercache, en oude bytes kunnen nooit
+  onder de nieuwe URL verschijnen.
+- F4.14: de webserver bewaart de galerij niet meer 30 s. Hij vraagt bij elke pagina de API met de
+  ETag van het vorige antwoord (`src/lib/gallery-data.ts`); na een vervanging toont de volgende
+  pagina meteen de nieuwe URL's. Een mislukte lading wordt nooit bewaard. Krijgt een al geladen
+  pagina toch een 404 op een afbeelding (vervangen terwijl de pagina openstond), dan laadt de
+  galerij haar gegevens één keer opnieuw (`useReloadOnBrokenImage`, nooit in een lus). Een verborgen
+  foto verdwijnt dus bij de volgende pagina uit de lijst; een browser die de bytes al had, toont ze
+  hoogstens tot een dag lang uit zijn eigen cache op een pagina die nog openstaat.
 - Admin-preview: `GET /api/v1/admin/media/:assetId/:variant` (eigenaar, `private, no-store`), ook voor
   niet-gepubliceerde foto's. De UI haalt die met het sessietoken op als blob.
 - De vijf vaste beelden in `public/media/` (sfeer- en designbeelden van de website) blijven

@@ -6,7 +6,12 @@ import { euros, type BookingModel } from "@/lib/booking";
 import { whatsappLink } from "@/lib/site-info";
 import { PageIntro } from "./page-intro";
 import { CtaBand, SectionHeading } from "./layout";
-import { LocationComparison, ZoneList, detailSectionsFor } from "./detail-prices";
+import {
+  LocationComparison,
+  ServiceDescription,
+  ZoneList,
+  detailSectionsFor,
+} from "./detail-prices";
 import { CatalogUnavailable, useBookingModel, useSiteInfo } from "./site-data";
 import { CarwashTerms, FormulaCards } from "./formulas";
 
@@ -143,6 +148,7 @@ function RegionPrices({ model }: { model: BookingModel }) {
       {groups.map((g) => (
         <section key={g.id} aria-label={g.title}>
           <h3>{g.title}</h3>
+          {g.perVehicle && <ServiceDescription text={g.items[0]?.description} />}
           <dl>
             {g.perVehicle && g.items[0]
               ? model.vehicles.map((v) => (
@@ -153,7 +159,10 @@ function RegionPrices({ model }: { model: BookingModel }) {
                 ))
               : g.items.map((s) => (
                   <div key={s.id}>
-                    <dt>{s.name}</dt>
+                    <dt>
+                      {s.name}
+                      <ServiceDescription text={s.description} />
+                    </dt>
                     <dd>{label(s)}</dd>
                   </div>
                 ))}
@@ -166,7 +175,10 @@ function RegionPrices({ model }: { model: BookingModel }) {
           <dl>
             {extras.map((s) => (
               <div key={s.id}>
-                <dt>{s.name}</dt>
+                <dt>
+                  {s.name}
+                  <ServiceDescription text={s.description} />
+                </dt>
                 <dd>{label(s)}</dd>
               </div>
             ))}

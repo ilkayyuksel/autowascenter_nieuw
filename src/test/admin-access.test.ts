@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  ACCESS_PATH,
   ADMIN_SESSION_PATH,
   adminTabPermissions,
   canOpenTab,
@@ -18,44 +19,72 @@ import { ownerPermissions, staffPermissions } from "./admin-fixtures";
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-describe("admin session from the API (F4.1)", () => {
+describe("admin session from the API (F4.1, two steps since F4.14)", () => {
+  /** Answers GET /me/access with `probe` and GET /admin/session with `session`. */
+  const api =
+    (probe: () => Response | Promise<Response>, session: () => Response | Promise<Response>) =>
+    async (url: string | URL | Request) =>
+      String(url).endsWith(ACCESS_PATH) ? probe() : session();
+  const staffProbe = (role: string | null) => () => json(200, { data: { staffRole: role } });
+
   it("grants access only for a 200 with an owner or staff role", async () => {
     for (const [role, permissions] of [
       ["owner", ownerPermissions],
       ["staff", staffPermissions],
     ] as const) {
-      const fetchImpl = vi.fn(async () => json(200, { data: { role, permissions } }));
+      const fetchImpl = vi.fn(
+        api(staffProbe(role), () => json(200, { data: { role, permissions } })),
+      );
       const access = await fetchAdminAccess({ apiOrigin: "", token: "tok", fetchImpl });
       expect(access).toEqual({ status: "granted", session: { role, permissions } });
     }
   });
 
-  it("sends the Clerk token as a Bearer header to the session endpoint, without cookies or cache", async () => {
-    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
-      json(200, { data: { role: "owner", permissions: ownerPermissions } }),
+  it("sends the Clerk token as a Bearer header to both endpoints, without cookies or cache", async () => {
+    const fetchImpl = vi.fn(
+      async (url: string | URL | Request, _init?: RequestInit) =>
+        await api(staffProbe("owner"), () =>
+          json(200, { data: { role: "owner", permissions: ownerPermissions } }),
+        )(url),
     );
     await fetchAdminAccess({
       apiOrigin: "http://127.0.0.1:3101",
       token: "session-token",
       fetchImpl,
     });
-    const [url, init] = fetchImpl.mock.calls[0]!;
-    expect(url).toBe(`http://127.0.0.1:3101${ADMIN_SESSION_PATH}`);
-    expect(init?.method).toBe("GET");
-    expect((init?.headers as Record<string, string>)["authorization"]).toBe("Bearer session-token");
-    expect(init?.credentials).toBe("omit");
-    expect(init?.cache).toBe("no-store");
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      `http://127.0.0.1:3101${ACCESS_PATH}`,
+      `http://127.0.0.1:3101${ADMIN_SESSION_PATH}`,
+    ]);
+    for (const [, init] of fetchImpl.mock.calls) {
+      expect(init?.method).toBe("GET");
+      expect((init?.headers as Record<string, string>)["authorization"]).toBe(
+        "Bearer session-token",
+      );
+      expect(init?.credentials).toBe("omit");
+      expect(init?.cache).toBe("no-store");
+    }
   });
 
-  it("maps 401 (guest, expired) and 403 (customer, deactivated staff) without granting anything", async () => {
-    const as = (status: number) =>
-      fetchAdminAccess({
-        apiOrigin: "",
-        token: "tok",
-        fetchImpl: async () => json(status, { error: { code: "X" } }),
-      });
-    expect(await as(401)).toEqual({ status: "unauthenticated" });
-    expect(await as(403)).toEqual({ status: "forbidden" });
+  it("F4.14: a customer is 'forbidden' from the access probe alone, without an admin request (no 403)", async () => {
+    const fetchImpl = vi.fn(
+      api(staffProbe(null), () => json(403, { error: { code: "FORBIDDEN" } })),
+    );
+    expect(await fetchAdminAccess({ apiOrigin: "", token: "tok", fetchImpl })).toEqual({
+      status: "forbidden",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe(ACCESS_PATH);
+  });
+
+  it("maps 401 (guest, expired) and 403 (deactivated staff in between) without granting anything", async () => {
+    const as = (probe: () => Response, session: () => Response) =>
+      fetchAdminAccess({ apiOrigin: "", token: "tok", fetchImpl: api(probe, session) });
+    const refuse = (status: number) => () => json(status, { error: { code: "X" } });
+    expect(await as(refuse(401), refuse(500))).toEqual({ status: "unauthenticated" });
+    expect(await as(staffProbe("staff"), refuse(401))).toEqual({ status: "unauthenticated" });
+    // The probe said staff, the authoritative session refuses: the refusal wins.
+    expect(await as(staffProbe("owner"), refuse(403))).toEqual({ status: "forbidden" });
   });
 
   it("never calls the API without a token", async () => {
@@ -67,16 +96,24 @@ describe("admin session from the API (F4.1)", () => {
   });
 
   it("fails closed on server errors, network errors, timeouts and unexpected bodies", async () => {
+    const ok = staffProbe("owner");
     const cases: [string, typeof fetch][] = [
-      ["http-500", async () => json(500, {})],
-      ["http-502", async () => json(502, {})],
-      ["http-302", async () => new Response(null, { status: 302 })],
-      ["network", async () => Promise.reject(new TypeError("Failed to fetch"))],
-      ["invalid-response", async () => new Response("<html>", { status: 200 })],
-      ["invalid-response", async () => json(200, { data: { role: "admin", permissions: [] } })],
-      ["invalid-response", async () => json(200, { data: { role: "owner" } })],
-      ["invalid-response", async () => json(200, { role: "owner", permissions: [] })],
-    ];
+      ["http-500", api(ok, () => json(500, {}))],
+      ["http-502", api(ok, () => json(502, {}))],
+      ["http-302", api(ok, () => new Response(null, { status: 302 }))],
+      ["network", api(ok, () => Promise.reject(new TypeError("Failed to fetch")))],
+      ["invalid-response", api(ok, () => new Response("<html>", { status: 200 }))],
+      ["invalid-response", api(ok, () => json(200, { data: { role: "admin", permissions: [] } }))],
+      ["invalid-response", api(ok, () => json(200, { data: { role: "owner" } }))],
+      ["invalid-response", api(ok, () => json(200, { role: "owner", permissions: [] }))],
+      // The probe itself failing or answering nonsense never opens anything either.
+      ["http-500", api(() => json(500, {}), ok)],
+      ["http-403", api(() => json(403, {}), ok)],
+      ["network", api(() => Promise.reject(new TypeError("Failed to fetch")), ok)],
+      ["invalid-response", api(() => new Response("<html>", { status: 200 }), ok)],
+      ["invalid-response", api(staffProbe("admin"), ok)],
+      ["invalid-response", api(() => json(200, { data: {} }), ok)],
+    ] as [string, typeof fetch][];
     for (const [reason, fetchImpl] of cases) {
       const access = await fetchAdminAccess({ apiOrigin: "", token: "tok", fetchImpl });
       expect(access, reason).toEqual({ status: "unavailable", reason });

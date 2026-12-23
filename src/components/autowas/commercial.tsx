@@ -26,7 +26,7 @@ import {
 } from "@/lib/commercial";
 import { euros } from "@/lib/booking";
 import { useSiteInfo } from "./site-data";
-import type { SubmitResult } from "@/lib/public-api";
+import { storedNotice, type SubmitResult } from "@/lib/public-api";
 
 function FieldError({ id, value }: { id: string; value: string | undefined }) {
   return value ? (
@@ -60,9 +60,8 @@ function SubmitFeedback({
         <strong>Bedankt, je aanvraag is ontvangen.</strong>
         <p>{success}</p>
         {result.reference && (
-          <p>
-            Je referentie: <strong>{result.reference}</strong>. Je ontvangt ook een
-            ontvangstbevestiging per e-mail.
+          <p data-testid="stored-reference">
+            Je referentie: <strong>{result.reference}</strong>. {storedNotice}
           </p>
         )}
       </div>

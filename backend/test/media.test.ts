@@ -568,7 +568,8 @@ describe("gallery and public API", () => {
 
     const response = await get("/api/v1/gallery");
     assert.equal(response.statusCode, 200);
-    assert.equal(response.headers["cache-control"], "public, max-age=60");
+    // F4.14: always revalidated, so a replaced or hidden photo is never listed from a cache.
+    assert.equal(response.headers["cache-control"], "public, no-cache");
     assert.ok(response.headers["etag"]);
     const items = JSON.parse(response.body).data as Json[];
     const titles = items.map((i) => i["title"]);
@@ -654,6 +655,8 @@ describe("gallery and public API", () => {
       published: true,
     });
 
+    const beforeReplace = String((await get("/api/v1/gallery")).headers["etag"]);
+
     // Replace: the old asset is archived in the same transaction.
     const newId = (await upload(await photo("png"))).json["data"]["id"] as string;
     const replaced = await api.call("PATCH", `${A}/gallery/${item["id"]}`, tokens.owner, {
@@ -662,8 +665,22 @@ describe("gallery and public API", () => {
     });
     assert.equal(replaced.status, 200, JSON.stringify(replaced.json));
     assert.equal((await assetRow(oldId))?.status, "archived");
-    assert.equal((await get(`/api/v1/media/${oldId}/standard`)).statusCode, 404);
+    const gone = await get(`/api/v1/media/${oldId}/standard`);
+    assert.equal(gone.statusCode, 404);
+    // F4.14: a miss is never cached, so the URL works again as soon as it is published.
+    assert.equal(gone.headers["cache-control"], "no-store");
     assert.equal((await get(`/api/v1/media/${newId}/standard`)).statusCode, 200);
+    // F4.14: the gallery's ETag changes with the replacement; a conditional request with the old
+    // ETag gets the new list (200), never a 304 that would keep the old image URL.
+    const fresh = await get("/api/v1/gallery");
+    const listed = (JSON.parse(fresh.body).data as Json[]).find((i) => i["id"] === item["id"]);
+    assert.ok(String(listed?.["image"]?.["src"]).includes(newId));
+    assert.ok(!fresh.body.includes(oldId));
+    const same = await get("/api/v1/gallery", { "if-none-match": String(fresh.headers["etag"]) });
+    assert.equal(same.statusCode, 304);
+    const stale = await get("/api/v1/gallery", { "if-none-match": beforeReplace });
+    assert.equal(stale.statusCode, 200);
+    assert.ok(stale.body.includes(newId) && !stale.body.includes(oldId));
     // An archived photo cannot be linked again (upload it again instead).
     expectCode(
       await api.call("PATCH", `${A}/gallery/${item["id"]}`, tokens.owner, {

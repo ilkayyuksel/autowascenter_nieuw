@@ -57,6 +57,7 @@ import {
   bookingPayload,
   expectedTotalCents,
   serverTotalLabel,
+  storedNotice,
   type SubmitResult,
 } from "@/lib/public-api";
 import { useFormSubmission } from "./form-submit";
@@ -800,7 +801,9 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                                 price,
                               })}
                             >
-                              {!selected && block ? block : undefined}
+                              {!selected && block
+                                ? block
+                                : service.description?.trim() || undefined}
                             </Choice>
                           );
                         })}
@@ -987,9 +990,8 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                   te leggen.
                 </p>
                 {sent.reference && (
-                  <p>
-                    Je referentie: <strong>{sent.reference}</strong>. Je ontvangt ook een
-                    ontvangstbevestiging per e-mail.
+                  <p data-testid="stored-reference">
+                    Je referentie: <strong>{sent.reference}</strong>. {storedNotice}
                   </p>
                 )}
               </div>

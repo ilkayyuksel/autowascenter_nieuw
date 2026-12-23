@@ -27,6 +27,7 @@ import {
 } from "@/lib/public-site";
 import { submitPublicForm } from "@/lib/public-api";
 import { regionDirectory, regionsFor } from "@/lib/regions";
+import { RegionPage } from "@/components/autowas/regions";
 import { serverApiOrigin } from "@/lib/site-data";
 import {
   buildSiteInfo,
@@ -403,6 +404,42 @@ describe("wizard with API data", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Verder/ }));
     fireEvent.click(screen.getByRole("button", { name: /Diep clean interieur/ }));
     expect(plain(screen.getByTestId("booking-total").textContent)).toContain("€ 189");
+  });
+});
+
+describe("service descriptions from the API (F4.14)", () => {
+  const edited = "Uit de admin: stoomreiniging van zetels en tapijten.";
+  const site = () =>
+    siteData(
+      apiCatalog((c) => {
+        c.services.find((s) => s.slug === "interior")!.description = edited;
+        // An empty description renders nothing: no placeholder, no hardcoded replacement.
+        for (const s of c.services) if (s.slug !== "interior") s.description = "";
+      }),
+    );
+
+  it("shows the admin's description on the price board, without hardcoded text", async () => {
+    await renderWithSite(<DetailPriceBoard />, site());
+    const shown = screen.getAllByTestId("service-description");
+    expect(shown.map((n) => n.textContent)).toEqual([edited]);
+  });
+
+  it("shows it on the regional pages", async () => {
+    await renderWithSite(<RegionPage region={regionsFor(null)[0]!} />, site());
+    const shown = screen.getAllByTestId("service-description");
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.every((n) => n.textContent === edited)).toBe(true);
+  });
+
+  it("shows it with the treatment choice in the wizard", { timeout: 20_000 }, async () => {
+    sessionStorage.clear();
+    await renderWithSite(<Booking />, site());
+    await screen.findByRole("heading", { name: "Waar mogen we je wagen verzorgen?" });
+    fireEvent.click(screen.getByRole("button", { name: /In ons detailcenter/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Verder/ }));
+    fireEvent.click(screen.getByRole("button", { name: /SUV \/ crossover/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Verder/ }));
+    expect(screen.getByRole("button", { name: /Diep clean interieur/ })).toHaveTextContent(edited);
   });
 });
 

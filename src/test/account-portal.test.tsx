@@ -19,6 +19,7 @@ import {
   ownSummary,
   type OwnBooking,
 } from "@/lib/account-api";
+import { asAccessProbe, isAccessProbe } from "./access-probe";
 
 /**
  * F4.9: the customer portal against an in-memory stand-in of /api/v1/me. It reads only from the
@@ -242,6 +243,7 @@ beforeEach(() => {
   };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
+    if (isAccessProbe(input)) return asAccessProbe(adminSession());
     if (url.pathname === "/api/v1/admin/session") return adminSession();
     const headers = new Headers(init?.headers);
     const call: Call = {

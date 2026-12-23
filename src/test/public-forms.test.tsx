@@ -9,7 +9,12 @@ import type { ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Companies, Contact, Gift } from "@/components/autowas/commercial";
-import { bookingPayload, expectedTotalCents, submitPublicForm } from "@/lib/public-api";
+import {
+  bookingPayload,
+  expectedTotalCents,
+  storedNotice,
+  submitPublicForm,
+} from "@/lib/public-api";
 import { emptyDraft } from "@/lib/booking-request";
 import { demoBooking } from "@/lib/demo-catalog";
 
@@ -76,6 +81,11 @@ describe("contact form", () => {
       "Wij hebben je bericht goed ontvangen en nemen contact met je op.",
     );
     expect(screen.getByRole("status")).toHaveTextContent("AV-2027-00007");
+    // F4.14: the API confirms storage, not delivery of a mail (the outbox may still be retrying).
+    expect(screen.getByTestId("stored-reference")).toHaveTextContent(storedNotice);
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      /ontvangstbevestiging per e-mail|mail is verstuurd|SMTP/i,
+    );
     expect(body("/enquiries/contact")).toEqual({
       name: "Sam Voorbeeld",
       email: "sam@example.be",

@@ -87,6 +87,16 @@ export function meRoutes(identity: IdentityProvider | null): FastifyPluginAsync 
     });
 
     /**
+     * F4.14: whether the signed-in user is active staff, without side effects (no customer record
+     * is linked or created, unlike GET /me). The website asks this before the admin session, so a
+     * customer's page view does not end in an expected 403. It grants nothing: every admin route
+     * still checks staff_members itself, and GET /admin/session still answers 403 to non-staff.
+     */
+    app.get("/access", async (request) => ({
+      data: { staffRole: staffRole(request.principal) },
+    }));
+
+    /**
      * F4.10: completes the registration once (names, gsm, account type, company, addresses).
      * Only ever a customer: nothing here reads or writes staff_members or roles.
      */

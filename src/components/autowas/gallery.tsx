@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { RotateCcw } from "lucide-react";
 import {
@@ -52,8 +53,35 @@ function GalleryUnavailable() {
   );
 }
 
+/**
+ * F4.14: a photo that was replaced or hidden after this page was rendered answers 404 under its old
+ * URL. Reload the gallery once for that URL instead of showing a broken image; the API is
+ * revalidated on every load, so the reload brings the current photo (or none). One reload per
+ * failing URL, so a photo that keeps failing never causes a loop.
+ */
+function useReloadOnBrokenImage() {
+  const router = useRouter();
+  const tried = useRef(new Set<string>());
+  return useCallback(
+    (src: string) => {
+      if (!src || tried.current.has(src)) return;
+      tried.current.add(src);
+      void router.invalidate();
+    },
+    [router],
+  );
+}
+
 function GalleryGrid({ items, filter }: { items: GalleryItem[]; filter: GalleryFilter }) {
   const { apiOrigin } = useSiteAuth();
+  const reload = useReloadOnBrokenImage();
+  const list = useRef<HTMLUListElement>(null);
+  // An image that failed before hydration fired its error event before React listened.
+  useEffect(() => {
+    for (const img of list.current?.querySelectorAll("img") ?? []) {
+      if (img.complete && img.naturalWidth === 0 && img.currentSrc) reload(img.currentSrc);
+    }
+  }, [items, reload]);
   const shown = filter === "alles" ? items : items.filter((i) => i.category === filter);
   const present = new Set(items.map((i) => i.category));
   return (
@@ -79,7 +107,7 @@ function GalleryGrid({ items, filter }: { items: GalleryItem[]; filter: GalleryF
           Hier staan nog geen foto's. Kom binnenkort terug.
         </p>
       ) : (
-        <ul className="aw-gallery" data-testid="public-gallery">
+        <ul className="aw-gallery" data-testid="public-gallery" ref={list}>
           {shown.map((item, index) => (
             <li key={item.id}>
               <figure>
@@ -92,6 +120,7 @@ function GalleryGrid({ items, filter }: { items: GalleryItem[]; filter: GalleryF
                   alt={item.alt}
                   loading={index < 3 ? "eager" : "lazy"}
                   decoding="async"
+                  onError={(e) => reload(e.currentTarget.currentSrc || e.currentTarget.src)}
                 />
                 {item.afterImage && (
                   <img

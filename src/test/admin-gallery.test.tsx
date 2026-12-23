@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ownerPermissions } from "./admin-fixtures";
+import { isAccessProbe } from "./access-probe";
 
 /**
  * F4.11: the gallery tab against an in-memory stand-in of the admin API. Uploads go through a fake
@@ -205,6 +206,7 @@ beforeEach(() => {
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
+    if (isAccessProbe(input)) return json(200, { data: { staffRole: "owner" } });
     const path = url.pathname.replace("/api/v1/admin", "");
     const method = init?.method ?? "GET";
     if (path === "/session") {

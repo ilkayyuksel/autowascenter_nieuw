@@ -733,6 +733,7 @@ reden in de response; de reden (bv. `token-expired`) staat als korte code in de 
 
 | Methode | Endpoint | Body | Response |
 |---|---|---|---|
+| GET | `/me/access` | — | **F4.14.** `200 {data:{staffRole: "owner"\|"staff"\|null}}` · `401` gast. Zonder bijwerkingen (maakt of koppelt geen klantrecord) en zonder invoer; geeft geen rechten. De website vraagt dit vóór `/admin/session`, zodat een klant geen verwachte 403 in de console krijgt. `/admin/session` en alle adminroutes blijven `403` voor niet-staff. `Cache-Control: no-store` |
 | GET | `/me` | — | `200 {data:{firstName,lastName,email,emailVerified,phone,version,createdAt,staffRole,account:{outcome,claimedRequests}}}`. Eerste aanroep koppelt of maakt het klantrecord (§9.3) |
 | PATCH | `/me` | sinds F4.10 het volledige profiel, zie §11.3 (`phone` kan niet meer gewist worden) | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
 | GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,vehicleMakeModel,postcode,street,city,travelZoneName,preferredDate,alternativeDate,preferredPeriod,priceKind,servicesSubtotalCents,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,customerAgreedPriceCents,cancelledAt,scheduledStartAt,scheduledEndAt,version,createdAt,services[],extras[]}]` (F4.9: adres, merk/model, akkoordprijs, annulatiedatum en de namen van behandelingen en extra's), nieuwste eerst, max. 100 |
@@ -930,8 +931,8 @@ bestandsnaam).
 
 | Methode | Endpoint | Response |
 |---|---|---|
-| GET | `/gallery` | `[{id, title, description, category, kind, alt, position, image:{src, thumb, width, height, srcset:[{src,width}]}, afterImage}]`: alleen gepubliceerde items, in volgorde; een item met een gearchiveerd asset valt weg. Voor een vast beeld is `image.src` het `/media/`-pad en zijn `width`/`height` `null`. `Cache-Control: public, max-age=60` + ETag |
-| GET | `/media/:assetId/:variant` | WebP als het asset actief is **en** door een gepubliceerd item gebruikt wordt, anders `404` (ook bij een ongeldige id of variant). Headers: `Content-Type: image/webp`, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: public, max-age=86400`, ETag (`304` bij `If-None-Match`), `Cross-Origin-Resource-Policy: cross-origin`. Rate limit `mediaFiles` (600/min) |
+| GET | `/gallery` | `[{id, title, description, category, kind, alt, position, image:{src, thumb, width, height, srcset:[{src,width}]}, afterImage}]`: alleen gepubliceerde items, in volgorde; een item met een gearchiveerd asset valt weg. Voor een vast beeld is `image.src` het `/media/`-pad en zijn `width`/`height` `null`. `Cache-Control: public, no-cache` + ETag (F4.14: altijd revalideren, `304` als ongewijzigd) |
+| GET | `/media/:assetId/:variant` | WebP als het asset actief is **en** door een gepubliceerd item gebruikt wordt, anders `404` (ook bij een ongeldige id of variant). Headers: `Content-Type: image/webp`, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: public, max-age=86400`, ETag (`304` bij `If-None-Match`), `Cross-Origin-Resource-Policy: cross-origin`. Een `404` krijgt `Cache-Control: no-store` (F4.14). Rate limit `mediaFiles` (600/min) |
 
 URL's zijn relatief (`/api/v1/media/<uuid>/<variant>`). Een vervangen foto krijgt een nieuwe id
 en dus een nieuwe URL.

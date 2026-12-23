@@ -45,6 +45,19 @@ export function detailSectionsFor(model: BookingModel): DetailSection[] {
   });
 }
 
+/**
+ * F4.14: the owner's description of one service from the live catalogue (admin → Diensten). Empty
+ * descriptions render nothing; there is no hard-coded fallback text.
+ */
+export function ServiceDescription({ text }: { text: string | null | undefined }) {
+  const value = text?.trim();
+  return value ? (
+    <small className="aw-service-desc" data-testid="service-description">
+      {value}
+    </small>
+  ) : null;
+}
+
 function priceLabel(
   model: BookingModel,
   service: Service,
@@ -80,6 +93,7 @@ export function DetailPriceBoard() {
           <div className="aw-prices__intro">
             <h3 id={`prijs-${section.id}`}>{section.title}</h3>
             <p>{section.text}</p>
+            {section.perVehicle && <ServiceDescription text={section.items[0]?.description} />}
           </div>
           <dl>
             {section.perVehicle
@@ -100,7 +114,10 @@ export function DetailPriceBoard() {
                 })
               : section.items.map((s) => (
                   <div className="aw-prices__row" key={s.id}>
-                    <dt>{s.name}</dt>
+                    <dt>
+                      {s.name}
+                      <ServiceDescription text={s.description} />
+                    </dt>
                     <dd data-label="Detailcenter">{priceLabel(model, s, "Detailcenter")}</dd>
                     <dd data-label="Op locatie">{priceLabel(model, s, "Op locatie")}</dd>
                   </div>

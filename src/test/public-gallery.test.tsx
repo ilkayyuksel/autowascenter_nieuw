@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   Outlet,
   RouterProvider,
@@ -7,7 +7,8 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadPublicGallery, resetGalleryValidator } from "@/lib/gallery-data";
 import { SiteAuthProvider } from "@/components/autowas/admin-access";
 import { GalleryPage } from "@/components/autowas/gallery";
 import {
@@ -134,6 +135,7 @@ async function renderPage(result: GalleryResult, filter: "alles" | "detailing" |
   await act(async () => {
     render(<RouterProvider router={router} />);
   });
+  return router;
 }
 
 afterEach(cleanup);
@@ -174,5 +176,82 @@ describe("GalleryPage", () => {
     );
     expect(screen.getByRole("button", { name: /Opnieuw proberen/ })).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
+  });
+});
+
+describe("replacing a photo (F4.14)", () => {
+  const env = { API_INTERNAL_ORIGIN: "http://api:3001" };
+  const newAsset = "9a9a9a9a-3c1d-4a8e-9f00-1234567890ab";
+  const replaced: GalleryItem = {
+    ...uploaded,
+    image: {
+      ...uploaded.image,
+      src: `/api/v1/media/${newAsset}/standard`,
+      thumb: `/api/v1/media/${newAsset}/thumb`,
+      srcset: [{ src: `/api/v1/media/${newAsset}/standard`, width: 1280 }],
+    },
+  };
+  /** A stand-in API with the gallery's current state and ETag; answers 304 on a match. */
+  function api(state: { items: GalleryItem[]; etag: string }) {
+    return vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const sent = new Headers(init?.headers).get("if-none-match");
+      if (sent === state.etag)
+        return new Response(null, { status: 304, headers: { etag: state.etag } });
+      return new Response(JSON.stringify({ data: state.items }), {
+        status: 200,
+        headers: { "content-type": "application/json", etag: state.etag },
+      });
+    });
+  }
+  beforeEach(() => resetGalleryValidator());
+
+  it("revalidates on every load: a 304 reuses the list, a replaced photo shows at once", async () => {
+    const state = { items: [uploaded], etag: '"v1"' };
+    const fetchImpl = api(state);
+    expect(await loadPublicGallery(env, fetchImpl as typeof fetch)).toEqual({
+      status: "ok",
+      items: [uploaded],
+    });
+    // Unchanged: conditional request, 304, same items, nothing stale beyond the API's own answer.
+    expect(await loadPublicGallery(env, fetchImpl as typeof fetch)).toEqual({
+      status: "ok",
+      items: [uploaded],
+    });
+    expect(new Headers(fetchImpl.mock.calls[1]![1]?.headers).get("if-none-match")).toBe('"v1"');
+    expect(fetchImpl.mock.calls[1]![1]?.cache).toBe("no-store");
+    // The owner replaces the photo: the very next load shows the new variant URLs (no TTL wait).
+    state.items = [replaced];
+    state.etag = '"v2"';
+    const next = await loadPublicGallery(env, fetchImpl as typeof fetch);
+    expect(next).toEqual({ status: "ok", items: [replaced] });
+    expect(JSON.stringify(next)).not.toContain(asset);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("never caches a failure and never serves the old list after one", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const state = { items: [uploaded], etag: '"v1"' };
+    const good = api(state);
+    await loadPublicGallery(env, good as typeof fetch);
+    const down = vi.fn(async () => new Response("{}", { status: 503 }));
+    expect((await loadPublicGallery(env, down as typeof fetch)).status).toBe("unavailable");
+    expect(warn).toHaveBeenCalled();
+    state.items = [replaced];
+    state.etag = '"v2"';
+    expect(await loadPublicGallery(env, good as typeof fetch)).toEqual({
+      status: "ok",
+      items: [replaced],
+    });
+    warn.mockRestore();
+  });
+
+  it("reloads the gallery once when an image no longer exists, never in a loop", async () => {
+    const router = await renderPage({ status: "ok", items: [uploaded, builtIn] }, "alles");
+    const invalidate = vi.spyOn(router, "invalidate").mockResolvedValue(undefined);
+    const list = await screen.findByTestId("public-gallery");
+    const [img] = within(list).getAllByRole("img");
+    fireEvent.error(img!);
+    fireEvent.error(img!);
+    expect(invalidate).toHaveBeenCalledTimes(1);
   });
 });

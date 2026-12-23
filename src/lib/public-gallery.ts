@@ -36,22 +36,41 @@ export type GalleryResult =
   | { status: "ok"; items: GalleryItem[] }
   | { status: "unavailable"; reason: "not_configured" | "network" | "http" | "invalid" };
 
+/** A stored answer of GET /api/v1/gallery, revalidated with its ETag (F4.14). */
+export type GalleryValidator = { etag: string; items: GalleryItem[] };
+
+/**
+ * Fetches the published gallery. With `previous` the request is conditional (If-None-Match): a
+ * 304 reuses those items, anything else replaces them. `etag` is the validator of the answer.
+ */
 export async function fetchGallery(
   origin: string | null,
-  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
-): Promise<GalleryResult> {
+  options: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    previous?: GalleryValidator | null;
+  } = {},
+): Promise<GalleryResult & { etag?: string }> {
   if (!origin) return { status: "unavailable", reason: "not_configured" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
   try {
+    const previous = options.previous ?? null;
     const response = await (options.fetchImpl ?? fetch)(`${origin}${galleryPath}`, {
-      headers: { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        ...(previous ? { "if-none-match": previous.etag } : {}),
+      },
+      cache: "no-store",
       signal: controller.signal,
     });
+    if (response.status === 304 && previous)
+      return { status: "ok", items: previous.items, etag: previous.etag };
     if (!response.ok) return { status: "unavailable", reason: "http" };
     const parsed = galleryResponseSchema.safeParse(await response.json());
     if (!parsed.success) return { status: "unavailable", reason: "invalid" };
-    return { status: "ok", items: parsed.data.data };
+    const etag = response.headers.get("etag");
+    return { status: "ok", items: parsed.data.data, ...(etag ? { etag } : {}) };
   } catch {
     return { status: "unavailable", reason: "network" };
   } finally {

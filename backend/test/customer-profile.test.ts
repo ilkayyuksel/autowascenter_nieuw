@@ -102,6 +102,8 @@ before(async () => {
   api.identity.add("onbevestigd", "onbevestigd@example.be", { primaryEmailVerified: false });
   api.identity.add("eigenaar", "eigenaar@example.be");
   api.identity.add("medewerker", "medewerker@example.be");
+  api.identity.add("toegang", "toegang@example.be");
+  api.identity.add("oudstaff", "oudstaff@example.be");
   await api.t.db.insert(staffMembers).values([
     { clerkUserId: userId("eigenaar"), displayName: "Eigenaar", role: "owner" },
     { clerkUserId: userId("medewerker"), displayName: "Medewerker", role: "staff" },
@@ -516,6 +518,49 @@ describe("roles", () => {
     }
     const staff = await api.t.db.select({ role: staffMembers.role }).from(staffMembers);
     assert.deepEqual(staff.map((s) => s.role).sort(), ["owner", "staff"]);
+  });
+
+  test("F4.14: GET /me/access names the staff role without side effects and grants nothing", async () => {
+    await api.t.db
+      .insert(staffMembers)
+      .values({
+        clerkUserId: userId("oudstaff"),
+        displayName: "Oud",
+        role: "owner",
+        active: false,
+      });
+    // Guests and bad tokens: 401 as everywhere under /me.
+    expectError(await call("GET", `${ME}/access`, null), 401, "UNAUTHENTICATED");
+    // Active staff: their role; the admin session agrees.
+    for (const [who, role] of [
+      ["eigenaar", "owner"],
+      ["medewerker", "staff"],
+    ] as const) {
+      const access = await call("GET", `${ME}/access`, as(who));
+      assert.equal(access.status, 200);
+      assert.deepEqual(access.json["data"], { staffRole: role });
+      assert.equal((await call("GET", "/api/v1/admin/session", as(who))).json["data"].role, role);
+    }
+    // A customer, a deactivated owner and a brand-new user: 200 with null (not a 403)…
+    for (const who of ["lien", "oudstaff", "toegang"]) {
+      const access = await call("GET", `${ME}/access`, as(who));
+      assert.equal(access.status, 200, who);
+      assert.deepEqual(access.json["data"], { staffRole: null });
+      assert.equal(access.headers["cache-control"], "no-store");
+      // …while the admin session and every admin route still refuse with 403.
+      expectError(await call("GET", "/api/v1/admin/session", as(who)), 403, "FORBIDDEN");
+      expectError(await call("GET", "/api/v1/admin/booking-requests", as(who)), 403, "FORBIDDEN");
+    }
+    // No side effects: unlike GET /me, nothing is linked or created for the new user.
+    const created = await api.t.db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.clerkUserId, userId("toegang")));
+    assert.equal(created.length, 0);
+    // No input is read: a role in the query changes nothing.
+    const forged = await call("GET", `${ME}/access?staffRole=owner&role=owner`, as("lien"));
+    assert.deepEqual(forged.json["data"], { staffRole: null });
+    await api.t.db.delete(staffMembers).where(eq(staffMembers.clerkUserId, userId("oudstaff")));
   });
 
   test("a customer cannot promote themselves through the profile", async () => {

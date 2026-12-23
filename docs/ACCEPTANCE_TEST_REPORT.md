@@ -105,11 +105,30 @@ geen code- of testwijzigingen. De opmerkingen hieronder zijn open punten.
 | 3 | Dienstbeschrijvingen zijn beheerbaar maar worden nergens op de website getoond (alleen categoriebeschrijvingen) | niet geïmplementeerd | laag |
 | 4 | Bevestigingsscherm zegt "Je ontvangt ook een ontvangstbevestiging per e-mail" ook als SMTP niet geconfigureerd is; de mail wacht dan in de outbox | functioneel risico bij go-live | middel |
 
+### 4.1 Opgelost in F4.14 (vóór staging)
+
+| # | Oplossing | Regressietests |
+|---|---|---|
+| 1 | De webserver revalideert de galerij bij elke pagina met de ETag (geen 30-s-cache meer); `/gallery` antwoordt `public, no-cache`, een media-404 `no-store`; een afbeelding die op een open pagina 404 geeft, laadt de galerij één keer opnieuw. Mediaopslag en -autorisatie zijn ongewijzigd (alleen actieve assets van gepubliceerde items) | `backend/test/media.test.ts` (vervangen: oude URL 404 + `no-store`, nieuwe 200, lijst meteen nieuw, ETag 304/200), `src/test/public-gallery.test.tsx` |
+| 2 | Nieuwe `GET /api/v1/me/access` (zonder bijwerkingen, geeft geen rechten) zegt of de gebruiker actieve staff is. De website vraagt `/admin/session` pas daarna, dus een klant krijgt geen verwachte 403 meer. `/admin/session` en alle adminroutes blijven 403 voor niet-staff; een echte verboden actie geeft nog altijd 403 en wordt getoond | `backend/test/customer-profile.test.ts` (rollen), `src/test/admin-access.test.ts`, `admin-guard.test.tsx` |
+| 3 | Dienstbeschrijvingen uit de databank op de prijslijst (`/exclusieve-detailing`), de regiopagina's en bij de keuze van de behandeling in de wizard; een lege beschrijving toont niets. Redactionele SEO-teksten blijven. Wijzigingen volgen het bestaande cachebeleid (API 30 s, webserver 10 s) | `src/test/live-catalog.test.tsx` |
+| 4 | Bevestiging zegt alleen dat de aanvraag **opgeslagen** is, met de referentie; geen belofte dat een mail verstuurd is, nooit SMTP-fouten. Outbox en retry ongewijzigd | `src/test/public-forms.test.tsx`, `booking-submit.test.tsx` |
+
+Carwashprijzen blijven bewust vast in de code (`src/lib/autowas.ts`, prijsbord) en zijn nog
+**niet** via de admin te beheren; ze zijn niet naar de databank verplaatst en niet gewijzigd.
+
+Controles na F4.14: backend 294/294, Vitest 23 bestanden 367/367, beide TypeScript-checks en
+`drizzle-kit check` foutloos, build `node-server` geslaagd, `docker compose config` (basis, local,
+acceptance) geldig, secret scan alleen bekende placeholders. SSR op de herbouwde acceptatiestack:
+publieke pagina's 200, onbekende regio 404, `/gallery` `public, no-cache` + ETag, media-404
+`no-store`, `/me/access` zonder sessie 401, dienstbeschrijvingen in de HTML van de prijslijst en de
+regiopagina.
+
 ## 5. Openstaande beperkingen (inventaris)
 
 | Beperking | Classificatie | Toelichting |
 |---|---|---|
-| Carwashprijzen staan vast in de code | bewust uitgesteld | B10; niet admin-beheerd |
+| Carwashprijzen staan vast in de code | bewust uitgesteld | B10; niet admin-beheerd (bevestigd in F4.14) |
 | Contact-, offerte- en cadeaubonformulier koppelen eigenaar/medewerker niet aan hun klantrecord | niet geïmplementeerd | Klanten worden wel gekoppeld; boekingen sinds F4.12 ook voor eigenaar en medewerkers |
 | Ontbrekende bedrijfsgegevens per aanvraag aanvullen | bewust uitgesteld | Aanvullen gebeurt in Mijn account |
 | E-mailworker / Hostinger SMTP | bewust uitgesteld (configuratie door eigenaar) | Code en outbox werken. Zonder SMTP-wachtwoord gaan er geen mails uit en is de worker `unhealthy` |

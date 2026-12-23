@@ -6,9 +6,15 @@
  * `staff_members` row (backend/src/auth/permissions.ts). Only a 200 with a valid body opens the
  * admin shell; 401, 403, a network error, a timeout or an unexpected answer keep it closed.
  * Hiding tabs or links here is user experience only: every admin request is checked again by the API.
+ *
+ * F4.14: the website first asks `GET /api/v1/me/access` (200 for every signed-in user, no side
+ * effects). Only when that names a staff role does it ask the admin session. A customer's page view
+ * therefore no longer ends in an expected 403 in the browser console, while the admin session
+ * itself, and every admin route, still answer 401/403 exactly as before.
  */
 
 export const ADMIN_SESSION_PATH = "/api/v1/admin/session";
+export const ACCESS_PATH = "/api/v1/me/access";
 
 export type StaffRole = "owner" | "staff";
 
@@ -57,6 +63,18 @@ export interface FetchAdminAccessOptions {
   timeoutMs?: number;
 }
 
+/** `{ data: { staffRole } }` → the role, null for "not staff", undefined for a malformed body. */
+function parseStaffRole(body: unknown): StaffRole | null | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const data = (body as { data?: unknown }).data;
+  if (typeof data !== "object" || data === null || !("staffRole" in data)) return undefined;
+  const role = (data as { staffRole: unknown }).staffRole;
+  if (role === null) return null;
+  return typeof role === "string" && roles.includes(role as StaffRole)
+    ? (role as StaffRole)
+    : undefined;
+}
+
 export async function fetchAdminAccess({
   apiOrigin,
   token,
@@ -66,14 +84,30 @@ export async function fetchAdminAccess({
   if (!token) return { status: "unauthenticated" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(`${apiOrigin}${ADMIN_SESSION_PATH}`, {
+  const get = (path: string) =>
+    fetchImpl(`${apiOrigin}${path}`, {
       method: "GET",
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
       cache: "no-store",
       credentials: "omit",
       signal: controller.signal,
     });
+  try {
+    // Step 1: staff at all? Expected "no" is a 200 here, not a 403.
+    const probe = await get(ACCESS_PATH);
+    if (probe.status === 401) return { status: "unauthenticated" };
+    if (probe.status !== 200) return { status: "unavailable", reason: `http-${probe.status}` };
+    let probeBody: unknown;
+    try {
+      probeBody = await probe.json();
+    } catch {
+      return { status: "unavailable", reason: "invalid-response" };
+    }
+    const staffRole = parseStaffRole(probeBody);
+    if (staffRole === undefined) return { status: "unavailable", reason: "invalid-response" };
+    if (staffRole === null) return { status: "forbidden" };
+    // Step 2: the authoritative admin session (role, permissions) for staff only.
+    const response = await get(ADMIN_SESSION_PATH);
     if (response.status === 401) return { status: "unauthenticated" };
     if (response.status === 403) return { status: "forbidden" };
     if (response.status !== 200)

@@ -13,6 +13,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { z } from "zod";
 
 import { ownerPermissions, staffPermissions } from "./admin-fixtures";
+import { isAccessProbe } from "./access-probe";
 
 /**
  * F4.8: the admin screens against a small in-memory stand-in of the admin API. Every screen reads
@@ -169,6 +170,7 @@ beforeEach(() => {
   queryClient = new QueryClient();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
+    if (isAccessProbe(input)) return json(200, { data: { staffRole: role } });
     const call: Call = {
       method: init?.method ?? "GET",
       path: url.pathname.replace("/api/v1/admin", ""),

@@ -47,6 +47,13 @@ export type SubmitResult =
 export const sessionExpiredMessage =
   "Je sessie is verlopen. Je aanvraag is niet verstuurd. Log opnieuw in of vernieuw de pagina en probeer het opnieuw.";
 
+/**
+ * F4.14: the API answers once the request is stored; the confirmation mail is sent later by the
+ * e-mail worker and may not have left (or may fail). Never claim that it was sent.
+ */
+export const storedNotice =
+  "Je aanvraag is bij ons opgeslagen. Bewaar deze referentie: zo vinden we je aanvraag meteen terug, ook als je (nog) geen bevestigingsmail ontvangen hebt.";
+
 export const unavailableMessage =
   "Je aanvraag kon niet worden verstuurd en is niet opgeslagen. Controleer je verbinding en probeer het opnieuw, of bel ons.";
 

@@ -13,6 +13,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { z } from "zod";
 
 import { ownerPermissions, staffPermissions } from "./admin-fixtures";
+import { asAccessProbe, isAccessProbe } from "./access-probe";
 
 /**
  * A Clerk stand-in: the tests set who is signed in; useAuth/useUser follow it like Clerk's hooks.
@@ -159,6 +160,9 @@ const location = (router: { state: { location: { pathname: string; searchStr: st
   `${router.state.location.pathname}${router.state.location.searchStr}`;
 const adminCalls = () =>
   fetchMock.mock.calls.filter(([url]) => String(url) === `${API}/api/v1/admin/session`);
+/** F4.14: GET /me/access, asked before the admin session. */
+const probeCalls = () =>
+  fetchMock.mock.calls.filter(([url]) => String(url) === `${API}/api/v1/me/access`);
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -174,10 +178,13 @@ beforeEach(() => {
   dataFetchMock = vi.fn(async () => json(503, { error: { code: "SERVICE_UNAVAILABLE" } }));
   // The access check (GET /admin/session) and the panel's data calls are answered separately, so
   // the guard tests keep exact counts of access checks.
-  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
-    String(url).startsWith(`${API}/api/v1/admin/`) && String(url) !== `${API}/api/v1/admin/session`
-      ? dataFetchMock(url, init)
-      : fetchMock(url, init),
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) =>
+    isAccessProbe(url)
+      ? asAccessProbe(await fetchMock(url, init))
+      : String(url).startsWith(`${API}/api/v1/admin/`) &&
+          String(url) !== `${API}/api/v1/admin/session`
+        ? dataFetchMock(url, init)
+        : fetchMock(url, init),
   );
   queryClient = new QueryClient();
 });
@@ -243,8 +250,10 @@ describe("signed-in customer", () => {
     expect(adminNav()).toBeNull();
     expect(screen.queryByText(/Alles onder controle/)).toBeNull();
     expect(router.state.location.pathname).toBe("/admin");
-    const [, init] = adminCalls()[0]!;
+    const [, init] = probeCalls()[0]!;
     expect((init as RequestInit).headers).toMatchObject({ authorization: "Bearer session-token" });
+    // F4.14: a customer is recognised from the access probe; no expected 403 from /admin/session.
+    expect(adminCalls()).toHaveLength(0);
   });
 
   it("is blocked on /admin?tab=prijzen as well", async () => {
@@ -275,7 +284,8 @@ describe("signed-in customer", () => {
 
   it("sees no admin link in the header but keeps the account menu", async () => {
     await renderAt("/", { header: true });
-    await waitFor(() => expect(adminCalls().length).toBeGreaterThan(0));
+    await waitFor(() => expect(probeCalls().length).toBeGreaterThan(0));
+    expect(adminCalls()).toHaveLength(0);
     expect(screen.queryByTestId("admin-link")).toBeNull();
     expect(screen.getByTestId("user-button")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Afmelden" })).toBeInTheDocument();
@@ -445,7 +455,7 @@ describe("expired or refused session", () => {
     ).toBeInTheDocument();
     expect(adminNav()).toBeNull();
     expect(router.state.location.pathname).toBe("/admin");
-    expect(adminCalls()).toHaveLength(2);
+    expect(probeCalls()).toHaveLength(2);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Opnieuw aanmelden" }));
     });
@@ -457,7 +467,7 @@ describe("expired or refused session", () => {
     const router = await renderAt("/sign-in?redirect=%2Fadmin");
     expect(await screen.findByText(/Je aanmelding kon niet bevestigd worden/)).toBeInTheDocument();
     expect(router.state.location.pathname).toMatch(/^\/sign-in\/?$/);
-    expect(adminCalls()).toHaveLength(2);
+    expect(probeCalls()).toHaveLength(2);
   });
 });
 

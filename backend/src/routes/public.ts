@@ -35,11 +35,14 @@ import type { MediaStorage } from "../media/storage.ts";
 import type { IdentityProvider } from "../auth/identity.ts";
 import { sendMediaFile } from "./media-file.ts";
 
-/** Cacheable public GET: short public cache plus a weak ETag (304 when unchanged). */
+/**
+ * Cacheable public GET: short public cache plus a weak ETag (304 when unchanged). maxAge 0 means
+ * "no-cache": a cache may keep the body but must revalidate it with the ETag on every use.
+ */
 function cached(request: FastifyRequest, reply: FastifyReply, data: unknown, maxAge = 60) {
   const body = { data };
   const etag = etagOf(body);
-  reply.header("cache-control", `public, max-age=${maxAge}`);
+  reply.header("cache-control", maxAge === 0 ? "public, no-cache" : `public, max-age=${maxAge}`);
   reply.header("etag", etag);
   if (request.headers["if-none-match"] === etag) return reply.status(304).send();
   return reply.send(body);
@@ -249,8 +252,10 @@ export const publicRoutes =
 
     // ---- Gallery (F4.11) --------------------------------------------------------------------
     // Published items only. Short cache with ETag: a new or deactivated photo shows within a minute.
+    // F4.14: always revalidated (ETag → 304), so a replaced or hidden photo is never listed from
+    // a cache while its old image URL already answers 404.
     app.get("/gallery", async (request, reply) =>
-      cached(request, reply, await publicGallery(app.db), 60),
+      cached(request, reply, await publicGallery(app.db), 0),
     );
     // One stored WebP of a photo that a published item shows; any other id gives 404. The id and
     // variant are validated; the file path comes from the database, never from the request.
@@ -260,7 +265,11 @@ export const publicRoutes =
       async (request, reply) => {
         const { assetId, variant } = parseInput(mediaParams, request.params);
         const file = media ? await publicMediaFile(app.db, media, assetId, variant) : null;
-        if (!file) throw new ApiError(404, "NOT_FOUND", "Deze afbeelding bestaat niet.");
+        if (!file) {
+          // Never cache a miss: an id may become visible later (publishing) and must then load.
+          reply.header("cache-control", "no-store");
+          throw new ApiError(404, "NOT_FOUND", "Deze afbeelding bestaat niet.");
+        }
         // Public photos may be shown by the website on another origin (local test: :3100 → :3101).
         reply.header("cross-origin-resource-policy", "cross-origin");
         // A photo never changes under its id (replacing creates a new asset); one day, so that a

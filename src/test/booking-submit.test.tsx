@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Booking } from "@/components/autowas/booking";
+import { storedNotice } from "@/lib/public-api";
 import { WithSite } from "./site-fixtures";
 
 /** F4.5: sending the detailing wizard to POST /api/v1/booking-requests. */
@@ -113,7 +114,11 @@ describe("booking wizard → API", { timeout: 20_000 }, () => {
     fireEvent.click(within(notice).getByRole("button", { name: /akkoord/i }));
     expect(sendButton()).toBeEnabled();
     await act(async () => click(/Aanvraag versturen/));
-    expect(await screen.findByTestId("booking-sent")).toHaveTextContent("AF-2027-00001");
+    const sent = await screen.findByTestId("booking-sent");
+    expect(sent).toHaveTextContent("AF-2027-00001");
+    // F4.14: stored, not "a mail was sent".
+    expect(within(sent).getByTestId("stored-reference")).toHaveTextContent(storedNotice);
+    expect(sent).not.toHaveTextContent(/ontvangstbevestiging per e-mail|mail is verstuurd|SMTP/i);
     expect(bookingCalls()).toHaveLength(2);
     expect(sentBody(1).expectedTotalCents).toBe(18900);
   });
