@@ -302,6 +302,10 @@ function Portal() {
   );
   // F4.10: until the registration is completed, the portal shows only the onboarding step.
   const onboarding = profile.data !== undefined && !profile.data.onboardingCompleted;
+  // F4.12: came from the booking wizard; the draft waits in this tab's sessionStorage.
+  const fromBooking = search.terug === "boeken";
+  const navigate = useNavigate();
+  const backToBooking = () => void navigate({ to: "/exclusieve-detailing", hash: "boeken" });
 
   return (
     <div className="customer-portal account-portal">
@@ -333,12 +337,25 @@ function Portal() {
             ))}
           </nav>
         )}
+        {fromBooking && (
+          <p className="account-return" role="status" data-testid="account-return">
+            <span>
+              Je aanvraag voor exclusieve detailing staat nog klaar. Wat je al koos, blijft bewaard.
+            </span>
+            <Link to="/exclusieve-detailing" hash="boeken" className="button light small">
+              Terug naar je aanvraag
+            </Link>
+          </p>
+        )}
         {profile.isPending ? (
           <Loading label="Je account laden…" />
         ) : profile.isError ? (
           <AccountError error={profile.error} onRetry={() => void profile.refetch()} />
         ) : onboarding ? (
-          <OnboardingForm profile={profile.data} />
+          <OnboardingForm
+            profile={profile.data}
+            {...(fromBooking ? { onCompleted: backToBooking } : {})}
+          />
         ) : tab === "profiel" ? (
           <ProfileEditor profile={profile.data} />
         ) : tab === "afspraken" && ref ? (

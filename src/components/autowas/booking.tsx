@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -13,6 +14,7 @@ import {
   Pencil,
   RotateCcw,
   Truck,
+  UserRound,
 } from "lucide-react";
 import {
   euros,
@@ -31,14 +33,22 @@ import {
   locationLabel,
   municipalityFor,
   preferredPeriods,
+  applyProfile,
+  overwriteWithProfile,
   prefillCustomer,
+  profilePrefill,
   quoteForDraft,
-  restoreDraft,
+  restoreStoredDraft,
+  samePrefill,
+  serializeDraft,
   stepErrors,
+  usesServiceAddress,
   totalLabel,
   travelLabel,
   zoneFor,
   type BookingDraft,
+  type BookingProfile,
+  type ProfilePrefill,
   type StepErrors,
   type StepField,
 } from "@/lib/booking-request";
@@ -50,11 +60,21 @@ import {
   type SubmitResult,
 } from "@/lib/public-api";
 import { useFormSubmission } from "./form-submit";
+import { useSiteAuth } from "./admin-access";
+import { ACCOUNT_DATA, accountErrorMessage, useBookingProfile } from "./account-data";
+import { accountTypeLabel, formatAddress, formatVat, missingLabel } from "@/lib/account-api";
 import { detailSectionsFor } from "./detail-prices";
 import { CatalogUnavailable, useBookingModel, useSiteInfo } from "./site-data";
 
-/** Kept in sessionStorage only, so a later sign-in redirect (Clerk) does not lose the request. */
+/**
+ * Kept in sessionStorage only (this tab), so a sign-in or profile step does not lose the request.
+ * F4.12: the stored draft names its owner (a guest or one Clerk user); another account never
+ * gets it (restoreStoredDraft).
+ */
 const DRAFT_KEY = "autowas-booking-request";
+
+/** Where the signed-in customer is with their account in the wizard (F4.12). */
+type AccountState = "guest" | "loading" | "error" | "incomplete" | "ready";
 
 /** Icons for the seeded vehicle categories; a category the owner adds later gets the car icon. */
 const vehicleIcons: Partial<Record<string, typeof Car>> = {
@@ -246,11 +266,40 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
   const [acceptedTotal, setAcceptedTotal] = useState<number | null | undefined>(undefined);
   const [sent, setSent] = useState<{ reference: string | null } | null>(null);
   const [today, setToday] = useState("");
-  const restored = useRef(false);
+  /** The draft was restored for the current visitor (after Clerk loaded). */
+  const [restored, setRestored] = useState(false);
+  /** Whose draft this is: a guest (null) or a Clerk user id; undefined until restored. */
+  const draftOwner = useRef<string | null | undefined>(undefined);
+  // F4.12: the signed-in visitor's own profile (GET /api/v1/me), never another account's.
+  const auth = useSiteAuth();
+  const authReady = auth.ready ?? true;
+  const owner = auth.userId ?? null;
+  const queryClient = useQueryClient();
+  const profileQuery = useBookingProfile(owner);
+  const profile: BookingProfile | null = owner && profileQuery.data ? profileQuery.data : null;
+  const prefill = profile ? profilePrefill(profile) : null;
+  /** The profile values taken over into this draft, per user; later responses never overwrite. */
+  const [applied, setApplied] = useState<{ owner: string; prefill: ProfilePrefill } | null>(null);
+  const accountState: AccountState = !owner
+    ? "guest"
+    : profileQuery.isError
+      ? "error"
+      : !profile || (profileQuery.isFetching && !applied)
+        ? "loading"
+        : !profile.onboardingCompleted
+          ? "incomplete"
+          : "ready";
+  const profileChanged =
+    prefill !== null &&
+    applied !== null &&
+    applied.owner === owner &&
+    !samePrefill(applied.prefill, prefill);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
 
+  // Restore once, as soon as Clerk knows who is visiting: the stored draft must belong to them.
   useEffect(() => {
+    if (!authReady || restored) return;
     let stored: string | null = null;
     try {
       stored = sessionStorage.getItem(DRAFT_KEY);
@@ -258,35 +307,75 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
       stored = null;
     }
     const now = dateKey(new Date());
-    const draftFromStorage = restoreDraft(
+    const fromStorage = restoreStoredDraft(
       stored,
+      owner,
       model.vehicles.map((v) => v.id),
     );
+    if (fromStorage.discarded) removeStoredDraft();
     const next = {
-      ...draftFromStorage,
-      customer: prefillCustomer(draftFromStorage.customer, customer),
+      ...fromStorage.draft,
+      customer: prefillCustomer(fromStorage.draft.customer, customer),
     };
     setToday(now);
     setDraft(next);
-    if (stored) {
+    if (fromStorage.restored) {
       const open = firstIncompleteStep(model, next, now);
       const resume = open === -1 ? LAST_STEP : open;
       setStep(resume);
       setFurthest(resume);
     }
-    restored.current = true;
-    // Only on mount: a profile arriving later must not overwrite what the customer typed.
+    draftOwner.current = owner;
+    setRestored(true);
+    // Only once: a profile arriving later must not overwrite what the customer typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [authReady]);
+
+  // Another account (or a sign-out) never keeps the previous user's draft or profile data. A guest
+  // who signs in keeps the request; their profile then fills only what is still empty.
+  useEffect(() => {
+    if (!restored || draftOwner.current === undefined || draftOwner.current === owner) return;
+    if (draftOwner.current !== null) {
+      removeStoredDraft();
+      setDraft({ ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) });
+      setStep(0);
+      setFurthest(0);
+      setSent(null);
+      setShowErrors(false);
+      reset();
+      setAcceptedTotal(undefined);
+    }
+    draftOwner.current = owner;
+    setApplied(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owner, restored]);
+
+  // The profile is taken over once per user, filling only empty fields (applyProfile). Never an
+  // outdated cached copy that is being reloaded (e.g. back from the registration step): the
+  // wizard waits for the current answer.
+  const profileSettled = !profileQuery.isFetching;
+  useEffect(() => {
+    if (!restored || !owner || !prefill || !profileSettled || draftOwner.current !== owner) return;
+    if (applied?.owner === owner) return;
+    setDraft((previous) => applyProfile(previous, prefill));
+    setApplied({ owner, prefill });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, owner, profile, profileSettled]);
 
   useEffect(() => {
-    if (!restored.current) return;
+    if (!restored) return;
     try {
-      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      sessionStorage.setItem(DRAFT_KEY, serializeDraft(draft, draftOwner.current ?? null));
     } catch {
       /* storage unavailable: the request simply is not kept */
     }
-  }, [draft]);
+  }, [draft, restored]);
+
+  // The API asked for the registration first: reload the profile so the wizard shows that step.
+  useEffect(() => {
+    if (result?.kind === "profile-incomplete" || result?.kind === "account")
+      void queryClient.invalidateQueries({ queryKey: [ACCOUNT_DATA, "me", "booking"] });
+  }, [result, queryClient]);
 
   const quote = quoteForDraft(model, draft);
   const errors = stepErrors(model, draft, step, today);
@@ -333,7 +422,7 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
   }
 
   async function send() {
-    if (submitting) return;
+    if (submitting || accountState === "loading" || accountState === "incomplete") return;
     const open = firstIncompleteStep(model, draft, today);
     if (open !== -1) {
       go(open);
@@ -346,17 +435,25 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
     if (response?.kind === "stored") {
       setSent({ reference: response.reference });
       setAcceptedTotal(undefined);
-      setDraft({ ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) });
-      try {
-        sessionStorage.removeItem(DRAFT_KEY);
-      } catch {
-        /* storage unavailable */
-      }
+      setDraft(freshDraft());
+      removeStoredDraft();
     }
   }
 
+  /** An empty draft, with the account's contact details again for a signed-in customer. */
+  function freshDraft(): BookingDraft {
+    const base = { ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) };
+    return prefill ? applyProfile(base, prefill) : base;
+  }
+
+  function takeOverProfile() {
+    if (!prefill || !owner) return;
+    update(overwriteWithProfile(draft, prefill));
+    setApplied({ owner, prefill });
+  }
+
   function restart() {
-    setDraft({ ...emptyDraft, customer: prefillCustomer(emptyDraft.customer, customer) });
+    setDraft(freshDraft());
     reset();
     setAcceptedTotal(undefined);
     setFurthest(0);
@@ -508,6 +605,26 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                       />
                       <FieldError errors={visibleErrors} field="street" />
                     </label>
+                    {prefill?.address &&
+                      (usesServiceAddress(draft, prefill) ? (
+                        <p className="aw-bk-account-note" data-testid="service-address-note">
+                          <UserRound size={16} aria-hidden="true" />
+                          <span>
+                            Je standaard serviceadres uit je account. Je kan het voor deze aanvraag
+                            aanpassen; je vaste profiel wordt niet gewijzigd.
+                          </span>
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="aw-bk-use-address"
+                          onClick={() => prefill.address && update(prefill.address)}
+                        >
+                          <MapPin size={15} aria-hidden="true" /> Mijn standaard serviceadres
+                          gebruiken ({prefill.address.street}, {prefill.address.postcode}{" "}
+                          {prefill.address.city})
+                        </button>
+                      ))}
 
                     <div className="aw-bk-zone" aria-live="polite">
                       {zone ? (
@@ -764,6 +881,15 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
 
             {step === 4 && (
               <div className="aw-bk-step">
+                <AccountDetails
+                  state={accountState}
+                  profile={profile}
+                  error={profileQuery.error}
+                  authEnabled={auth.enabled}
+                  changed={profileChanged}
+                  onTakeOver={takeOverProfile}
+                  onRetry={() => void profileQuery.refetch()}
+                />
                 <div className="aw-form__row">
                   <label className="aw-field" htmlFor="bk-firstName">
                     Voornaam
@@ -799,9 +925,25 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                       autoComplete="email"
                       maxLength={255}
                       value={draft.customer.email}
+                      readOnly={profile !== null}
                       onChange={(e) => updateCustomer({ email: e.target.value })}
                       {...errorProps(visibleErrors, "email")}
+                      // The hint below belongs to the field's description, not to its name.
+                      aria-label="E-mailadres"
+                      aria-describedby={
+                        [
+                          visibleErrors.email ? "bk-email-error" : "",
+                          profile ? "bk-email-hint" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
+                      }
                     />
+                    {profile && (
+                      <small className="aw-field__hint" id="bk-email-hint">
+                        Het e-mailadres van je account. Wijzigen kan via Mijn account.
+                      </small>
+                    )}
                     <FieldError errors={visibleErrors} field="email" />
                   </label>
                   <label className="aw-field" htmlFor="bk-phone">
@@ -939,6 +1081,18 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                   </li>
                 </ul>
 
+                {accountState === "ready" && profile && (
+                  <p className="aw-bk-note" data-testid="booking-account-summary">
+                    <strong>
+                      Aanvraag als {accountTypeLabel[profile.accountType ?? "individual"]}
+                    </strong>
+                    {profile.companyActive && profile.company
+                      ? ` · ${profile.company.companyName}`
+                      : ""}
+                    . Facturatiegegevens nemen we over uit je account.
+                  </p>
+                )}
+                {accountState === "incomplete" && <ProfileIncomplete />}
                 <BookingSubmitFeedback
                   result={result}
                   acceptedTotal={acceptedTotal}
@@ -982,6 +1136,8 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                   onClick={() => void send()}
                   disabled={
                     submitting ||
+                    accountState === "loading" ||
+                    accountState === "incomplete" ||
                     (result?.kind === "price-changed" && acceptedTotal !== result.quote.totalCents)
                   }
                   aria-busy={submitting}
@@ -1047,6 +1203,7 @@ function BookingSubmitFeedback({
       </div>
     );
   }
+  if (result.kind === "profile-incomplete") return <ProfileIncomplete message={result.message} />;
   return (
     <div className="aw-handoff aw-handoff--error" role="alert">
       <strong>Je aanvraag is niet verstuurd.</strong>
@@ -1056,6 +1213,166 @@ function BookingSubmitFeedback({
           : result.kind === "invalid" && Object.keys(result.fields).length
             ? `${result.message} ${Object.values(result.fields).join(" ")}`
             : result.message}
+      </p>
+    </div>
+  );
+}
+
+function removeStoredDraft() {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** The registration is not completed yet: the profile step first, the draft stays in this tab. */
+function ProfileIncomplete({ message }: { message?: string }) {
+  return (
+    <div className="aw-handoff aw-handoff--error" role="alert" data-testid="profile-incomplete">
+      <strong>Vervolledig eerst je profiel.</strong>
+      <p>
+        {message ??
+          "Je bent aangemeld, maar je registratie is nog niet voltooid. Vul je gegevens één keer aan in Mijn account."}{" "}
+        Je gekozen behandelingen en voorkeuren blijven bewaard.
+      </p>
+      <Link to="/account" search={{ terug: "boeken" }} className="aw-btn aw-btn--outline">
+        Profiel vervolledigen <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+    </div>
+  );
+}
+
+const businessFields = ["companyName", "vatNumber", "billingAddress"];
+
+/**
+ * F4.12: what the wizard knows from the account. The contact details are taken over and may be
+ * changed for this request only; company and billing details come from the stored profile (the
+ * API reads them itself) and are changed in Mijn account, never through a booking.
+ */
+function AccountDetails({
+  state,
+  profile,
+  error,
+  authEnabled,
+  changed,
+  onTakeOver,
+  onRetry,
+}: {
+  state: AccountState;
+  profile: BookingProfile | null;
+  error: unknown;
+  authEnabled: boolean;
+  changed: boolean;
+  onTakeOver: () => void;
+  onRetry: () => void;
+}) {
+  if (state === "guest")
+    return authEnabled ? (
+      <p className="aw-bk-account-note" data-testid="booking-guest-note">
+        <UserRound size={16} aria-hidden="true" />
+        <span>
+          Heb je een account?{" "}
+          <Link
+            to="/sign-in/$"
+            params={{ _splat: "" }}
+            search={{ redirect: "/exclusieve-detailing" }}
+          >
+            Meld je aan
+          </Link>{" "}
+          en we vullen je gegevens in. Je keuzes blijven bewaard. Zonder account aanvragen kan ook.
+        </span>
+      </p>
+    ) : null;
+  if (state === "loading")
+    return (
+      <p className="aw-bk-account-note" role="status" data-testid="booking-account-loading">
+        <UserRound size={16} aria-hidden="true" />
+        <span>Je accountgegevens worden geladen…</span>
+      </p>
+    );
+  if (state === "error")
+    return (
+      <div className="aw-bk-account" role="alert" data-testid="booking-account-error">
+        <p>
+          {accountErrorMessage(error)} Je kan je gegevens hieronder zelf invullen voor deze
+          aanvraag.
+        </p>
+        <button type="button" className="aw-bk-use-address" onClick={onRetry}>
+          <RotateCcw size={14} aria-hidden="true" /> Opnieuw laden
+        </button>
+      </div>
+    );
+  if (state === "incomplete" || !profile) return <ProfileIncomplete />;
+  const business = profile.companyActive && profile.company !== null;
+  const missing = profile.missing.filter((field) => businessFields.includes(field));
+  return (
+    <div className="aw-bk-account" data-testid="booking-account">
+      <p className="aw-bk-account__head">
+        <Check size={16} aria-hidden="true" />
+        <span>
+          <strong>Gegevens overgenomen uit je account.</strong> Je vraagt aan als{" "}
+          <strong data-testid="booking-account-type">
+            {accountTypeLabel[profile.accountType ?? "individual"]}
+          </strong>
+          .
+        </span>
+      </p>
+      {changed && (
+        <p className="aw-bk-account__changed" role="status" data-testid="profile-changed">
+          <span>Je accountgegevens zijn intussen gewijzigd.</span>
+          <button type="button" className="aw-bk-use-address" onClick={onTakeOver}>
+            Nieuwe gegevens overnemen
+          </button>
+        </p>
+      )}
+      {business && profile.company && (
+        <dl className="aw-bk-account__company" data-testid="booking-company">
+          <div>
+            <dt>Bedrijf</dt>
+            <dd>{profile.company.companyName}</dd>
+          </div>
+          {profile.company.vatNumber && (
+            <div>
+              <dt>Btw-nummer</dt>
+              <dd>{formatVat(profile.company.vatNumber)}</dd>
+            </div>
+          )}
+          {profile.company.enterpriseNumber && (
+            <div>
+              <dt>Ondernemingsnummer</dt>
+              <dd>{profile.company.enterpriseNumber}</dd>
+            </div>
+          )}
+          {profile.company.billingEmail && (
+            <div>
+              <dt>Facturatie-e-mail</dt>
+              <dd>{profile.company.billingEmail}</dd>
+            </div>
+          )}
+          {profile.billingAddress && (
+            <div>
+              <dt>Facturatieadres</dt>
+              <dd>{formatAddress(profile.billingAddress)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {business && missing.length > 0 && (
+        <p data-testid="booking-company-missing">
+          Nog niet in je profiel: {missing.map((field) => missingLabel[field] ?? field).join(", ")}.{" "}
+          <Link to="/account" search={{ tab: "profiel", terug: "boeken" }}>
+            Aanvullen in Mijn account
+          </Link>
+        </p>
+      )}
+      <p className="aw-bk-account__scope">
+        Deze wijzigingen gelden alleen voor deze aanvraag. Je vaste profiel wordt niet aangepast. Je
+        profiel wijzig je in{" "}
+        <Link to="/account" search={{ tab: "profiel" }}>
+          Mijn account
+        </Link>
+        .
       </p>
     </div>
   );

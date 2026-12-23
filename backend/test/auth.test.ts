@@ -208,6 +208,19 @@ async function call(
 }
 
 const me = (bearer?: string) => call("GET", "/api/v1/me", bearer ? { bearer } : {});
+/** F4.12: a signed-in booking needs a completed registration (POST /me/onboarding). */
+async function register(bearer: string) {
+  const done = await call("POST", "/api/v1/me/onboarding", {
+    bearer,
+    payload: {
+      firstName: "Nieuwe",
+      lastName: "Klant",
+      phone: "0470 12 34 56",
+      accountType: "individual",
+    },
+  });
+  assert.equal(done.status, 200, JSON.stringify(done.json));
+}
 
 let sequence = 0;
 function bookingBody(email: string): Json {
@@ -760,7 +773,11 @@ describe("customer identity and guest linking", () => {
       404,
     );
 
-    // Signed in, a new request is linked directly to the customer.
+    // Signed in, a new request is linked directly to the customer once the registration is done.
+    const incomplete = await book("nieuwe.klant@example.be", bearer);
+    assert.equal(incomplete.status, 409);
+    assert.equal(incomplete.json["error"].code, "PROFILE_INCOMPLETE");
+    await register(bearer);
     const signedIn = await book("nieuwe.klant@example.be", bearer);
     assert.equal(signedIn.status, 201);
     const [stored] = await t.db
@@ -1064,6 +1081,7 @@ describe("customer API: own data only", () => {
     const b = token(userId("ownerb"));
     await me(a);
     await me(b);
+    await register(a);
     const requestA = await book("owner-a@example.be", a);
     const reference = requestA.json["data"].reference as string;
 

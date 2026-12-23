@@ -38,6 +38,10 @@ export type SubmitResult =
   | { kind: "key-conflict"; message: string }
   | { kind: "rate-limited"; message: string }
   | { kind: "session-expired"; message: string }
+  /** F4.12: a signed-in booker whose registration is not completed yet; nothing was stored. */
+  | { kind: "profile-incomplete"; message: string }
+  /** F4.12: the account cannot be used (e-mail address not verified, account blocked). */
+  | { kind: "account"; message: string }
   | { kind: "unavailable"; message: string };
 
 export const sessionExpiredMessage =
@@ -79,7 +83,7 @@ export async function submitPublicForm(
     formToken: string | null;
     /**
      * Clerk session token of a signed-in visitor (F4.7): the API then links the request to the
-     * customer. Guests send none; the request is accepted either way.
+     * customer record of that user, also for owner and staff (F4.12). Guests send none.
      */
     sessionToken?: string | null;
     fetchImpl?: typeof fetch;
@@ -128,6 +132,21 @@ export async function submitPublicForm(
   }
   if (response.status === 409 && code === "PRICE_CHANGED" && error["quote"]) {
     return { kind: "price-changed", message, quote: error["quote"] as ServerQuote };
+  }
+  if (response.status === 409 && code === "PROFILE_INCOMPLETE") {
+    return {
+      kind: "profile-incomplete",
+      message:
+        message || "Vervolledig eerst je profiel in Mijn account. Je aanvraag blijft bewaard.",
+    };
+  }
+  if (response.status === 403) {
+    return {
+      kind: "account",
+      message:
+        message ||
+        "Je account kan nu niet gebruikt worden voor een aanvraag. Controleer Mijn account.",
+    };
   }
   if (response.status === 409 && code === "DUPLICATE_REQUEST") {
     return { kind: "duplicate", message, reference: str(error["reference"]) || null };

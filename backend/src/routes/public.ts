@@ -32,6 +32,7 @@ import { submitEnquiry, type EnquiryKind } from "../services/enquiries.service.t
 import { publicGallery, publicMediaFile } from "../services/media.service.ts";
 import { mediaParams } from "../schemas/admin.ts";
 import type { MediaStorage } from "../media/storage.ts";
+import type { IdentityProvider } from "../auth/identity.ts";
 import { sendMediaFile } from "./media-file.ts";
 
 /** Cacheable public GET: short public cache plus a weak ETag (304 when unchanged). */
@@ -107,6 +108,8 @@ export const publicRoutes =
     limits: RateLimits,
     abuse: AbuseConfig & { signingSecret: string },
     media: MediaStorage | null = null,
+    /** F4.12: links a signed-in booker (customer, owner or staff) to their customer record. */
+    identity: IdentityProvider | null = null,
   ): FastifyPluginAsync =>
   async (app) => {
     app.addHook("onSend", async (request, reply, payload) => {
@@ -194,6 +197,8 @@ export const publicRoutes =
         enforceFormTiming(request, abuse, "booking-request", input.formToken);
         const { created, view } = await submitBookingRequest(app.db, input, {
           principal: request.principal,
+          identity,
+          requestId: request.id,
           idempotencyKey: key,
           // request.ip honours X-Forwarded-For only from TRUST_PROXY; a client cannot pick it.
           dailyQuota: {

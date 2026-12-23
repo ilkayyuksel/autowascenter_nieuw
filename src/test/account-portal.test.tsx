@@ -193,7 +193,12 @@ async function renderAccount(path: string) {
   const accountRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/account",
-    validateSearch: z.object({ tab: param, status: param, ref: param }),
+    validateSearch: z.object({
+      tab: param,
+      status: param,
+      ref: param,
+      terug: z.enum(["boeken"]).optional().catch(undefined),
+    }),
     component: Account,
   });
   const signInRoute = createRoute({
@@ -584,6 +589,30 @@ describe("onboarding (F4.10)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Registratie voltooien" }));
     });
     expect(sent("POST", "/onboarding")).toHaveLength(1);
+  });
+
+  it("F4.12: from the booking wizard, returns to the request after the registration", async () => {
+    handler = ({ method, path }) => {
+      if (method === "GET" && path === "") return json(200, { data: fresh });
+      if (method === "POST" && path === "/onboarding")
+        return json(200, { data: { ...profile, onboardingCompleted: true } });
+      return json(200, { data: [] });
+    };
+    const router = await renderAccount("/account?terug=boeken");
+    await screen.findByTestId("account-onboarding");
+    const banner = screen.getByTestId("account-return");
+    expect(banner).toHaveTextContent("Je aanvraag voor exclusieve detailing staat nog klaar.");
+    expect(within(banner).getByRole("link", { name: "Terug naar je aanvraag" })).toHaveAttribute(
+      "href",
+      "/exclusieve-detailing#boeken",
+    );
+    fireEvent.change(screen.getByLabelText(/^Gsm-nummer/), { target: { value: "0470 12 34 56" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Particulier/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Registratie voltooien" }));
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/exclusieve-detailing"));
+    expect(router.state.location.hash).toBe("boeken");
   });
 
   it("keeps the input and shows the server's field errors", async () => {

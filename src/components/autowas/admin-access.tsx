@@ -26,6 +26,13 @@ export interface SiteAuth {
    * Clerk's token cache, for one retry after the API answered 401. Absent without Clerk.
    */
   sessionToken?: (fresh: boolean) => Promise<string | null>;
+  /**
+   * F4.12: whether Clerk finished loading (absent: nothing to wait for) and the signed-in Clerk
+   * user id (null for a guest). The booking wizard keys its draft and profile on it; it is never
+   * sent to the API as identity, which comes from the session token only.
+   */
+  ready?: boolean;
+  userId?: string | null;
 }
 const SiteAuthContext = createContext<SiteAuth>({ enabled: false, apiOrigin: "" });
 export const SiteAuthProvider = SiteAuthContext.Provider;

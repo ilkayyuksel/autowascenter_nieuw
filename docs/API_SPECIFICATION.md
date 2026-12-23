@@ -93,7 +93,7 @@ Er bestaat **geen** endpoint voor carwashreservaties, beschikbare tijdsloten of 
 |---|---|---|---|---|
 | POST | `/form-tokens` | `{form: "booking-request"\|"contact"\|"business-quote"\|"gift-card"}` | `200 {data:{form, formToken, issuedAt, expiresAt}}` (`no-store`); slaat niets op | 60/min |
 | POST | `/quotes` | `QuoteInput` (§5.2) | `200 {data: Quote}`; regels die niet kloppen staan in `violations`, de status blijft `200`. Onbekend voertuig: `400`. Niets wordt opgeslagen | 60/min |
-| POST | `/booking-requests` | `BookingRequestInput` (§5.1) + `Idempotency-Key` | `201 {data: BookingRequest}` · `200` bij een herhaalde key met dezelfde inhoud · `400`/`409`/`422` | 5 per 10 min |
+| POST | `/booking-requests` | `BookingRequestInput` (§5.1) + `Idempotency-Key`, optioneel `Authorization: Bearer <Clerk-sessietoken>` (§13) | `201 {data: BookingRequest}` · `200` bij een herhaalde key met dezelfde inhoud · `400`/`409`/`422` · aangemeld ook `409 PROFILE_INCOMPLETE`, `403 EMAIL_NOT_VERIFIED`/`ACCOUNT_DISABLED`, `503 IDENTITY_UNAVAILABLE` | 5 per 10 min |
 | POST | `/enquiries/contact` | `contactSchema` (`src/lib/commercial.ts`): `{name,email,phone,subject,message}` | `201 {data:{reference,type,status,createdAt,message}}` · `200` bij replay | 5 per 10 min (gedeeld door de drie formulieren) |
 | POST | `/enquiries/business-quote` | `quoteSchema` (`commercial.ts`): `{company,contact,email,phone,count,vehicle,services[],frequency,information}` | idem | idem |
 | POST | `/enquiries/gift-card` | `{amountCents (integer, 1..100000), recipient, sender, email, message?, phone?}`; daarna `giftSchema` (`commercial.ts`) op `amountCents/100` | idem (geen betaling, geen code) | idem |
@@ -949,4 +949,47 @@ en dus een nieuwe URL.
 | `MEDIA_STORAGE_FAILED` | 503 | het volume kon niet schrijven; er wordt niets opgeslagen |
 | `MEDIA_UNAVAILABLE` | 503 | de API draait zonder `MEDIA_ROOT` |
 | `RATE_LIMITED` | 429 | meer dan 30 uploads per 10 minuten |
+
+## 13. Boeken met een klantenprofiel (F4.12)
+
+`POST /api/v1/booking-requests` blijft één endpoint voor gasten en aangemelde gebruikers. Er is
+geen tweede boekings-API. De body is ongewijzigd en strikt: `customerId`, `clerkUserId`,
+`company`, `customerAccountType`, `role` of elk ander onbekend veld geeft `400 VALIDATION_ERROR`.
+
+### 13.1 Klantidentiteit
+
+| Aanvrager | Gevolg |
+|---|---|
+| Geen `Authorization` | Gast: geen klantkoppeling, geen profielsnapshot, contactgegevens uit de body |
+| Ongeldig of verlopen token | `401 UNAUTHENTICATED`, nooit stil als gast. De website vraagt één vers token en stuurt opnieuw met dezelfde `Idempotency-Key` |
+| Geldig token (klant, eigenaar, medewerker of nieuwe gebruiker) | `resolveCustomerAccount`: eigen klantrecord op Clerk-user-id, anders koppelen of aanmaken op het **geverifieerde** primaire e-mailadres (één ongekoppeld record → koppelen; geen → nieuw; meerdere → nieuw, niets samengevoegd). Advisory locks voorkomen dubbele records bij gelijktijdige aanvragen |
+| Registratie niet voltooid | `409 PROFILE_INCOMPLETE`: niets opgeslagen. Het klantrecord kan wel aangemaakt zijn; de registratie gebeurt via `POST /me/onboarding` |
+| E-mailadres niet geverifieerd / account geblokkeerd | `403 EMAIL_NOT_VERIFIED` / `403 ACCOUNT_DISABLED`: geen record, geen koppeling |
+| Clerk onbereikbaar bij een eerste koppeling | `503 IDENTITY_UNAVAILABLE` |
+
+Eigenaar en medewerkers handelen hier als klant. De statusgebeurtenis heeft actor `customer` met
+hun `customer_id` en zonder `staff_member_id`. Er wordt geen `staff_members`-rij gelezen voor
+rechten of geschreven, en `/admin` blijft afhangen van de bestaande staffrol.
+
+### 13.2 Wat in de aanvraag komt
+
+| Veld | Bron bij een aangemelde boeker |
+|---|---|
+| `contact_first_name`, `contact_last_name`, `contact_phone`, opmerkingen | body (de wizard vult ze uit het profiel; ze mogen voor deze aanvraag afwijken, het profiel verandert niet) |
+| `contact_email` | altijd het e-mailadres van het klantrecord (kopie van het geverifieerde Clerk-adres), nooit de body |
+| `customer_account_type`, `company_name`, `vat_number`, `enterprise_number`, `billing_email`, `billing_*` | het opgeslagen profiel op het moment van indienen (`bookingProfileSnapshot`) |
+| `postcode`, `street`, `city` (serviceadres) | body, alleen bij `on_site`: het werkelijk gekozen adres. Bij `detailcenter` leeg. Het facturatieadres wordt hier nooit gebruikt |
+
+Prijsvalidatie (`expectedTotalCents`, `409 PRICE_CHANGED`), idempotentie, het ondertekende
+formuliertoken en de daglimiet blijven ongewijzigd.
+
+### 13.3 Website
+
+- De wizard leest het profiel met `GET /api/v1/me` via de bestaande client (`useBookingProfile`),
+  één keer per Clerk-gebruiker, en vult alleen lege velden aan. Het e-mailveld is dan alleen-lezen.
+- `409 PROFILE_INCOMPLETE` en een onvoltooide registratie tonen "Vervolledig eerst je profiel"
+  met een link naar `/account?terug=boeken`. Na de registratie keert de gebruiker terug naar
+  `/exclusieve-detailing#boeken`; de draft blijft bewaard.
+- Bedrijven zien hun bedrijfs- en facturatiegegevens uit het account. Ontbrekende velden vullen
+  ze aan in Mijn account (`?tab=profiel&terug=boeken`); een aanvraag wijzigt het profiel nooit.
 

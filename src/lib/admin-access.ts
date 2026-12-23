@@ -96,7 +96,8 @@ export async function fetchAdminAccess({
 }
 
 /** The only places a sign-in may return to. `/admin` has no sub-routes: its sections are `?tab=`. */
-const returnPaths = new Set(["/", "/account", "/admin"]);
+// F4.12: /exclusieve-detailing, so a guest who signs in during the booking wizard returns to it.
+const returnPaths = new Set(["/", "/account", "/admin", "/exclusieve-detailing"]);
 const internalBase = "https://return.invalid";
 
 /**

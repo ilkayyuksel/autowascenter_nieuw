@@ -924,3 +924,26 @@ nav.aw-quickbar { display: none; }
 .aw-gallery__state { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 24px 0; color: var(--muted-foreground); }
 @media (max-width: 1024px) { .aw-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .aw-gallery { grid-template-columns: 1fr; gap: 16px; } }
+
+/* F4.12: the booking wizard on the customer profile. Account data is marked as such, with its scope. */
+.aw-bk-account { display: grid; gap: 12px; padding: 16px 18px; border-left: 3px solid var(--aw-blue); background: var(--aw-sky); font-size: 15px; color: var(--aw-text); }
+.aw-bk-account p { margin: 0; line-height: 1.55; }
+.aw-bk-account a { color: var(--aw-blue); font-weight: 700; }
+.aw-bk-account__head { display: flex; gap: 10px; align-items: flex-start; color: var(--aw-ink); }
+.aw-bk-account__head svg { color: var(--aw-blue); flex-shrink: 0; margin-top: 3px; }
+.aw-bk-account__changed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; background: #fff; box-shadow: inset 3px 0 0 var(--aw-accent); }
+.aw-bk-account__company { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; }
+.aw-bk-account__company dt { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--aw-text); }
+.aw-bk-account__company dd { margin: 2px 0 0; font-weight: 600; color: var(--aw-ink); overflow-wrap: anywhere; }
+.aw-bk-account__scope { font-size: 14px; }
+.aw-bk-account-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; font-size: 14px; color: var(--aw-text); line-height: 1.55; }
+.aw-bk-account-note svg { color: var(--aw-blue); flex-shrink: 0; margin-top: 2px; }
+.aw-bk-account-note a { color: var(--aw-blue); font-weight: 700; }
+.aw-bk-use-address { display: inline-flex; align-items: center; gap: 6px; justify-self: start; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 14px; font-weight: 700; color: var(--aw-blue); cursor: pointer; text-align: left; }
+.aw-field input[readonly] { background: var(--aw-sky); color: var(--aw-text); }
+.aw-field__hint { font-size: 13px; font-weight: 400; color: var(--aw-text); }
+.aw-handoff .aw-btn { margin-top: 14px; }
+.account-return { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin: 0 0 20px; padding: 14px 18px; border-left: 3px solid var(--primary); background: var(--background); border-top: 1px solid var(--border); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+@media (max-width: 640px) {
+  .aw-bk-account__company { grid-template-columns: minmax(0, 1fr); }
+}

@@ -109,6 +109,36 @@ moet samen met de databank geback-upt worden. Details: `docs/MEDIA_STORAGE.md`,
 `docs/BACKEND_ARCHITECTURE.md` §21, `docs/API_SPECIFICATION.md` §12 en
 `docs/DATABASE_DESIGN.md` §16.
 
+## Update F4.12 — boekingswizard op het klantenprofiel
+
+Sinds F4.12 (commit `feat: integrate customer profiles with booking wizard`) werkt de
+boekingswizard met het klantenprofiel uit F4.10.
+
+- **Prefill.** Een aangemelde gebruiker krijgt voornaam, familienaam, gsm en het e-mailadres van
+  het account ingevuld uit `GET /api/v1/me`. Een bedrijf ziet ook bedrijfsnaam, btw-nummer,
+  ondernemingsnummer, facturatie-e-mail en facturatieadres. Bij "op locatie" wordt het standaard
+  serviceadres voorgesteld. Alleen lege velden worden ingevuld; getypte en herstelde waarden
+  blijven. Een later gewijzigd profiel wordt alleen op verzoek overgenomen ("Nieuwe gegevens
+  overnemen").
+- **Identiteit.** De API bepaalt de klant van elke aangemelde boeker (klant, eigenaar,
+  medewerker of nieuwe gebruiker) uit de Clerk-sessie, via dezelfde koppelregel als het portaal
+  (`resolveCustomerAccount`). De bekende beperking uit F4.9 is daarmee opgelost: eigenaar en
+  medewerkers boeken als hun eigen klantrecord. Hun staffrol verandert niet en de aanvraag
+  verleent geen rechten. Zonder voltooide registratie: `409 PROFILE_INCOMPLETE`, en de wizard
+  leidt naar Mijn account en terug.
+- **Snapshot.** Contactnaam en gsm mogen per aanvraag afwijken. Het e-mailadres is altijd dat van
+  het account. Accounttype, bedrijf, btw, facturatie en het gekozen serviceadres komen uit de
+  databank of de aanvraag zelf, nooit uit meegestuurde bedrijfsvelden. De trigger uit F4.10 houdt
+  ze onveranderlijk.
+- **Drafts.** De draft in sessionStorage vermeldt van wie ze is (een gast of één Clerk-gebruiker).
+  Een ander account of een afgemelde gebruiker krijgt ze nooit. Een gastdraft blijft bewaard
+  wanneer de gast zich aanmeldt.
+
+Open: aanvragen via de andere publieke formulieren (contact, offerte, cadeaubon) koppelen
+eigenaar en medewerkers nog niet aan hun klantrecord. Ontbrekende bedrijfsgegevens worden in Mijn
+account aangevuld, niet per aanvraag. Details: `docs/BOOKING_DOMAIN_RULES.md` §15,
+`docs/API_SPECIFICATION.md` §13, `docs/DATABASE_DESIGN.md` §17.
+
 De tabellen hieronder beschrijven de stand van F4.0; rijen die F4.7 veranderde, zijn aangepast.
 
 ## Statussen
@@ -198,7 +228,7 @@ rate limiting, idempotency, `/health/live` en `/health/ready`.
 |---|---|---|---|---|---|
 | Catalogus (publiek) | services, service_categories, vehicle_categories, service_offers | `GET /catalog`, `/services`, `/prices`, `/vehicle-categories`, `/service-categories`, `/combination-rules`, `/locations` (ETag, 60 s cache) | ja (`api.test.ts`) | website gebruikt ze niet | website koppelen (§13) |
 | Prijsberekening | idem + travel_zones, business_settings | `POST /quotes`, `GET /travel-zones/lookup` | ja, incl. vanaf-prijs, op aanvraag, minimum op locatie | — | — |
-| Boekingsaanvraag | booking_requests, _items, _status_events, request_quotas | `POST /booking-requests` | ja (idempotency, fingerprint, daglimiet, snapshot, `PRICE_CHANGED`) | ingelogde klant wordt niet gekoppeld (§8) | token meesturen |
+| Boekingsaanvraag | booking_requests, _items, _status_events, request_quotas | `POST /booking-requests` | ja (idempotency, fingerprint, daglimiet, snapshot, `PRICE_CHANGED`) | ingelogde klant wordt niet gekoppeld (§8); **opgelost in F4.7/F4.12** (ook eigenaar en medewerkers) | token meesturen |
 | Levenscyclus | idem | 11 admin-acties (`review`, `accept`, `final-price`, `customer-agreement`, `schedule`, `reschedule`, `release`, `complete`, `cancel`, `PATCH`) | ja (`lifecycle.test.ts`, `admin.test.ts`) | klantannulering via HTTP | `POST /me/booking-requests/:reference/cancel` |
 | Planning | detailing_work_hours, blocked_periods, opening_hours | `GET /admin/schedule`, blokkades CRUD, uren `GET/PUT` | ja; werkuren gebruikt bij voorkeursdatum en bevestiging; `WORK_HOURS_CONFLICT` bij botsing met bevestigde afspraken | geen echte beschikbaarheid voor klanten (bewust) | — |
 | Formulieren | enquiries, idempotency_keys, email_outbox | `POST /form-tokens`, `/enquiries/{contact,business-quote,gift-card}` | ja | — | — |

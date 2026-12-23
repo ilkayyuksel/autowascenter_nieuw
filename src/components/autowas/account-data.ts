@@ -17,7 +17,7 @@ import {
   createAdminClient,
   type AdminClient,
 } from "@/lib/admin-api";
-import { ACCOUNT_API_PREFIX, confirmedCancelMessage } from "@/lib/account-api";
+import { ACCOUNT_API_PREFIX, confirmedCancelMessage, type OwnProfile } from "@/lib/account-api";
 import { clearAdminAccess, useSiteAuth } from "./admin-access";
 import type { Flash } from "./admin/ui";
 
@@ -54,6 +54,26 @@ export function useAccountData<T>(
     enabled: options.enabled ?? true,
     retry: false,
     staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * F4.12: the signed-in visitor's own profile for the booking wizard (GET /api/v1/me), keyed per
+ * Clerk user so that another account never sees it. Loaded once per user; a later change made in
+ * the portal (which invalidates every account query) arrives as new data without overwriting the
+ * wizard: the customer chooses whether to take it over.
+ */
+export function useBookingProfile(
+  userId: string | null,
+): UseQueryResult<OwnProfile, AdminApiError> {
+  const api = useAccountClient();
+  return useQuery<OwnProfile, AdminApiError>({
+    queryKey: [ACCOUNT_DATA, "me", "booking", userId],
+    queryFn: () => api.get<OwnProfile>(""),
+    enabled: userId !== null,
+    retry: false,
+    staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
 }

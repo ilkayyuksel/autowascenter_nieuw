@@ -216,6 +216,12 @@ export function fromDomainError(error: DomainError): ApiError {
     }
     case "INVALID_TRANSITION":
       return new ApiError(409, "INVALID_TRANSITION", "Deze statuswijziging is niet toegestaan.");
+    case "PROFILE_INCOMPLETE":
+      return new ApiError(
+        409,
+        "PROFILE_INCOMPLETE",
+        "Vervolledig eerst je profiel in Mijn account. Je aanvraag blijft bewaard.",
+      );
     case "ONBOARDING_COMPLETED":
       return new ApiError(
         409,

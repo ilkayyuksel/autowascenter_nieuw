@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { initialCatalog, type Catalog } from "../../packages/domain/src/index.ts";
 import { PublicSiteProvider } from "@/components/autowas/site-data";
 import {
@@ -26,5 +27,13 @@ export function WithSite({
   site?: PublicSiteData;
   children: ReactNode;
 }) {
-  return <PublicSiteProvider value={site}>{children}</PublicSiteProvider>;
+  // Like the app root: react-query is available everywhere (the wizard reads the profile, F4.12).
+  const [queryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+  return (
+    <QueryClientProvider client={queryClient}>
+      <PublicSiteProvider value={site}>{children}</PublicSiteProvider>
+    </QueryClientProvider>
+  );
 }

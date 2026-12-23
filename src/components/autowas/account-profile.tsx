@@ -374,7 +374,14 @@ function PersonFields({
  * The registration step after Clerk verified the e-mail address. Until it is completed, the
  * account is not a finished registration and the portal shows only this form.
  */
-export function OnboardingForm({ profile }: { profile: OwnProfile }) {
+export function OnboardingForm({
+  profile,
+  onCompleted,
+}: {
+  profile: OwnProfile;
+  /** F4.12: after a confirmed registration, e.g. back to the booking wizard. */
+  onCompleted?: () => void;
+}) {
   const api = useAccountClient();
   const action = useAccountAction();
   const { form, setForm } = useProfileState(profile);
@@ -401,6 +408,7 @@ export function OnboardingForm({ profile }: { profile: OwnProfile }) {
           "Je registratie is voltooid.",
         );
         if (!result.ok) setErrors(result.error.fields);
+        else onCompleted?.();
       }}
     >
       <CheckCircle2 size={28} aria-hidden="true" />

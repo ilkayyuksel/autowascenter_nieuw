@@ -534,3 +534,60 @@ planningsontwerp.
   `packages/domain`. De zonetest van de admin gebruikt dezelfde functie als de wizard. Een
   toeslag wijzigen verandert geen bestaande aanvraag.
 - Promoties worden bewaard maar nooit in een prijs verrekend (B9, `appliedToPrices: false`).
+
+## 15. F4.12: de wizard op het klantenprofiel
+
+### 15.1 Particulier en bedrijf
+
+- Wie aangemeld is, vraagt aan als het accounttype van het profiel. De wizard toont dat ("Je vraagt
+  aan als Particulier/Bedrijf", in het overzicht "Aanvraag als Bedrijf · <naam>").
+- Particulier: voornaam, familienaam, e-mail en gsm. Bedrijf: contactpersoon (voor- en
+  familienaam), bedrijfsnaam, btw-nummer, ondernemingsnummer, facturatie-e-mail en
+  facturatieadres. De bedrijfsvelden komen uitsluitend uit het opgeslagen profiel. De website
+  stuurt ze niet mee en de API zou ze weigeren.
+- Ontbrekende bedrijfsgegevens worden niet verzonnen. De wizard noemt ze en verwijst naar Mijn
+  account. Een aanvraag past het vaste profiel nooit aan.
+- Gasten boeken zoals voorheen, zonder account en zonder profielsnapshot.
+
+### 15.2 Prefill en invoer
+
+- Het profiel wordt één keer per Clerk-gebruiker geladen (`GET /api/v1/me`) en vult alleen lege
+  velden: wat de klant typte of wat uit een herstelde draft komt, blijft staan. Een tokenrefresh of
+  een nieuwe profielresponse wijzigt het formulier niet.
+- Het e-mailadres is dat van het account (Clerk is de bron) en is in de wizard alleen-lezen.
+- Wijzigt het profiel tijdens het boeken (bijvoorbeeld in Mijn account), dan verschijnt "Je
+  accountgegevens zijn intussen gewijzigd" met de knop "Nieuwe gegevens overnemen". Alleen die
+  keuze overschrijft contact en serviceadres.
+- De wizard zegt duidelijk: "Deze wijzigingen gelden alleen voor deze aanvraag. Je vaste profiel
+  wordt niet aangepast."
+
+### 15.3 Serviceadres en facturatieadres
+
+- Detailcenter: het vaste adres van het detailcenter, geen serviceadres gevraagd of opgeslagen.
+- Op locatie: het standaard serviceadres van het profiel wordt voorgesteld (alleen een Belgisch
+  adres, de zones werken op Belgische postcodes). Het is per aanvraag aan te passen of te
+  vervangen; "Mijn standaard serviceadres gebruiken" zet het terug.
+- Het facturatieadres wordt nooit als serviceadres gebruikt. Het werkelijk gekozen serviceadres is
+  een snapshot van de aanvraag; een latere profielwijziging verandert het niet.
+
+### 15.4 Registratie en klantidentiteit
+
+- Een aangemelde gebruiker zonder voltooide registratie ziet "Vervolledig eerst je profiel" met
+  een link naar `/account?terug=boeken`. Versturen kan dan niet; de API zou `409
+  PROFILE_INCOMPLETE` geven. Na de registratie keert de gebruiker terug naar de wizard met de
+  bewaarde behandelingen. De registratie vraagt geen adres, dus een particulier die naar het
+  detailcenter komt, heeft er geen nodig.
+- Eigenaar en medewerkers hebben twee gescheiden identiteiten: hun staffrol (beheer) en een eigen
+  klantrecord (eigen aanvragen). Een boeking gebeurt altijd als klant: de historiek noemt de klant
+  als actor, er worden geen rechten verleend en geen staffrol gewijzigd.
+
+### 15.5 Drafts per gebruiker
+
+- De draft staat alleen in sessionStorage (dit tabblad) als `{v: 2, owner, draft}`. `owner` is
+  `null` voor een gast of de Clerk-user-id van wie hem samenstelde.
+- Een draft van een ander account, of van een account dat zich afmeldde, wordt nooit getoond en
+  meteen verwijderd. Afmelden of van account wisselen terwijl de wizard openstaat, maakt de
+  wizard leeg.
+- Een gastdraft blijft bewaard wanneer de gast zich aanmeldt (de aanmeldredirect mag de aanvraag
+  niet verliezen). Het profiel vult dan alleen de lege velden aan.
+

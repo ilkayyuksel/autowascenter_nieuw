@@ -14,6 +14,7 @@ import {
   fieldErrors,
   type BookingCustomer,
 } from "./demo-validation";
+import type { OwnProfile } from "./account-api";
 import { regionDirectory } from "./regions";
 import type { MessageField } from "./site";
 
@@ -342,4 +343,132 @@ export function requestFields(
     ["Telefoon", draft.customer.phone],
     ["Opmerkingen", draft.customer.notes],
   ];
+}
+
+// ---- F4.12: the signed-in customer's profile and drafts per user ---------------------------------
+
+/** The parts of GET /api/v1/me the wizard uses (see OwnProfile in account-api.ts). */
+export type BookingProfile = Pick<
+  OwnProfile,
+  | "firstName"
+  | "lastName"
+  | "email"
+  | "phone"
+  | "accountType"
+  | "onboardingCompleted"
+  | "company"
+  | "companyActive"
+  | "billingAddress"
+  | "serviceAddress"
+  | "missing"
+>;
+
+/** What the wizard takes over from a profile: contact details and the default service address. */
+export type ProfilePrefill = {
+  customer: Pick<BookingCustomer, "firstName" | "lastName" | "email" | "phone">;
+  /** The default service address, only when it is a Belgian address the wizard can quote. */
+  address: { postcode: string; street: string; city: string } | null;
+};
+
+export function profilePrefill(profile: BookingProfile): ProfilePrefill {
+  const service = profile.serviceAddress;
+  const usable = service && service.country === "BE" && /^\d{4}$/.test(service.postcode);
+  return {
+    customer: {
+      firstName: profile.firstName ?? "",
+      lastName: profile.lastName ?? "",
+      email: profile.email,
+      phone: profile.phone ?? "",
+    },
+    // Never the billing address: that one is for invoices, not where the work happens.
+    address: usable
+      ? {
+          postcode: service.postcode,
+          street: `${service.street} ${service.houseNumber}${service.box ? ` bus ${service.box}` : ""}`,
+          city: service.city,
+        }
+      : null,
+  };
+}
+
+/** Same profile values (to notice a profile that changed after it was taken over). */
+export const samePrefill = (a: ProfilePrefill, b: ProfilePrefill) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Takes a profile over into a draft without overwriting anything: only empty contact fields are
+ * filled, and the service address only when no address was entered at all. The e-mail address is
+ * the account's own (Clerk-verified) address: the API stores that one for a signed-in booker.
+ */
+export function applyProfile(draft: BookingDraft, prefill: ProfilePrefill): BookingDraft {
+  const customer = { ...draft.customer };
+  for (const key of ["firstName", "lastName", "phone"] as const) {
+    if (!customer[key].trim() && prefill.customer[key]) customer[key] = prefill.customer[key];
+  }
+  customer.email = prefill.customer.email;
+  const noAddress = !draft.postcode && !draft.street.trim() && !draft.city.trim();
+  return {
+    ...draft,
+    customer,
+    ...(noAddress && prefill.address ? prefill.address : {}),
+  };
+}
+
+/** The customer's explicit choice to take over a changed profile again (contact + service address). */
+export function overwriteWithProfile(draft: BookingDraft, prefill: ProfilePrefill): BookingDraft {
+  return {
+    ...draft,
+    customer: { ...draft.customer, ...prefill.customer },
+    ...(prefill.address ?? {}),
+  };
+}
+
+/** Whether the draft's address is the default service address of the account. */
+export const usesServiceAddress = (draft: BookingDraft, prefill: ProfilePrefill | null) =>
+  Boolean(
+    prefill?.address &&
+    draft.postcode === prefill.address.postcode &&
+    draft.street.trim() === prefill.address.street &&
+    draft.city.trim() === prefill.address.city,
+  );
+
+/**
+ * A stored draft belongs to whoever composed it: a guest (null) or one Clerk user. It is kept in
+ * sessionStorage only (one tab, gone when the tab closes).
+ */
+export function serializeDraft(draft: BookingDraft, owner: string | null) {
+  return JSON.stringify({ v: 2, owner, draft });
+}
+
+/**
+ * Restores a stored draft for the current visitor. A guest draft carries over when the guest signs
+ * in (the sign-in redirect must not lose the request); a draft of another account, or of an
+ * account that signed out, is never shown: `discarded` tells the caller to remove it.
+ */
+export function restoreStoredDraft(
+  raw: string | null,
+  owner: string | null,
+  vehicleIds?: readonly string[],
+): { draft: BookingDraft; restored: boolean; discarded: boolean } {
+  if (!raw) return { draft: emptyDraft, restored: false, discarded: false };
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    return { draft: emptyDraft, restored: false, discarded: true };
+  }
+  const versioned =
+    stored && typeof stored === "object" && (stored as { v?: unknown }).v === 2
+      ? (stored as { owner?: unknown; draft?: unknown })
+      : null;
+  // A draft from before F4.12 has no owner: it was composed as a guest.
+  const storedOwner =
+    versioned && typeof versioned.owner === "string" && versioned.owner ? versioned.owner : null;
+  if (storedOwner !== null && storedOwner !== owner)
+    return { draft: emptyDraft, restored: false, discarded: true };
+  const draft = restoreDraft(
+    JSON.stringify(versioned ? versioned.draft : stored) ?? null,
+    vehicleIds,
+  );
+  return { draft, restored: true, discarded: false };
 }

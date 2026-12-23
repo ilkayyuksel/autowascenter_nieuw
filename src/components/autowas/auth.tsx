@@ -73,7 +73,7 @@ export function AuthProvider({
 
 /** Inside ClerkProvider: exposes the session token so public forms can link a signed-in customer. */
 function ClerkSiteAuth({ apiOrigin, children }: { apiOrigin: string; children: ReactNode }) {
-  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { isLoaded, isSignedIn, getToken, userId } = useAuth();
   const signedIn = isLoaded && isSignedIn === true;
   const sessionToken = useCallback(
     async (fresh: boolean) => {
@@ -87,8 +87,14 @@ function ClerkSiteAuth({ apiOrigin, children }: { apiOrigin: string; children: R
     [signedIn, getToken],
   );
   const value = useMemo(
-    () => ({ enabled: true, apiOrigin, sessionToken }),
-    [apiOrigin, sessionToken],
+    () => ({
+      enabled: true,
+      apiOrigin,
+      sessionToken,
+      ready: isLoaded,
+      userId: signedIn ? (userId ?? null) : null,
+    }),
+    [apiOrigin, sessionToken, isLoaded, signedIn, userId],
   );
   return <SiteAuthProvider value={value}>{children}</SiteAuthProvider>;
 }

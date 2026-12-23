@@ -1032,3 +1032,17 @@ toestemmingsregel voor klantresultaten bestonden al (F2.2/F3.2).
   `NOT NULL`. Migraties raken het media-volume nooit.
 - **Back-up**: een databankback-up alleen is niet voldoende. `media_assets` verwijst naar bestanden
   op het volume; back-up beide samen (`MEDIA_STORAGE.md` §8).
+
+## 17. F4.12: boekingen op het klantenprofiel (geen migratie)
+
+F4.12 voegt geen tabel, kolom of trigger toe. Alles bestaat al sinds F4.10 (migratie `0008`).
+
+| Onderwerp | Regel |
+|---|---|
+| Koppeling | `booking_requests.customer_id` wordt gezet voor elke aangemelde boeker (ook eigenaar en medewerkers) met een voltooide registratie (`customers.onboarding_completed_at`). Bepaald door de API uit de Clerk-sessie, nooit uit de body |
+| Profielsnapshot | `customer_account_type`, `company_name`, `vat_number`, `enterprise_number`, `billing_email`, `billing_street` … `billing_country` worden in de insert-transactie uit het profiel gelezen (`bookingProfileSnapshot`) |
+| Contact | `contact_email` = `customers.email` van de boeker; naam en telefoon zoals ingediend (mogen per aanvraag afwijken) |
+| Serviceadres | `postcode`, `street`, `city`: het gekozen adres van deze aanvraag, alleen bij `on_site`. Het facturatieadres blijft in `billing_*` en wordt nooit als serviceadres gekopieerd |
+| Historiek | De trigger `booking_requests_snapshot_immutable` (0008) verbiedt latere wijzigingen van contact, serviceadres en profielsnapshot. Een profielwijziging raakt bestaande aanvragen dus niet (getest) |
+| Provisioning | Een nieuw klantrecord voor een aangemelde boeker ontstaat via `linkOrCreateCustomer` (advisory locks op Clerk-user-id en e-mailadres). Het blijft bestaan als de registratie nog ontbreekt (`409 PROFILE_INCOMPLETE`); `staff_members` wordt nooit geschreven |
+

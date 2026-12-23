@@ -10,6 +10,8 @@ import type { Principal } from "../plugins/request-context.ts";
 import type { BookingRequestInput } from "../schemas/public.ts";
 import { presentQuote } from "./quote.service.ts";
 import { enqueueBookingEmails } from "../email/outbox.ts";
+import type { IdentityProvider } from "../auth/identity.ts";
+import { resolveCustomerAccount } from "./customer-account.service.ts";
 
 /** Identical submissions within this window are refused as duplicates (security doc §5.2). */
 export const DUPLICATE_WINDOW_MINUTES = 10;
@@ -23,25 +25,65 @@ export const statusLabels = {
   cancelled: "Geannuleerd",
 } as const;
 
+/**
+ * F4.12: the customer record a signed-in booker submits as, or null for a guest. Every signed-in
+ * kind counts (customer, owner, staff, a new user): the record is resolved from the verified Clerk
+ * session through the one linking rule of the portal (resolveCustomerAccount: verified primary
+ * e-mail only, no blind merge, advisory locks against parallel provisioning). Staff rights play no
+ * part: the booker acts as a customer, and no staff row is ever read for rights or written here.
+ * The registration must be complete, so that account type, company and billing details exist.
+ */
+export async function bookingCustomer(
+  db: Database,
+  identity: IdentityProvider | null,
+  principal: Principal,
+  requestId?: string,
+): Promise<{ customerId: string; email: string } | null> {
+  if (principal.kind === "guest") return null;
+  const { customer } = await resolveCustomerAccount(db, identity, principal, {
+    ...(requestId ? { requestId } : {}),
+  });
+  if (!customer.onboardingCompletedAt) {
+    throw new DomainError("PROFILE_INCOMPLETE", "Customer registration is not completed");
+  }
+  return { customerId: customer.id, email: customer.email };
+}
+
 export async function submitBookingRequest(
   db: Database,
   input: BookingRequestInput,
   context: {
     principal: Principal;
+    /** Clerk Backend API, to link or create the record of a signed-in booker (F4.12). */
+    identity?: IdentityProvider | null;
+    requestId?: string;
     idempotencyKey: string;
     /** Daily limit per client (HMAC subject); see http/abuse.ts. */
     dailyQuota?: { subject: string; max: number };
     now?: Date;
   },
 ) {
-  // Only a verified session may link a request to a customer (F3). Never from the body.
-  const customerId = context.principal.kind === "customer" ? context.principal.customerId : null;
+  // Only a verified session may link a request to a customer (F3). Never from the body: the
+  // schema refuses unknown fields such as customerId or clerkUserId.
+  const account = await bookingCustomer(
+    db,
+    context.identity ?? null,
+    context.principal,
+    context.requestId,
+  );
+  const customerId = account?.customerId ?? null;
   try {
     const created = await createBookingRequest(
       db,
       {
         customerId,
-        contact: { ...input.customer, notes: input.notes ?? "" },
+        // Name and phone may differ for this one request; the e-mail address of a signed-in booker
+        // is always the verified address of their account (Clerk is its source).
+        contact: {
+          ...input.customer,
+          ...(account ? { email: account.email } : {}),
+          notes: input.notes ?? "",
+        },
         location: input.location,
         ...(input.address?.postcode ? { postcode: input.address.postcode } : {}),
         ...(input.address?.street ? { street: input.address.street } : {}),
