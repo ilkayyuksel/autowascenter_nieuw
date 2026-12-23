@@ -43,7 +43,7 @@ export async function findCustomerById(db: Executor, id: string) {
   return row ?? null;
 }
 
-async function auditCustomer(
+export async function auditCustomer(
   tx: Executor,
   input: {
     customerId: string;
@@ -184,48 +184,6 @@ export async function linkOrCreateCustomer(
   });
 }
 
-/** Updates the contact fields a customer may change; optimistic locking on `version`. */
-export async function updateCustomerProfile(
-  db: Database,
-  input: {
-    customerId: string;
-    expectedVersion: number;
-    changes: { firstName?: string; lastName?: string; phone?: string | null };
-    requestId?: string;
-  },
-): Promise<Customer> {
-  return db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(customers)
-      .set({ ...input.changes, version: sql`${customers.version} + 1` })
-      .where(
-        and(
-          eq(customers.id, input.customerId),
-          eq(customers.version, input.expectedVersion),
-          isNull(customers.anonymizedAt),
-        ),
-      )
-      .returning();
-    if (!updated) {
-      const current = await findCustomerById(tx, input.customerId);
-      if (!current || current.anonymizedAt) throw new DomainError("NOT_FOUND", "No customer");
-      throw new DomainError("VERSION_CONFLICT", "Profile changed meanwhile", {
-        currentVersion: current.version,
-      });
-    }
-    await auditCustomer(tx, {
-      customerId: input.customerId,
-      action: "update",
-      change: "profile",
-      actor: "customer",
-      // Field names only: the values are personal data.
-      after: { fields: Object.keys(input.changes).sort() },
-      requestId: input.requestId,
-    });
-    return updated;
-  });
-}
-
 const ownRequestColumns = {
   id: bookingRequests.id,
   reference: bookingRequests.reference,
@@ -249,6 +207,10 @@ const ownRequestColumns = {
   customerAgreedAt: bookingRequests.customerAgreedAt,
   customerAgreedPriceCents: bookingRequests.customerAgreedPriceCents,
   cancelledAt: bookingRequests.cancelledAt,
+  // F4.10: the profile snapshot stored with the request (unchanged by later profile edits).
+  customerAccountType: bookingRequests.customerAccountType,
+  companyName: bookingRequests.companyName,
+  vatNumber: bookingRequests.vatNumber,
   scheduledStartAt: bookingRequests.scheduledStartAt,
   scheduledEndAt: bookingRequests.scheduledEndAt,
   version: bookingRequests.version,

@@ -167,8 +167,9 @@ De klant-ID komt **altijd** uit het token (`sub` → `customers.clerk_user_id`).
 
 | Methode | Endpoint | Beschrijving | Validatie | Response |
 |---|---|---|---|---|
-| GET | `/me` | Eigen profiel; maakt het `customers`-record aan bij het eerste gebruik (profiel uit Clerk) | — | `200 {firstName,lastName,email,phone,emailVerified}` |
-| PATCH | `/me` | Eigen gegevens bijwerken | `{firstName?,lastName?,phone?}` + `version`; het e-mailadres wijzigt via Clerk, niet hier | `200` / `409 VERSION_CONFLICT` |
+| GET | `/me` | Eigen profiel; maakt het `customers`-record aan bij het eerste gebruik (profiel uit Clerk) en synchroniseert het geverifieerde e-mailadres (F4.10, §11.1) | — | `200 {firstName,lastName,email,phone,accountType,company,billingAddress,serviceAddress,missing,…}` |
+| POST | `/me/onboarding` | Registratie voltooien, één keer (F4.10, §11.2) | `{firstName,lastName,phone,accountType,company?,billingAddress?,serviceAddress?}` | `200` / `409 ONBOARDING_COMPLETED` |
+| PATCH | `/me` | Eigen gegevens bijwerken (F4.10, §11.3) | alle velden van de onboarding optioneel + `expectedVersion`; het e-mailadres wijzigt via Clerk, niet hier | `200` / `409 VERSION_CONFLICT` |
 | GET | `/me/vehicles` | Eigen voertuigen | — | `200 [Vehicle]` |
 | POST | `/me/vehicles` | Voertuig toevoegen | `{vehicleCategory: slug, makeModel?, label?}` | `201` |
 | PATCH | `/me/vehicles/:id` | Wijzigen | idem + `version`; `:id` moet van de klant zijn, anders `404` | `200` |
@@ -730,7 +731,7 @@ reden in de response; de reden (bv. `token-expired`) staat als korte code in de 
 | Methode | Endpoint | Body | Response |
 |---|---|---|---|
 | GET | `/me` | — | `200 {data:{firstName,lastName,email,emailVerified,phone,version,createdAt,staffRole,account:{outcome,claimedRequests}}}`. Eerste aanroep koppelt of maakt het klantrecord (§9.3) |
-| PATCH | `/me` | `{firstName?, lastName?, phone? (null wist), expectedVersion}` strict | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
+| PATCH | `/me` | sinds F4.10 het volledige profiel, zie §11.3 (`phone` kan niet meer gewist worden) | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
 | GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,vehicleMakeModel,postcode,street,city,travelZoneName,preferredDate,alternativeDate,preferredPeriod,priceKind,servicesSubtotalCents,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,customerAgreedPriceCents,cancelledAt,scheduledStartAt,scheduledEndAt,version,createdAt,services[],extras[]}]` (F4.9: adres, merk/model, akkoordprijs, annulatiedatum en de namen van behandelingen en extra's), nieuwste eerst, max. 100 |
 | GET | `/me/booking-requests/:reference` | — | `200` zelfde velden + `items[{service,name,priceKind,amountCents,role}]` + `history[{fromStatus,toStatus,actor,createdAt}]` (zonder notities of medewerkersnamen) · `404 NOT_FOUND` voor een onbekende **of andermans** referentie · `400` bij een ongeldige referentie |
 | POST | `/me/booking-requests/:reference/cancel` | `{expectedVersion, reason? ≤ 500}` strict (een `customerId`, status of ander veld geeft `400`) | F4.9. `200` de bijgewerkte eigen aanvraag (status `cancelled`) · `404` onbekende of andermans referentie · `409 CONFIRMED_NOT_CANCELLABLE` voor een bevestigde afspraak (“Deze afspraak is definitief bevestigd. Neem contact met ons op om een annulering te bespreken.”) · `409 INVALID_TRANSITION` voor afgewerkt of al geannuleerd · `409 VERSION_CONFLICT` bij een verouderde versie. Alleen `requested`, `under_review` en `accepted`; loopt via `booking-lifecycle.service.ts` (rij-lock, statusgebeurtenis, audit, één transactie). Ook eigenaar en medewerkers handelen hier als klant, nooit met beheerrechten |
@@ -825,3 +826,79 @@ en voor een dienst zonder instelling `{"status":"not_configured","minutes":null,
 | 409 | `CONFLICT` | slug bestaat al |
 | 409 | `INVALID_STATE` | voorbije blokkade verwijderen; eindprijs na bevestiging |
 | 422 | `DURATION_EXCEEDS_WORK_DAY` | de totale duur is langer dan de werkuren van die dag; met `totalDurationMinutes`. Meerdaagse afspraken bestaan niet |
+
+## 11. Klantenprofiel en registratie (F4.10)
+
+### 11.1 `GET /api/v1/me`
+
+Maakt of koppelt het klantrecord zoals in §9.3 en controleert daarna het e-mailadres bij Clerk.
+
+```json
+{
+  "data": {
+    "firstName": "An", "lastName": "Peeters",
+    "email": "an@example.com", "emailVerified": true,
+    "phone": "+32470123456",
+    "accountType": "business",
+    "onboardingCompleted": true,
+    "company": { "companyName": "Glans BV", "vatNumber": "BE0403170701",
+                 "enterpriseNumber": null, "billingEmail": "boekhouding@example.com" },
+    "companyActive": true,
+    "billingAddress": { "street": "Raapstraat", "houseNumber": "34", "box": null,
+                        "postcode": "9100", "city": "Sint-Niklaas", "country": "BE" },
+    "serviceAddress": null,
+    "missing": [],
+    "version": 3, "createdAt": "…", "staffRole": null,
+    "emailSync": "unchanged",
+    "account": { "outcome": "existing", "claimedRequests": 0 }
+  }
+}
+```
+
+- `company` blijft zichtbaar na een wissel naar particulier, met `companyActive: false`.
+- `missing`: velden voor een volledig profiel (`firstName`, `lastName`, `phone`, `accountType`;
+  voor een bedrijf ook `companyName` of `vatNumber` en `billingAddress`).
+- `emailSync`: `unchanged`, `synced` (kopie bijgewerkt naar het geverifieerde Clerk-adres),
+  `unverified` (Clerk-adres niet geverifieerd, kopie behouden) of `unavailable` (Clerk
+  onbereikbaar, kopie behouden).
+
+### 11.2 `POST /api/v1/me/onboarding`
+
+Eén keer per klant; vraagt een geverifieerd e-mailadres (anders `403 EMAIL_NOT_VERIFIED`).
+
+| Veld | Regel |
+|---|---|
+| `firstName`, `lastName` | verplicht |
+| `phone` | verplicht, Belgisch of internationaal formaat |
+| `accountType` | `individual` of `business` |
+| `company` | verplicht bij `business` (`companyName` verplicht; `vatNumber`, `enterpriseNumber`, `billingEmail` optioneel); verboden bij `individual` |
+| `billingAddress`, `serviceAddress` | optioneel: `{street, houseNumber, box?, postcode, city, country?}` |
+
+Antwoord `200 {data: profiel}` met dezelfde velden als §11.1 (zonder `emailSync` en `account`). Een tweede oproep geeft `409
+ONBOARDING_COMPLETED`; ongeldige of onbekende velden (ook `role`, `staffRole`, `isAdmin`,
+`customerId`, `email`, `clerkUserId`) geven `400 VALIDATION_ERROR` en er wordt niets bewaard.
+
+### 11.3 `PATCH /api/v1/me`
+
+Body: alle velden van §11.2 optioneel, plus `expectedVersion` (verplicht). `null` voor een
+adres verwijdert dat standaardadres. Het e-mailadres kan hier niet gewijzigd worden.
+
+- Wissel naar `business` zonder bewaard of meegestuurd bedrijf → `400` op `company.companyName`.
+- `company` meesturen bij een particulier account → `400`.
+- Verouderde versie → `409 VERSION_CONFLICT` met `currentVersion`.
+- Een lege wijziging → `400`.
+
+### 11.4 Btw-nummer
+
+Alleen syntax: spaties, punten en streepjes worden verwijderd. Belgisch `BE` + 10 cijfers (een
+9-cijferig nummer krijgt een voorloopnul), beginnend met 0 of 1 en met geldige modulo-97-controle;
+andere EU-voorvoegsels alleen op vorm. Er is geen VIES-controle.
+
+### 11.5 Foutcodes (F4.10)
+
+| Code | HTTP | Wanneer |
+|---|---|---|
+| `ONBOARDING_COMPLETED` | 409 | tweede `POST /me/onboarding` |
+| `VALIDATION_ERROR` | 400 | ongeldige of onbekende velden, ontbrekende bedrijfsnaam |
+| `EMAIL_NOT_VERIFIED` | 403 | onboarding zonder geverifieerd e-mailadres |
+| `VERSION_CONFLICT` | 409 | `PATCH /me` met verouderde `expectedVersion` |

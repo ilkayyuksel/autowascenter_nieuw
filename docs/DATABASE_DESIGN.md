@@ -927,3 +927,67 @@ Gedrag zonder schemawijziging:
 | Statushistoriek | `booking_status_events.created_at` krijgt `clock_timestamp()` in plaats van de transactiestart, zodat twee overgangen in één transactie (herplannen) geordend blijven |
 | Verwijderen | alleen configuratie die nergens naar verwezen wordt: lege dienstcategorieën, diensten en voertuigcategorieën zonder boekingshistoriek (prijzen en duur verdwijnen dan via `ON DELETE CASCADE`, met de aantallen in de audit), postcoderegels, promoties, galerijmetadata, toekomstige blokkades. Aanvragen, items, statushistoriek en audit blijven onverwijderbaar (rechten en triggers uit F2.4) |
 | Audit | nieuwe entiteiten: `service_category`, `service`, `vehicle_category`, `service_offer`, `service_duration`, `opening_hours`, `detailing_work_hours`, `blocked_period`, `travel_zone`, `postcode_zone_rule`, `business_settings`, `enquiry`, `promotion`, `gallery_item`. `booking_request` krijgt `admin_notes` (lengte, geen tekst). `after.change` noemt de soort wijziging, `after.actor = "staff"` |
+
+## 15. Implementatie F4.10: klanten- en bedrijfsprofiel
+
+Twee migraties, beide gegenereerd met `drizzle-kit generate` en aangevuld met handgeschreven
+triggers; `0007` en `0008` volgen direct op `0006_f45_email_outbox` (geen dubbele nummers,
+`drizzle-kit check` zonder opmerkingen).
+
+### 15.1 `0007_f410_customer_profile.sql`
+
+| Wijziging | Inhoud |
+|---|---|
+| enum `account_type` | `individual`, `business` |
+| enum `address_kind` | `billing`, `service` |
+| `customers.account_type` | nullable: leeg tot de onboarding voltooid is |
+| `customers.onboarding_completed_at` | tijdstip van `POST /me/onboarding`; check `customers_onboarding_complete`: gezet ⇒ voornaam, familienaam, gsm en accounttype gezet |
+| tabel `customer_companies` | één rij per klant (`customer_id` = PK én FK, `ON DELETE CASCADE`): `company_name` (verplicht, ≤ 120), `vat_number`, `enterprise_number`, `billing_email`, `created_at`/`updated_at` |
+| tabel `customer_addresses` | meerdere adressen per klant: `kind`, `is_default`, `street`, `house_number`, `box`, `postcode`, `city`, `country` (char(2), standaard `BE`), tijdstempels |
+| indexen | `customer_addresses_customer_idx (customer_id)`; uniek partieel `customer_addresses_one_default (customer_id, kind) WHERE is_default`: hoogstens één standaard facturatieadres en één standaard serviceadres |
+| checks | `customer_companies_vat_format` (`BE` + 10 cijfers die met 0 of 1 beginnen, of ander EU-formaat), `customer_companies_enterprise_format` (10 cijfers), `customer_companies_billing_email_normalized` (kleine letters, getrimd), `customer_companies_name_length`; adressen: lengtes, `customer_addresses_country` (BE, NL, LU, FR, DE) en `customer_addresses_postcode_format` per land |
+| triggers | `customer_companies_set_updated_at`, `customer_addresses_set_updated_at` (`app.set_updated_at()`) |
+
+Er is geen generiek adresveld: elk onderdeel heeft een eigen kolom. Het e-mailadres blijft in
+`customers.email` als gesynchroniseerde kopie van Clerk (§15.3).
+
+### 15.2 `0008_f410_booking_snapshot.sql`
+
+Nieuwe snapshotkolommen op `booking_requests`: `customer_account_type`, `company_name`,
+`vat_number`, `enterprise_number`, `billing_email`, `billing_street`, `billing_house_number`,
+`billing_box`, `billing_postcode`, `billing_city`, `billing_country`.
+
+- `booking_requests_company_snapshot`: bedrijfsvelden alleen bij `customer_account_type =
+  'business'`; btw, ondernemingsnummer en facturatie-e-mail alleen met een bedrijfsnaam.
+- `booking_requests_billing_snapshot`: facturatieadres volledig of helemaal leeg; bus alleen met
+  straat.
+- `booking_requests_snapshot_immutable` (trigger uit 0003) wordt opnieuw aangemaakt met de
+  oorspronkelijke lijst, de contact- en adresvelden van de aanvraag (`contact_*`, `street`,
+  `city`, `covered_garage`, `vehicle_make_model`) en alle nieuwe kolommen. `customer_id` blijft
+  schrijfbaar voor het koppelen van gastaanvragen.
+
+De snapshot wordt in `createBookingRequest` binnen dezelfde transactie gevuld uit het profiel
+(`bookingProfileSnapshot`): bedrijfsvelden alleen als het account `business` is en er een bedrijf
+is, het facturatieadres uit het standaard facturatieadres. Het adres van een aanvraag op locatie
+(`street`, `postcode`, `city`) is het effectieve serviceadres van die aanvraag en komt uit de
+wizard. Gastaanvragen hebben geen profielsnapshot.
+
+### 15.3 Opslagregels
+
+| Onderwerp | Regel |
+|---|---|
+| E-mail | Clerk is de bron. `customers.email` wordt alleen door de server gewijzigd, na een tokencontrole en enkel naar het **geverifieerde** primaire adres uit Clerk (bij `GET /me` en `POST /me/onboarding`). Audit `email_sync` zonder adres. Geen versieverhoging, snapshots blijven onaangeroerd |
+| Bedrijf → particulier | `customer_companies` blijft bestaan maar is inactief; nieuwe aanvragen krijgen geen bedrijfsvelden. Terug naar bedrijf maakt dezelfde rij weer actief |
+| Adres verwijderen | `null` in `PATCH /me` verwijdert het standaardadres van die soort; aanvraagsnapshots blijven |
+| Audit | `customer`-entiteit met `change` `onboarding`, `profile` of `email_sync`; alleen veldnamen en het accounttype van/naar, geen waarden |
+
+### 15.4 Terugdraaien en privacy
+
+- Terugdraaien: in omgekeerde volgorde. `0008`: de trigger herstellen naar de 0003-lijst, de
+  twee checks en elf kolommen verwijderen. `0007`: twee tabellen, twee kolommen, de check en de
+  twee enums verwijderen. Er wordt geen bestaande data gewijzigd; bestaande aanvragen krijgen
+  `NULL` in de nieuwe kolommen.
+- Privacy, **open beslissing**: hoe lang inactieve bedrijfsgegevens en snapshots met
+  facturatiegegevens bewaard worden, en of ze bij een verwijderverzoek gewist of geanonimiseerd
+  worden. Dat wissen is een bewuste onderhoudsstap (trigger tijdelijk uit, met audit) en
+  gebeurt niet via de API.

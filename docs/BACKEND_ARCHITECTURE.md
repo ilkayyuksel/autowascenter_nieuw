@@ -736,3 +736,16 @@ Geen databankwijziging of migratie nodig.
   bewaren en veldfout, niet-geverifieerd e-mailadres, afmelden.
 - Lokale browsercontrole met een Clerk-testklant: aanmelden, overzicht, aanvraag, detail,
   annuleren, andermans referentie, `/admin` geweigerd, profiel, mobiel, afmelden.
+
+## 20. Klanten- en bedrijfsprofiel (F4.10)
+
+| Laag | Bestand |
+|---|---|
+| Validatie (website en API) | `src/lib/demo-validation.ts`: `addressSchema`, `companySchema`, `onboardingSchema`, `profileUpdateSchema`, `normalizeVatNumber` |
+| Repository | `backend/src/repositories/customer-profile.ts`: laden, onboarding, profielupdate, e-mailsync, `bookingProfileSnapshot` |
+| Service | `backend/src/services/customer-account.service.ts`: `getOwnProfile`, `completeOwnOnboarding`, `updateOwnProfile`, `syncEmailWithClerk` |
+| Routes | `backend/src/routes/me.ts`: `GET /me`, `POST /me/onboarding`, `PATCH /me` |
+| Website | `src/components/autowas/account-profile.tsx` (onboarding, profieleditor, overzicht) en `account-data.ts` |
+
+Schema en migraties: `DATABASE_DESIGN.md` §15. API: `API_SPECIFICATION.md` §11. Beveiliging:
+`AUTHENTICATION_AND_SECURITY.md` §19.

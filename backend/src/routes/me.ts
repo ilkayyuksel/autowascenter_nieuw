@@ -7,13 +7,19 @@ import type { FastifyPluginAsync } from "fastify";
 import type { IdentityProvider } from "../auth/identity.ts";
 import { parseInput } from "../http/validation.ts";
 import { ApiError } from "../http/errors.ts";
-import { ownCancelInput, profilePatchInput, referenceParams } from "../schemas/me.ts";
+import {
+  onboardingInput,
+  ownCancelInput,
+  profilePatchInput,
+  referenceParams,
+} from "../schemas/me.ts";
 import {
   cancelOwnBookingRequest,
+  completeOwnOnboarding,
   getOwnBookingRequest,
+  getOwnProfile,
   listOwnBookingRequests,
   publicProfile,
-  resolveCustomerAccount,
   updateOwnProfile,
 } from "../services/customer-account.service.ts";
 
@@ -58,33 +64,49 @@ export function meRoutes(identity: IdentityProvider | null): FastifyPluginAsync 
       principal.kind === "staff" ? (principal.role ?? null) : null;
 
     app.get("/", async (request) => {
-      const result = await resolveCustomerAccount(app.db, identity, request.principal, {
-        requestId: request.id,
-      });
-      if (result.outcome !== "existing") {
+      const { link, emailSync, profile } = await getOwnProfile(
+        app.db,
+        identity,
+        request.principal,
+        { requestId: request.id },
+      );
+      if (link.outcome !== "existing") {
         request.log.info(
-          { outcome: result.outcome, claimedRequests: result.claimedRequests },
+          { outcome: link.outcome, claimedRequests: link.claimedRequests },
           "customer.account_linked",
         );
       }
+      if (emailSync === "synced") request.log.info("customer.email_synced");
       return {
         data: {
-          ...publicProfile(result.customer, staffRole(request.principal)),
-          account: { outcome: result.outcome, claimedRequests: result.claimedRequests },
+          ...publicProfile(profile, staffRole(request.principal)),
+          emailSync,
+          account: { outcome: link.outcome, claimedRequests: link.claimedRequests },
         },
       };
     });
 
-    app.patch("/", async (request) => {
-      const input = parseInput(profilePatchInput, request.body);
-      const customer = await updateOwnProfile(app.db, identity, request.principal, {
-        expectedVersion: input.expectedVersion,
-        ...(input.firstName !== undefined ? { firstName: input.firstName } : {}),
-        ...(input.lastName !== undefined ? { lastName: input.lastName } : {}),
-        ...(input.phone !== undefined ? { phone: input.phone } : {}),
+    /**
+     * F4.10: completes the registration once (names, gsm, account type, company, addresses).
+     * Only ever a customer: nothing here reads or writes staff_members or roles.
+     */
+    app.post("/onboarding", async (request) => {
+      const input = parseInput(onboardingInput, request.body);
+      const profile = await completeOwnOnboarding(app.db, identity, request.principal, {
+        ...input,
         requestId: request.id,
       });
-      return { data: publicProfile(customer, staffRole(request.principal)) };
+      request.log.info({ accountType: profile.customer.accountType }, "customer.onboarded");
+      return { data: publicProfile(profile, staffRole(request.principal)) };
+    });
+
+    app.patch("/", async (request) => {
+      const input = parseInput(profilePatchInput, request.body);
+      const profile = await updateOwnProfile(app.db, identity, request.principal, {
+        ...input,
+        requestId: request.id,
+      });
+      return { data: publicProfile(profile, staffRole(request.principal)) };
     });
 
     app.get("/booking-requests", async (request) => {

@@ -28,6 +28,9 @@ export const enquiryStatus = app.enum("enquiry_status", [
   "archived",
 ]);
 export const staffRole = app.enum("staff_role", ["owner", "staff"]);
+/** F4.10: a customer account is private (individual) or a company (business). */
+export const accountType = app.enum("account_type", ["individual", "business"]);
+export const addressKind = app.enum("address_kind", ["billing", "service"]);
 
 export const bookingReferenceSeq = app.sequence("booking_reference_seq", { startWith: 1 });
 export const enquiryReferenceSeq = app.sequence("enquiry_reference_seq", { startWith: 1 });

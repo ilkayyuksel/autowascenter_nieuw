@@ -4,16 +4,20 @@
  * is validated afterwards with the website's schema (services/customer-account.service.ts).
  */
 import { z } from "zod";
+import { onboardingSchema, profileUpdateSchema } from "../../../src/lib/demo-validation.ts";
 
-export const profilePatchInput = z
-  .object({
-    firstName: z.string().max(200).optional(),
-    lastName: z.string().max(200).optional(),
-    phone: z.string().max(200).nullable().optional(),
-    /** The `version` from GET /me: a stale update gets 409 VERSION_CONFLICT. */
-    expectedVersion: z.number().int().min(1),
-  })
-  .strict();
+/**
+ * PATCH /me (F4.10): names, gsm, account type, company and the default billing and service
+ * address, with the `version` from GET /me (a stale update gets 409 VERSION_CONFLICT). The rules
+ * are the website's own (src/lib/demo-validation.ts). Strict: an e-mail address, Clerk id,
+ * customer id, role or staff flag in the body is rejected, never ignored.
+ */
+export const profilePatchInput = profileUpdateSchema.extend({
+  expectedVersion: z.number().int().min(1),
+});
+
+/** POST /me/onboarding (F4.10): completes the registration once; same rules as the website. */
+export const onboardingInput = onboardingSchema;
 
 /** POST /me/booking-requests/:reference/cancel (F4.9): the version the customer saw; reason optional. */
 export const ownCancelInput = z

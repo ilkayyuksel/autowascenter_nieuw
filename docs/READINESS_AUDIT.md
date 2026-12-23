@@ -22,7 +22,7 @@ openingsuren vallen dan terug op de gepubliceerde waarden. Ingelogde klanten stu
 indienen hun Clerk-sessietoken mee, zodat de aanvraag aan hun klantrecord gekoppeld wordt (punt D
 hieronder). Details: `docs/BACKEND_ARCHITECTURE.md` §17.
 
-Nog **niet** gekoppeld: het klantportaal en annuleren (F4.9), het zakelijk profiel (F4.10), foto-upload (F4.11). Bewust statisch:
+Nog **niet** gekoppeld: het klantportaal en annuleren (F4.9), het zakelijk profiel (F4.10, intussen gebouwd), foto-upload (F4.11). Bewust statisch:
 carwashformules en -prijzen (niet in de databank), bedrijfsnaam/tagline/Instagram, de redactionele
 teksten van de 22 regio's (bedragen erin worden live ingevuld) en het adres in de e-mailsjablonen.
 De SMTP-test (F4.6) is uitgesteld en de SMTP-configuratie is niet gewijzigd.
@@ -48,6 +48,33 @@ via de bestaande lifecycle met historiek en audit); een bevestigde afspraak alle
 `src/lib/portal.ts` en `portal-ui.tsx` zijn verwijderd. Secties 5, 8 en 9 zijn daarmee voor de
 klantzijde `COMPLEET`; zakelijke profielvelden volgen in F4.10. Details:
 `docs/BACKEND_ARCHITECTURE.md` §19.
+
+## Update F4.10 — klanten- en bedrijfsprofiel, registratie in twee stappen
+
+Sinds F4.10 (commit `feat: implement customer and business profiles`) heeft een klant een
+volledig profiel in PostgreSQL. Clerk blijft de enige bron voor aanmelden, wachtwoord, het
+primaire e-mailadres en de verificatie ervan.
+
+- **Registratie.** `/sign-up` (Clerk: naam, e-mail, verificatie) → `/account` toont zolang
+  `onboardingCompleted` false is alleen het onboardingformulier: gsm, Particulier of Bedrijf,
+  voor een bedrijf de bedrijfsnaam (btw, ondernemingsnummer, facturatie-e-mail optioneel) en
+  optioneel een facturatie- en een standaard serviceadres → `POST /api/v1/me/onboarding`.
+  Pas daarna verschijnen de tabbladen. Een tweede onboarding geeft `409 ONBOARDING_COMPLETED`.
+- **Profiel.** `PATCH /me` wijzigt namen, gsm, accounttype, bedrijfsgegevens en beide adressen
+  (gestructureerd: straat, huisnummer, bus, postcode, gemeente, land). Het e-mailadres is
+  alleen-lezen en wijzigt via Clerk.
+- **Accounttype.** Naar Bedrijf vraagt bedrijfsgegevens. Naar Particulier vraagt een bevestiging; de
+  bedrijfsgegevens blijven bewaard maar zijn inactief (`companyActive: false`).
+- **Snapshots.** Een nieuwe aanvraag van een ingelogde klant bewaart accounttype, bedrijf, btw,
+  ondernemingsnummer, facturatie-e-mail en facturatieadres. Een databanktrigger verbiedt
+  latere wijzigingen.
+- **Rollen.** Publieke registratie maakt alleen klanten. Rollen komen uitsluitend uit actieve
+  `staff_members`-rijen (ongewijzigd sinds F3.1).
+
+Secties 5, 6 en 10 zijn daarmee `COMPLEET`. Open: privacybeslissingen over bewaartermijnen van
+inactieve bedrijfsgegevens en snapshots, VIES-controle (bewust niet), facturatie (latere fase).
+Details: `docs/DATABASE_DESIGN.md` §15, `docs/API_SPECIFICATION.md` §11,
+`docs/AUTHENTICATION_AND_SECURITY.md` §19.
 
 De tabellen hieronder beschrijven de stand van F4.0; rijen die F4.7 veranderde, zijn aangepast.
 
@@ -237,7 +264,7 @@ app.gallery_categories      (optioneel) in plaats van de vaste check ('carwash',
 - **Back-up:** het volume gaat mee in dezelfde back-up als de databank (§12).
 - **Publiek:** `GET /api/v1/gallery` (alleen `published`, met varianten), cachebaar met ETag.
 
-## 5. Klantaccounts — `GEDEELTELIJK`
+## 5. Klantaccounts — `COMPLEET` (F4.9/F4.10; stand F4.0 hieronder: `GEDEELTELIJK`)
 
 `app.customers` (`backend/src/db/schema/people.ts`):
 
@@ -284,7 +311,7 @@ Nieuwe kolommen/tabellen (migratie 0007, zie §15): `customers.account_type`
 `billing_email`), tabel `customer_addresses` (`kind` = `billing|service`, `is_default`, straat,
 nummer, postcode, gemeente, land; partial unique index op één default per soort).
 
-## 6. Registratie — `COMPLEET` (veilig) / profielvelden `ONTBREEKT`
+## 6. Registratie — `COMPLEET` (veilig) / profielvelden `COMPLEET` sinds F4.10
 
 - `/sign-up/$` (`src/routes/sign-up.$.tsx`) toont Clerk's `<SignUp>` via `AuthPage`. Geen
   rolkeuze, geen extra velden, geen `unsafeMetadata`.
@@ -350,7 +377,7 @@ claim-endpoint.
   referentie → id op `customer_id` van de principal (nooit een id uit de URL zonder
   eigendomscontrole), `409` bij bevestigd, interne e-mail aan de zaak via de outbox.
 
-## 10. Profiel- en bedrijfsgegevens — `GEDEELTELIJK`
+## 10. Profiel- en bedrijfsgegevens — `COMPLEET` (F4.10; stand F4.0 hieronder: `GEDEELTELIJK`)
 
 | Wijziging | Bron | API vandaag |
 |---|---|---|

@@ -300,6 +300,8 @@ export function ActionDialog({
             className="adm-dialog"
             onSubmit={async (event) => {
               event.preventDefault();
+              // React bubbles submit through the portal; never submit a surrounding form.
+              event.stopPropagation();
               if (await onSubmit()) onClose();
             }}
           >

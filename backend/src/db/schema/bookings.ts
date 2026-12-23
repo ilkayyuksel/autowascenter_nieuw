@@ -14,6 +14,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import {
+  accountType,
   actorType,
   app,
   bookingStatus,
@@ -58,6 +59,21 @@ export const bookingRequests = app.table(
       onDelete: "set null",
     }),
     vehicleMakeModel: text("vehicle_make_model"),
+    /**
+     * F4.10 snapshot of the customer profile at submission (null for guests and for fields the
+     * profile did not hold). Later profile changes never touch it (trigger in 0008).
+     */
+    customerAccountType: accountType("customer_account_type"),
+    companyName: text("company_name"),
+    vatNumber: text("vat_number"),
+    enterpriseNumber: text("enterprise_number"),
+    billingEmail: text("billing_email"),
+    billingStreet: text("billing_street"),
+    billingHouseNumber: text("billing_house_number"),
+    billingBox: text("billing_box"),
+    billingPostcode: text("billing_postcode"),
+    billingCity: text("billing_city"),
+    billingCountry: char("billing_country", { length: 2 }),
     preferredDate: date("preferred_date", { mode: "string" }).notNull(),
     alternativeDate: date("alternative_date", { mode: "string" }),
     preferredPeriod: preferredPeriod("preferred_period").notNull(),
@@ -95,6 +111,14 @@ export const bookingRequests = app.table(
   },
   (t) => [
     check("booking_requests_reference_format", sql`${t.reference} ~ '^AW-[0-9]{4}-[0-9]{5,}$'`),
+    check(
+      "booking_requests_company_snapshot",
+      sql`(${t.companyName} IS NULL OR ${t.customerAccountType} = 'business') AND (${t.vatNumber} IS NULL AND ${t.enterpriseNumber} IS NULL AND ${t.billingEmail} IS NULL OR ${t.companyName} IS NOT NULL)`,
+    ),
+    check(
+      "booking_requests_billing_snapshot",
+      sql`(${t.billingStreet} IS NULL) = (${t.billingHouseNumber} IS NULL) AND (${t.billingStreet} IS NULL) = (${t.billingPostcode} IS NULL) AND (${t.billingStreet} IS NULL) = (${t.billingCity} IS NULL) AND (${t.billingStreet} IS NULL) = (${t.billingCountry} IS NULL) AND (${t.billingBox} IS NULL OR ${t.billingStreet} IS NOT NULL)`,
+    ),
     check(
       "booking_requests_on_site_address",
       sql`${t.location} <> 'on_site' OR (${t.postcode} ~ '^[0-9]{4}$' AND ${t.travelZoneId} IS NOT NULL AND ${t.travelZoneName} IS NOT NULL AND ${t.onSiteMinimumCents} IS NOT NULL)`,

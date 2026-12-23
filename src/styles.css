@@ -867,3 +867,32 @@ nav.aw-quickbar { display: none; }
   .account-detail__head h2 { font-size: 26px; }
   .account-portal .customer-dashboard > .portal-panel h2 { font-size: 26px; }
 }
+
+/* Customer profile and onboarding (F4.10). */
+.account-profile { display: flex; flex-direction: column; gap: 18px; }
+.account-profile > h2 { margin: 0; }
+.account-profile > p { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.account-fieldset { border: 1px solid var(--border); padding: 16px 18px; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.account-fieldset legend { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; padding: 0 6px; }
+.account-type { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.account-type__option { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--border); padding: 14px; cursor: pointer; background: var(--background); }
+.account-type__option input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; padding: 0; accent-color: var(--primary); }
+.account-type__option svg { color: var(--primary); flex: none; }
+.account-type__option span { display: flex; flex-direction: column; gap: 3px; }
+.account-type__option strong { font-size: 13px; }
+.account-type__option small { font-size: 11px; color: var(--muted-foreground); }
+.account-type__option.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.account-address { display: flex; flex-direction: column; gap: 10px; }
+.account-address__row { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; }
+.account-address__row--street { grid-template-columns: 2.4fr 1fr 1fr; }
+.account-address select { width: 100%; }
+.account-profile__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.account-summary { display: flex; flex-direction: column; gap: 12px; margin: 0 0 20px; }
+.account-summary header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.account-summary dl { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.account-summary .adm-warning { margin: 0; }
+@media (max-width: 640px) {
+  .account-type { grid-template-columns: 1fr; }
+  .account-address__row, .account-address__row--street { grid-template-columns: 1fr; }
+  .account-fieldset { padding: 14px 12px; }
+}

@@ -1,0 +1,3712 @@
+{
+  "id": "3064a474-1a0c-4937-aa6e-3b9978369be6",
+  "prevId": "fbe06f95-2117-4c06-ada3-4f96fe27343e",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "app.customer_addresses": {
+      "name": "customer_addresses",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "address_kind",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_default": {
+          "name": "is_default",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "street": {
+          "name": "street",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "house_number": {
+          "name": "house_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "box": {
+          "name": "box",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "postcode": {
+          "name": "postcode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "country": {
+          "name": "country",
+          "type": "char(2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'BE'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "customer_addresses_customer_idx": {
+          "name": "customer_addresses_customer_idx",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "customer_addresses_one_default": {
+          "name": "customer_addresses_one_default",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"app\".\"customer_addresses\".\"is_default\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "customer_addresses_customer_id_customers_id_fk": {
+          "name": "customer_addresses_customer_id_customers_id_fk",
+          "tableFrom": "customer_addresses",
+          "tableTo": "customers",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "customer_addresses_street_length": {
+          "name": "customer_addresses_street_length",
+          "value": "char_length(\"app\".\"customer_addresses\".\"street\") BETWEEN 1 AND 120"
+        },
+        "customer_addresses_house_number_length": {
+          "name": "customer_addresses_house_number_length",
+          "value": "char_length(\"app\".\"customer_addresses\".\"house_number\") BETWEEN 1 AND 10"
+        },
+        "customer_addresses_box_length": {
+          "name": "customer_addresses_box_length",
+          "value": "char_length(\"app\".\"customer_addresses\".\"box\") BETWEEN 1 AND 10"
+        },
+        "customer_addresses_city_length": {
+          "name": "customer_addresses_city_length",
+          "value": "char_length(\"app\".\"customer_addresses\".\"city\") BETWEEN 1 AND 80"
+        },
+        "customer_addresses_country": {
+          "name": "customer_addresses_country",
+          "value": "\"app\".\"customer_addresses\".\"country\" IN ('BE', 'NL', 'LU', 'FR', 'DE')"
+        },
+        "customer_addresses_postcode_format": {
+          "name": "customer_addresses_postcode_format",
+          "value": "(\"app\".\"customer_addresses\".\"country\" = 'BE' AND \"app\".\"customer_addresses\".\"postcode\" ~ '^[1-9][0-9]{3}$') OR (\"app\".\"customer_addresses\".\"country\" = 'LU' AND \"app\".\"customer_addresses\".\"postcode\" ~ '^[0-9]{4}$') OR (\"app\".\"customer_addresses\".\"country\" = 'NL' AND \"app\".\"customer_addresses\".\"postcode\" ~ '^[1-9][0-9]{3} [A-Z]{2}$') OR (\"app\".\"customer_addresses\".\"country\" IN ('FR', 'DE') AND \"app\".\"customer_addresses\".\"postcode\" ~ '^[0-9]{5}$')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.customer_companies": {
+      "name": "customer_companies",
+      "schema": "app",
+      "columns": {
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "company_name": {
+          "name": "company_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_number": {
+          "name": "vat_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "enterprise_number": {
+          "name": "enterprise_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "billing_email": {
+          "name": "billing_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "customer_companies_customer_id_customers_id_fk": {
+          "name": "customer_companies_customer_id_customers_id_fk",
+          "tableFrom": "customer_companies",
+          "tableTo": "customers",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "customer_companies_name_length": {
+          "name": "customer_companies_name_length",
+          "value": "char_length(\"app\".\"customer_companies\".\"company_name\") BETWEEN 1 AND 120"
+        },
+        "customer_companies_vat_format": {
+          "name": "customer_companies_vat_format",
+          "value": "\"app\".\"customer_companies\".\"vat_number\" ~ '^(BE[01][0-9]{9}|[A-Z]{2}[0-9A-Z]{2,12})$'"
+        },
+        "customer_companies_enterprise_format": {
+          "name": "customer_companies_enterprise_format",
+          "value": "\"app\".\"customer_companies\".\"enterprise_number\" ~ '^[01][0-9]{9}$'"
+        },
+        "customer_companies_billing_email_normalized": {
+          "name": "customer_companies_billing_email_normalized",
+          "value": "\"app\".\"customer_companies\".\"billing_email\" = lower(btrim(\"app\".\"customer_companies\".\"billing_email\")) AND char_length(\"app\".\"customer_companies\".\"billing_email\") BETWEEN 3 AND 254"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.customer_vehicles": {
+      "name": "customer_vehicles",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vehicle_category_id": {
+          "name": "vehicle_category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "make_model": {
+          "name": "make_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "customer_vehicles_customer_idx": {
+          "name": "customer_vehicles_customer_idx",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "customer_vehicles_customer_id_customers_id_fk": {
+          "name": "customer_vehicles_customer_id_customers_id_fk",
+          "tableFrom": "customer_vehicles",
+          "tableTo": "customers",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "customer_vehicles_vehicle_category_id_vehicle_categories_id_fk": {
+          "name": "customer_vehicles_vehicle_category_id_vehicle_categories_id_fk",
+          "tableFrom": "customer_vehicles",
+          "tableTo": "vehicle_categories",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "vehicle_category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "customer_vehicles_make_model_length": {
+          "name": "customer_vehicles_make_model_length",
+          "value": "char_length(\"app\".\"customer_vehicles\".\"make_model\") <= 100"
+        },
+        "customer_vehicles_label_length": {
+          "name": "customer_vehicles_label_length",
+          "value": "char_length(\"app\".\"customer_vehicles\".\"label\") <= 60"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.customers": {
+      "name": "customers",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "clerk_user_id": {
+          "name": "clerk_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_name": {
+          "name": "first_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_name": {
+          "name": "last_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_verified_at": {
+          "name": "email_verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_type": {
+          "name": "account_type",
+          "type": "account_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "onboarding_completed_at": {
+          "name": "onboarding_completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "anonymized_at": {
+          "name": "anonymized_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "customers_email_idx": {
+          "name": "customers_email_idx",
+          "columns": [
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "customers_clerk_user_id_unique": {
+          "name": "customers_clerk_user_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "clerk_user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "customers_first_name_length": {
+          "name": "customers_first_name_length",
+          "value": "char_length(\"app\".\"customers\".\"first_name\") BETWEEN 1 AND 60"
+        },
+        "customers_last_name_length": {
+          "name": "customers_last_name_length",
+          "value": "char_length(\"app\".\"customers\".\"last_name\") BETWEEN 1 AND 80"
+        },
+        "customers_email_normalized": {
+          "name": "customers_email_normalized",
+          "value": "\"app\".\"customers\".\"email\" = lower(btrim(\"app\".\"customers\".\"email\")) AND char_length(\"app\".\"customers\".\"email\") BETWEEN 3 AND 254"
+        },
+        "customers_phone_length": {
+          "name": "customers_phone_length",
+          "value": "char_length(\"app\".\"customers\".\"phone\") <= 30"
+        },
+        "customers_onboarding_complete": {
+          "name": "customers_onboarding_complete",
+          "value": "\"app\".\"customers\".\"onboarding_completed_at\" IS NULL OR (\"app\".\"customers\".\"account_type\" IS NOT NULL AND \"app\".\"customers\".\"first_name\" IS NOT NULL AND \"app\".\"customers\".\"last_name\" IS NOT NULL AND \"app\".\"customers\".\"phone\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.staff_members": {
+      "name": "staff_members",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "clerk_user_id": {
+          "name": "clerk_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "staff_role",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "staff_members_clerk_user_id_unique": {
+          "name": "staff_members_clerk_user_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "clerk_user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.postcode_zone_rules": {
+      "name": "postcode_zone_rules",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "zone_id": {
+          "name": "zone_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "postcode_from": {
+          "name": "postcode_from",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "postcode_to": {
+          "name": "postcode_to",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "priority": {
+          "name": "priority",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "postcode_zone_rules_zone_idx": {
+          "name": "postcode_zone_rules_zone_idx",
+          "columns": [
+            {
+              "expression": "zone_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "postcode_zone_rules_zone_id_travel_zones_id_fk": {
+          "name": "postcode_zone_rules_zone_id_travel_zones_id_fk",
+          "tableFrom": "postcode_zone_rules",
+          "tableTo": "travel_zones",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "zone_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "postcode_zone_rules_range_priority_unique": {
+          "name": "postcode_zone_rules_range_priority_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "postcode_from",
+            "postcode_to",
+            "priority"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "postcode_zone_rules_from_range": {
+          "name": "postcode_zone_rules_from_range",
+          "value": "\"app\".\"postcode_zone_rules\".\"postcode_from\" BETWEEN 1000 AND 9999"
+        },
+        "postcode_zone_rules_to_range": {
+          "name": "postcode_zone_rules_to_range",
+          "value": "\"app\".\"postcode_zone_rules\".\"postcode_to\" BETWEEN 1000 AND 9999"
+        },
+        "postcode_zone_rules_ordered": {
+          "name": "postcode_zone_rules_ordered",
+          "value": "\"app\".\"postcode_zone_rules\".\"postcode_to\" >= \"app\".\"postcode_zone_rules\".\"postcode_from\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.service_categories": {
+      "name": "service_categories",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "service_categories_slug_unique": {
+          "name": "service_categories_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.service_durations": {
+      "name": "service_durations",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "service_id": {
+          "name": "service_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vehicle_category_id": {
+          "name": "vehicle_category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "location": {
+          "name": "location",
+          "type": "location_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_minutes": {
+          "name": "duration_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "service_durations_service_id_services_id_fk": {
+          "name": "service_durations_service_id_services_id_fk",
+          "tableFrom": "service_durations",
+          "tableTo": "services",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "service_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "service_durations_vehicle_category_id_vehicle_categories_id_fk": {
+          "name": "service_durations_vehicle_category_id_vehicle_categories_id_fk",
+          "tableFrom": "service_durations",
+          "tableTo": "vehicle_categories",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "vehicle_category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "service_durations_updated_by_staff_members_id_fk": {
+          "name": "service_durations_updated_by_staff_members_id_fk",
+          "tableFrom": "service_durations",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "service_durations_scope_unique": {
+          "name": "service_durations_scope_unique",
+          "nullsNotDistinct": true,
+          "columns": [
+            "service_id",
+            "vehicle_category_id",
+            "location"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "service_durations_minutes_range": {
+          "name": "service_durations_minutes_range",
+          "value": "\"app\".\"service_durations\".\"duration_minutes\" BETWEEN 1 AND 1440"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.service_offers": {
+      "name": "service_offers",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "service_id": {
+          "name": "service_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vehicle_category_id": {
+          "name": "vehicle_category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "location": {
+          "name": "location",
+          "type": "location_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "available": {
+          "name": "available",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "price_kind": {
+          "name": "price_kind",
+          "type": "price_kind",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_cents": {
+          "name": "amount_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "service_offers_vehicle_idx": {
+          "name": "service_offers_vehicle_idx",
+          "columns": [
+            {
+              "expression": "vehicle_category_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "service_offers_service_id_services_id_fk": {
+          "name": "service_offers_service_id_services_id_fk",
+          "tableFrom": "service_offers",
+          "tableTo": "services",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "service_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "service_offers_vehicle_category_id_vehicle_categories_id_fk": {
+          "name": "service_offers_vehicle_category_id_vehicle_categories_id_fk",
+          "tableFrom": "service_offers",
+          "tableTo": "vehicle_categories",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "vehicle_category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "service_offers_updated_by_staff_members_id_fk": {
+          "name": "service_offers_updated_by_staff_members_id_fk",
+          "tableFrom": "service_offers",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "service_offers_service_vehicle_location_unique": {
+          "name": "service_offers_service_vehicle_location_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "service_id",
+            "vehicle_category_id",
+            "location"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "service_offers_amount_matches_kind": {
+          "name": "service_offers_amount_matches_kind",
+          "value": "(\"app\".\"service_offers\".\"price_kind\" = 'on_request') = (\"app\".\"service_offers\".\"amount_cents\" IS NULL)"
+        },
+        "service_offers_amount_nonnegative": {
+          "name": "service_offers_amount_nonnegative",
+          "value": "\"app\".\"service_offers\".\"amount_cents\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.services": {
+      "name": "services",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category_id": {
+          "name": "category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "role": {
+          "name": "role",
+          "type": "service_role",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exclusive_group": {
+          "name": "exclusive_group",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requires_covered_garage_on_site": {
+          "name": "requires_covered_garage_on_site",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "bookable": {
+          "name": "bookable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "visible": {
+          "name": "visible",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "image_path": {
+          "name": "image_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "services_category_idx": {
+          "name": "services_category_idx",
+          "columns": [
+            {
+              "expression": "category_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "services_category_id_service_categories_id_fk": {
+          "name": "services_category_id_service_categories_id_fk",
+          "tableFrom": "services",
+          "tableTo": "service_categories",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "services_slug_unique": {
+          "name": "services_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.travel_zones": {
+      "name": "travel_zones",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fee_cents": {
+          "name": "fee_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "travel_zones_slug_unique": {
+          "name": "travel_zones_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "travel_zones_fee_nonnegative": {
+          "name": "travel_zones_fee_nonnegative",
+          "value": "\"app\".\"travel_zones\".\"fee_cents\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.vehicle_categories": {
+      "name": "vehicle_categories",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "examples": {
+          "name": "examples",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "vehicle_categories_slug_unique": {
+          "name": "vehicle_categories_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.blocked_periods": {
+      "name": "blocked_periods",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "starts_on": {
+          "name": "starts_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_on": {
+          "name": "ends_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_time": {
+          "name": "start_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_time": {
+          "name": "end_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "blocked_periods_created_by_staff_members_id_fk": {
+          "name": "blocked_periods_created_by_staff_members_id_fk",
+          "tableFrom": "blocked_periods",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "blocked_periods_dates_ordered": {
+          "name": "blocked_periods_dates_ordered",
+          "value": "\"app\".\"blocked_periods\".\"starts_on\" <= \"app\".\"blocked_periods\".\"ends_on\""
+        },
+        "blocked_periods_times": {
+          "name": "blocked_periods_times",
+          "value": "(\"app\".\"blocked_periods\".\"start_time\" IS NULL AND \"app\".\"blocked_periods\".\"end_time\" IS NULL) OR (\"app\".\"blocked_periods\".\"start_time\" IS NOT NULL AND \"app\".\"blocked_periods\".\"end_time\" IS NOT NULL AND \"app\".\"blocked_periods\".\"start_time\" < \"app\".\"blocked_periods\".\"end_time\")"
+        },
+        "blocked_periods_reason_length": {
+          "name": "blocked_periods_reason_length",
+          "value": "char_length(\"app\".\"blocked_periods\".\"reason\") BETWEEN 1 AND 100"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.business_settings": {
+      "name": "business_settings",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "on_site_minimum_cents": {
+          "name": "on_site_minimum_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "max_preference_days_ahead": {
+          "name": "max_preference_days_ahead",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'Europe/Brussels'"
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "whatsapp": {
+          "name": "whatsapp",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "street": {
+          "name": "street",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "postcode": {
+          "name": "postcode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_number": {
+          "name": "vat_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "business_settings_updated_by_staff_members_id_fk": {
+          "name": "business_settings_updated_by_staff_members_id_fk",
+          "tableFrom": "business_settings",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "business_settings_single_row": {
+          "name": "business_settings_single_row",
+          "value": "\"app\".\"business_settings\".\"id\" = 1"
+        },
+        "business_settings_minimum_nonnegative": {
+          "name": "business_settings_minimum_nonnegative",
+          "value": "\"app\".\"business_settings\".\"on_site_minimum_cents\" >= 0"
+        },
+        "business_settings_preference_days": {
+          "name": "business_settings_preference_days",
+          "value": "\"app\".\"business_settings\".\"max_preference_days_ahead\" BETWEEN 1 AND 730"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.detailing_work_hours": {
+      "name": "detailing_work_hours",
+      "schema": "app",
+      "columns": {
+        "weekday": {
+          "name": "weekday",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "opens_at": {
+          "name": "opens_at",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closes_at": {
+          "name": "closes_at",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed": {
+          "name": "closed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "detailing_work_hours_weekday_range": {
+          "name": "detailing_work_hours_weekday_range",
+          "value": "\"app\".\"detailing_work_hours\".\"weekday\" BETWEEN 1 AND 7"
+        },
+        "detailing_work_hours_times": {
+          "name": "detailing_work_hours_times",
+          "value": "\"app\".\"detailing_work_hours\".\"closed\" OR (\"app\".\"detailing_work_hours\".\"opens_at\" IS NOT NULL AND \"app\".\"detailing_work_hours\".\"closes_at\" IS NOT NULL AND \"app\".\"detailing_work_hours\".\"opens_at\" < \"app\".\"detailing_work_hours\".\"closes_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.opening_hours": {
+      "name": "opening_hours",
+      "schema": "app",
+      "columns": {
+        "weekday": {
+          "name": "weekday",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "opens_at": {
+          "name": "opens_at",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closes_at": {
+          "name": "closes_at",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed": {
+          "name": "closed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "opening_hours_weekday_range": {
+          "name": "opening_hours_weekday_range",
+          "value": "\"app\".\"opening_hours\".\"weekday\" BETWEEN 1 AND 7"
+        },
+        "opening_hours_times": {
+          "name": "opening_hours_times",
+          "value": "\"app\".\"opening_hours\".\"closed\" OR (\"app\".\"opening_hours\".\"opens_at\" IS NOT NULL AND \"app\".\"opening_hours\".\"closes_at\" IS NOT NULL AND \"app\".\"opening_hours\".\"opens_at\" < \"app\".\"opening_hours\".\"closes_at\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.booking_request_items": {
+      "name": "booking_request_items",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "booking_request_id": {
+          "name": "booking_request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_id": {
+          "name": "service_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_slug": {
+          "name": "service_slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_name": {
+          "name": "service_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "service_role",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_kind": {
+          "name": "price_kind",
+          "type": "price_kind",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_cents": {
+          "name": "amount_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_minutes": {
+          "name": "duration_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "booking_request_items_booking_request_id_booking_requests_id_fk": {
+          "name": "booking_request_items_booking_request_id_booking_requests_id_fk",
+          "tableFrom": "booking_request_items",
+          "tableTo": "booking_requests",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "booking_request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "booking_request_items_service_id_services_id_fk": {
+          "name": "booking_request_items_service_id_services_id_fk",
+          "tableFrom": "booking_request_items",
+          "tableTo": "services",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "service_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "booking_request_items_request_service_unique": {
+          "name": "booking_request_items_request_service_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "booking_request_id",
+            "service_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "booking_request_items_amount_matches_kind": {
+          "name": "booking_request_items_amount_matches_kind",
+          "value": "(\"app\".\"booking_request_items\".\"price_kind\" = 'on_request') = (\"app\".\"booking_request_items\".\"amount_cents\" IS NULL)"
+        },
+        "booking_request_items_amount_nonnegative": {
+          "name": "booking_request_items_amount_nonnegative",
+          "value": "\"app\".\"booking_request_items\".\"amount_cents\" >= 0"
+        },
+        "booking_request_items_duration_range": {
+          "name": "booking_request_items_duration_range",
+          "value": "\"app\".\"booking_request_items\".\"duration_minutes\" BETWEEN 1 AND 1440"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.booking_requests": {
+      "name": "booking_requests",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "booking_status",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'requested'"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "contact_first_name": {
+          "name": "contact_first_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contact_last_name": {
+          "name": "contact_last_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contact_email": {
+          "name": "contact_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contact_phone": {
+          "name": "contact_phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "location": {
+          "name": "location",
+          "type": "location_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "postcode": {
+          "name": "postcode",
+          "type": "char(4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "street": {
+          "name": "street",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "travel_zone_id": {
+          "name": "travel_zone_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "travel_zone_name": {
+          "name": "travel_zone_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "covered_garage": {
+          "name": "covered_garage",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vehicle_category_id": {
+          "name": "vehicle_category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vehicle_category_name": {
+          "name": "vehicle_category_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_vehicle_id": {
+          "name": "customer_vehicle_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vehicle_make_model": {
+          "name": "vehicle_make_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "preferred_date": {
+          "name": "preferred_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "alternative_date": {
+          "name": "alternative_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "preferred_period": {
+          "name": "preferred_period",
+          "type": "preferred_period",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "services_subtotal_cents": {
+          "name": "services_subtotal_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "travel_fee_cents": {
+          "name": "travel_fee_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "on_site_minimum_cents": {
+          "name": "on_site_minimum_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "price_kind": {
+          "name": "price_kind",
+          "type": "price_kind",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total_cents": {
+          "name": "total_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_price_cents": {
+          "name": "final_price_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_price_set_at": {
+          "name": "final_price_set_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_price_basis": {
+          "name": "final_price_basis",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "customer_agreed_at": {
+          "name": "customer_agreed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "customer_agreed_price_cents": {
+          "name": "customer_agreed_price_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "total_duration_minutes": {
+          "name": "total_duration_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scheduled_start_at": {
+          "name": "scheduled_start_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scheduled_end_at": {
+          "name": "scheduled_end_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "admin_notes": {
+          "name": "admin_notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_at": {
+          "name": "cancelled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_by_actor": {
+          "name": "cancelled_by_actor",
+          "type": "actor_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancellation_reason": {
+          "name": "cancellation_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_fingerprint": {
+          "name": "request_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'web'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "booking_requests_status_created_idx": {
+          "name": "booking_requests_status_created_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_requests_customer_created_idx": {
+          "name": "booking_requests_customer_created_idx",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_requests_preferred_date_idx": {
+          "name": "booking_requests_preferred_date_idx",
+          "columns": [
+            {
+              "expression": "preferred_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_requests_contact_email_idx": {
+          "name": "booking_requests_contact_email_idx",
+          "columns": [
+            {
+              "expression": "lower(\"contact_email\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_requests_scheduled_start_idx": {
+          "name": "booking_requests_scheduled_start_idx",
+          "columns": [
+            {
+              "expression": "scheduled_start_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"app\".\"booking_requests\".\"scheduled_start_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "booking_requests_customer_id_customers_id_fk": {
+          "name": "booking_requests_customer_id_customers_id_fk",
+          "tableFrom": "booking_requests",
+          "tableTo": "customers",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "booking_requests_travel_zone_id_travel_zones_id_fk": {
+          "name": "booking_requests_travel_zone_id_travel_zones_id_fk",
+          "tableFrom": "booking_requests",
+          "tableTo": "travel_zones",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "travel_zone_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "booking_requests_vehicle_category_id_vehicle_categories_id_fk": {
+          "name": "booking_requests_vehicle_category_id_vehicle_categories_id_fk",
+          "tableFrom": "booking_requests",
+          "tableTo": "vehicle_categories",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "vehicle_category_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "booking_requests_customer_vehicle_id_customer_vehicles_id_fk": {
+          "name": "booking_requests_customer_vehicle_id_customer_vehicles_id_fk",
+          "tableFrom": "booking_requests",
+          "tableTo": "customer_vehicles",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_vehicle_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "booking_requests_reference_unique": {
+          "name": "booking_requests_reference_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "reference"
+          ]
+        },
+        "booking_requests_idempotency_key_unique": {
+          "name": "booking_requests_idempotency_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "idempotency_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "booking_requests_reference_format": {
+          "name": "booking_requests_reference_format",
+          "value": "\"app\".\"booking_requests\".\"reference\" ~ '^AW-[0-9]{4}-[0-9]{5,}$'"
+        },
+        "booking_requests_on_site_address": {
+          "name": "booking_requests_on_site_address",
+          "value": "\"app\".\"booking_requests\".\"location\" <> 'on_site' OR (\"app\".\"booking_requests\".\"postcode\" ~ '^[0-9]{4}$' AND \"app\".\"booking_requests\".\"travel_zone_id\" IS NOT NULL AND \"app\".\"booking_requests\".\"travel_zone_name\" IS NOT NULL AND \"app\".\"booking_requests\".\"on_site_minimum_cents\" IS NOT NULL)"
+        },
+        "booking_requests_detailcenter_no_travel": {
+          "name": "booking_requests_detailcenter_no_travel",
+          "value": "\"app\".\"booking_requests\".\"location\" = 'on_site' OR \"app\".\"booking_requests\".\"travel_fee_cents\" = 0"
+        },
+        "booking_requests_amounts_nonnegative": {
+          "name": "booking_requests_amounts_nonnegative",
+          "value": "\"app\".\"booking_requests\".\"services_subtotal_cents\" >= 0 AND \"app\".\"booking_requests\".\"travel_fee_cents\" >= 0 AND (\"app\".\"booking_requests\".\"final_price_cents\" IS NULL OR \"app\".\"booking_requests\".\"final_price_cents\" >= 0) AND (\"app\".\"booking_requests\".\"on_site_minimum_cents\" IS NULL OR \"app\".\"booking_requests\".\"on_site_minimum_cents\" >= 0)"
+        },
+        "booking_requests_total_matches_kind": {
+          "name": "booking_requests_total_matches_kind",
+          "value": "(\"app\".\"booking_requests\".\"price_kind\" = 'on_request') = (\"app\".\"booking_requests\".\"total_cents\" IS NULL)"
+        },
+        "booking_requests_total_duration_positive": {
+          "name": "booking_requests_total_duration_positive",
+          "value": "\"app\".\"booking_requests\".\"total_duration_minutes\" > 0"
+        },
+        "booking_requests_alternative_date_differs": {
+          "name": "booking_requests_alternative_date_differs",
+          "value": "\"app\".\"booking_requests\".\"alternative_date\" IS NULL OR \"app\".\"booking_requests\".\"alternative_date\" <> \"app\".\"booking_requests\".\"preferred_date\""
+        },
+        "booking_requests_notes_length": {
+          "name": "booking_requests_notes_length",
+          "value": "char_length(\"app\".\"booking_requests\".\"notes\") <= 1000"
+        },
+        "booking_requests_make_model_length": {
+          "name": "booking_requests_make_model_length",
+          "value": "char_length(\"app\".\"booking_requests\".\"vehicle_make_model\") <= 100"
+        },
+        "booking_requests_schedule_pair": {
+          "name": "booking_requests_schedule_pair",
+          "value": "(\"app\".\"booking_requests\".\"scheduled_start_at\" IS NULL) = (\"app\".\"booking_requests\".\"scheduled_end_at\" IS NULL) AND (\"app\".\"booking_requests\".\"scheduled_end_at\" IS NULL OR \"app\".\"booking_requests\".\"scheduled_end_at\" > \"app\".\"booking_requests\".\"scheduled_start_at\")"
+        },
+        "booking_requests_schedule_only_when_planned": {
+          "name": "booking_requests_schedule_only_when_planned",
+          "value": "\"app\".\"booking_requests\".\"scheduled_start_at\" IS NULL OR \"app\".\"booking_requests\".\"status\" IN ('confirmed', 'completed', 'cancelled')"
+        },
+        "booking_requests_confirmed_complete": {
+          "name": "booking_requests_confirmed_complete",
+          "value": "\"app\".\"booking_requests\".\"status\" NOT IN ('confirmed', 'completed') OR (\"app\".\"booking_requests\".\"scheduled_start_at\" IS NOT NULL AND \"app\".\"booking_requests\".\"total_duration_minutes\" IS NOT NULL AND \"app\".\"booking_requests\".\"final_price_cents\" IS NOT NULL AND \"app\".\"booking_requests\".\"customer_agreed_at\" IS NOT NULL)"
+        },
+        "booking_requests_final_price_set_at": {
+          "name": "booking_requests_final_price_set_at",
+          "value": "(\"app\".\"booking_requests\".\"final_price_cents\" IS NULL) = (\"app\".\"booking_requests\".\"final_price_set_at\" IS NULL)"
+        },
+        "booking_requests_agreement_matches_final_price": {
+          "name": "booking_requests_agreement_matches_final_price",
+          "value": "(\"app\".\"booking_requests\".\"customer_agreed_at\" IS NULL) = (\"app\".\"booking_requests\".\"customer_agreed_price_cents\" IS NULL) AND (\"app\".\"booking_requests\".\"customer_agreed_price_cents\" IS NULL OR \"app\".\"booking_requests\".\"customer_agreed_price_cents\" = \"app\".\"booking_requests\".\"final_price_cents\")"
+        },
+        "booking_requests_cancelled_at": {
+          "name": "booking_requests_cancelled_at",
+          "value": "\"app\".\"booking_requests\".\"status\" <> 'cancelled' OR \"app\".\"booking_requests\".\"cancelled_at\" IS NOT NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.booking_status_events": {
+      "name": "booking_status_events",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "booking_request_id": {
+          "name": "booking_request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_status": {
+          "name": "from_status",
+          "type": "booking_status",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "to_status": {
+          "name": "to_status",
+          "type": "booking_status",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "actor_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "staff_member_id": {
+          "name": "staff_member_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "booking_status_events_request_idx": {
+          "name": "booking_status_events_request_idx",
+          "columns": [
+            {
+              "expression": "booking_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "booking_status_events_booking_request_id_booking_requests_id_fk": {
+          "name": "booking_status_events_booking_request_id_booking_requests_id_fk",
+          "tableFrom": "booking_status_events",
+          "tableTo": "booking_requests",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "booking_request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "booking_status_events_customer_id_customers_id_fk": {
+          "name": "booking_status_events_customer_id_customers_id_fk",
+          "tableFrom": "booking_status_events",
+          "tableTo": "customers",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "booking_status_events_staff_member_id_staff_members_id_fk": {
+          "name": "booking_status_events_staff_member_id_staff_members_id_fk",
+          "tableFrom": "booking_status_events",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "staff_member_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "booking_status_events_changes_status": {
+          "name": "booking_status_events_changes_status",
+          "value": "\"app\".\"booking_status_events\".\"from_status\" IS DISTINCT FROM \"app\".\"booking_status_events\".\"to_status\""
+        },
+        "booking_status_events_staff_actor": {
+          "name": "booking_status_events_staff_actor",
+          "value": "\"app\".\"booking_status_events\".\"actor\" <> 'staff' OR \"app\".\"booking_status_events\".\"staff_member_id\" IS NOT NULL"
+        },
+        "booking_status_events_customer_actor": {
+          "name": "booking_status_events_customer_actor",
+          "value": "\"app\".\"booking_status_events\".\"actor\" <> 'customer' OR \"app\".\"booking_status_events\".\"customer_id\" IS NOT NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.idempotency_keys": {
+      "name": "idempotency_keys",
+      "schema": "app",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response": {
+          "name": "response",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.request_quotas": {
+      "name": "request_quotas",
+      "schema": "app",
+      "columns": {
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "day": {
+          "name": "day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "request_quotas_scope_subject_day_pk": {
+          "name": "request_quotas_scope_subject_day_pk",
+          "columns": [
+            "scope",
+            "subject",
+            "day"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "request_quotas_count_positive": {
+          "name": "request_quotas_count_positive",
+          "value": "\"app\".\"request_quotas\".\"count\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.audit_log": {
+      "name": "audit_log",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "audit_log_id_seq",
+            "schema": "app",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "staff_member_id": {
+          "name": "staff_member_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entity": {
+          "name": "entity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "before": {
+          "name": "before",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "after": {
+          "name": "after",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "audit_log_entity_idx": {
+          "name": "audit_log_entity_idx",
+          "columns": [
+            {
+              "expression": "entity",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "audit_log_staff_member_id_staff_members_id_fk": {
+          "name": "audit_log_staff_member_id_staff_members_id_fk",
+          "tableFrom": "audit_log",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "staff_member_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_log_action": {
+          "name": "audit_log_action",
+          "value": "\"app\".\"audit_log\".\"action\" IN ('create', 'update', 'delete', 'transition')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.enquiries": {
+      "name": "enquiries",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "enquiry_type",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "enquiry_status",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'new'"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "handled_by": {
+          "name": "handled_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "enquiries_status_created_idx": {
+          "name": "enquiries_status_created_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "enquiries_customer_id_customers_id_fk": {
+          "name": "enquiries_customer_id_customers_id_fk",
+          "tableFrom": "enquiries",
+          "tableTo": "customers",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "enquiries_handled_by_staff_members_id_fk": {
+          "name": "enquiries_handled_by_staff_members_id_fk",
+          "tableFrom": "enquiries",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "handled_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "enquiries_reference_unique": {
+          "name": "enquiries_reference_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "reference"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "enquiries_reference_format": {
+          "name": "enquiries_reference_format",
+          "value": "\"app\".\"enquiries\".\"reference\" ~ '^AV-[0-9]{4}-[0-9]{5,}$'"
+        },
+        "enquiries_message_length": {
+          "name": "enquiries_message_length",
+          "value": "char_length(\"app\".\"enquiries\".\"message\") <= 2000"
+        },
+        "enquiries_details_object": {
+          "name": "enquiries_details_object",
+          "value": "jsonb_typeof(\"app\".\"enquiries\".\"details\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.gallery_items": {
+      "name": "gallery_items",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "image_path": {
+          "name": "image_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "after_image_path": {
+          "name": "after_image_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "alt": {
+          "name": "alt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result_consent": {
+          "name": "result_consent",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "published": {
+          "name": "published",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "gallery_items_category": {
+          "name": "gallery_items_category",
+          "value": "\"app\".\"gallery_items\".\"category\" IN ('carwash', 'detailing')"
+        },
+        "gallery_items_kind": {
+          "name": "gallery_items_kind",
+          "value": "\"app\".\"gallery_items\".\"kind\" IN ('atmosphere', 'result')"
+        },
+        "gallery_items_after_image_only_result": {
+          "name": "gallery_items_after_image_only_result",
+          "value": "\"app\".\"gallery_items\".\"kind\" = 'result' OR \"app\".\"gallery_items\".\"after_image_path\" IS NULL"
+        },
+        "gallery_items_result_consent": {
+          "name": "gallery_items_result_consent",
+          "value": "\"app\".\"gallery_items\".\"kind\" <> 'result' OR \"app\".\"gallery_items\".\"result_consent\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.promotion_services": {
+      "name": "promotion_services",
+      "schema": "app",
+      "columns": {
+        "promotion_id": {
+          "name": "promotion_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_id": {
+          "name": "service_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "promotion_services_promotion_id_promotions_id_fk": {
+          "name": "promotion_services_promotion_id_promotions_id_fk",
+          "tableFrom": "promotion_services",
+          "tableTo": "promotions",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "promotion_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "promotion_services_service_id_services_id_fk": {
+          "name": "promotion_services_service_id_services_id_fk",
+          "tableFrom": "promotion_services",
+          "tableTo": "services",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "service_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "promotion_services_promotion_id_service_id_pk": {
+          "name": "promotion_services_promotion_id_service_id_pk",
+          "columns": [
+            "promotion_id",
+            "service_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.promotions": {
+      "name": "promotions",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "discount_percent": {
+          "name": "discount_percent",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "starts_on": {
+          "name": "starts_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_on": {
+          "name": "ends_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "reference_price_cents": {
+          "name": "reference_price_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "promotions_created_by_staff_members_id_fk": {
+          "name": "promotions_created_by_staff_members_id_fk",
+          "tableFrom": "promotions",
+          "tableTo": "staff_members",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "promotions_discount_range": {
+          "name": "promotions_discount_range",
+          "value": "\"app\".\"promotions\".\"discount_percent\" BETWEEN 1 AND 100"
+        },
+        "promotions_dates_ordered": {
+          "name": "promotions_dates_ordered",
+          "value": "\"app\".\"promotions\".\"starts_on\" <= \"app\".\"promotions\".\"ends_on\""
+        },
+        "promotions_reference_price_nonnegative": {
+          "name": "promotions_reference_price_nonnegative",
+          "value": "\"app\".\"promotions\".\"reference_price_cents\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.email_outbox": {
+      "name": "email_outbox",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "template": {
+          "name": "template",
+          "type": "email_template",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "audience": {
+          "name": "audience",
+          "type": "email_audience",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enquiry_id": {
+          "name": "enquiry_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "booking_request_id": {
+          "name": "booking_request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "email_status",
+          "typeSchema": "app",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "locked_until": {
+          "name": "locked_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "email_outbox_enquiry_template_key": {
+          "name": "email_outbox_enquiry_template_key",
+          "columns": [
+            {
+              "expression": "enquiry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "template",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_outbox_booking_template_key": {
+          "name": "email_outbox_booking_template_key",
+          "columns": [
+            {
+              "expression": "booking_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "template",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_outbox_due_idx": {
+          "name": "email_outbox_due_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "email_outbox_enquiry_id_enquiries_id_fk": {
+          "name": "email_outbox_enquiry_id_enquiries_id_fk",
+          "tableFrom": "email_outbox",
+          "tableTo": "enquiries",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "enquiry_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "email_outbox_booking_request_id_booking_requests_id_fk": {
+          "name": "email_outbox_booking_request_id_booking_requests_id_fk",
+          "tableFrom": "email_outbox",
+          "tableTo": "booking_requests",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "booking_request_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "email_outbox_message_id_unique": {
+          "name": "email_outbox_message_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "message_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "email_outbox_one_source": {
+          "name": "email_outbox_one_source",
+          "value": "(\"app\".\"email_outbox\".\"enquiry_id\" IS NOT NULL)::int + (\"app\".\"email_outbox\".\"booking_request_id\" IS NOT NULL)::int = 1"
+        },
+        "email_outbox_attempts_range": {
+          "name": "email_outbox_attempts_range",
+          "value": "\"app\".\"email_outbox\".\"attempts\" BETWEEN 0 AND 100"
+        },
+        "email_outbox_last_error_length": {
+          "name": "email_outbox_last_error_length",
+          "value": "char_length(\"app\".\"email_outbox\".\"last_error\") <= 64"
+        },
+        "email_outbox_sent_at": {
+          "name": "email_outbox_sent_at",
+          "value": "(\"app\".\"email_outbox\".\"status\" = 'sent') = (\"app\".\"email_outbox\".\"sent_at\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "app.account_type": {
+      "name": "account_type",
+      "schema": "app",
+      "values": [
+        "individual",
+        "business"
+      ]
+    },
+    "app.actor_type": {
+      "name": "actor_type",
+      "schema": "app",
+      "values": [
+        "customer",
+        "guest",
+        "staff",
+        "system"
+      ]
+    },
+    "app.address_kind": {
+      "name": "address_kind",
+      "schema": "app",
+      "values": [
+        "billing",
+        "service"
+      ]
+    },
+    "app.booking_status": {
+      "name": "booking_status",
+      "schema": "app",
+      "values": [
+        "requested",
+        "under_review",
+        "accepted",
+        "confirmed",
+        "completed",
+        "cancelled"
+      ]
+    },
+    "app.enquiry_status": {
+      "name": "enquiry_status",
+      "schema": "app",
+      "values": [
+        "new",
+        "in_progress",
+        "answered",
+        "archived"
+      ]
+    },
+    "app.enquiry_type": {
+      "name": "enquiry_type",
+      "schema": "app",
+      "values": [
+        "contact",
+        "business_quote",
+        "gift_card"
+      ]
+    },
+    "app.location_type": {
+      "name": "location_type",
+      "schema": "app",
+      "values": [
+        "detailcenter",
+        "on_site"
+      ]
+    },
+    "app.preferred_period": {
+      "name": "preferred_period",
+      "schema": "app",
+      "values": [
+        "morning",
+        "afternoon",
+        "no_preference"
+      ]
+    },
+    "app.price_kind": {
+      "name": "price_kind",
+      "schema": "app",
+      "values": [
+        "exact",
+        "from",
+        "on_request"
+      ]
+    },
+    "app.service_role": {
+      "name": "service_role",
+      "schema": "app",
+      "values": [
+        "main",
+        "extra"
+      ]
+    },
+    "app.staff_role": {
+      "name": "staff_role",
+      "schema": "app",
+      "values": [
+        "owner",
+        "staff"
+      ]
+    },
+    "app.email_audience": {
+      "name": "email_audience",
+      "schema": "app",
+      "values": [
+        "business",
+        "customer"
+      ]
+    },
+    "app.email_status": {
+      "name": "email_status",
+      "schema": "app",
+      "values": [
+        "pending",
+        "sending",
+        "sent",
+        "failed"
+      ]
+    },
+    "app.email_template": {
+      "name": "email_template",
+      "schema": "app",
+      "values": [
+        "contact_internal",
+        "contact_confirmation",
+        "business_quote_internal",
+        "business_quote_confirmation",
+        "gift_card_internal",
+        "gift_card_confirmation",
+        "booking_internal",
+        "booking_confirmation"
+      ]
+    }
+  },
+  "schemas": {
+    "app": "app"
+  },
+  "sequences": {
+    "app.booking_reference_seq": {
+      "name": "booking_reference_seq",
+      "schema": "app",
+      "increment": "1",
+      "startWith": "1",
+      "minValue": "1",
+      "maxValue": "9223372036854775807",
+      "cache": "1",
+      "cycle": false
+    },
+    "app.enquiry_reference_seq": {
+      "name": "enquiry_reference_seq",
+      "schema": "app",
+      "increment": "1",
+      "startWith": "1",
+      "minValue": "1",
+      "maxValue": "9223372036854775807",
+      "cache": "1",
+      "cycle": false
+    }
+  },
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

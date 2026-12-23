@@ -105,6 +105,8 @@ describe("migrations", () => {
         "booking_requests",
         "booking_status_events",
         "business_settings",
+        "customer_addresses",
+        "customer_companies",
         "customer_vehicles",
         "customers",
         "detailing_work_hours",
@@ -143,7 +145,7 @@ describe("migrations", () => {
     const { rows } = await t.pool.query(
       `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`,
     );
-    assert.equal(rows[0].n, 7);
+    assert.equal(rows[0].n, 9);
   });
 });
 

@@ -41,7 +41,16 @@ import {
   type OwnProfile,
   type OwnStatus,
 } from "@/lib/account-api";
-import { clearAdminAccess, useAdminAccess, useSiteAuth } from "./admin-access";
+import { clearAdminAccess, useAdminAccess } from "./admin-access";
+import { OnboardingForm, ProfileEditor, ProfileSummary } from "./account-profile";
+import {
+  ACCOUNT_DATA,
+  accountErrorMessage,
+  isNotFound,
+  useAccountAction,
+  useAccountClient,
+  useAccountData,
+} from "./account-data";
 import {
   ActionDialog,
   Badge,
@@ -62,7 +71,6 @@ import {
 
 const route = getRouteApi("/account");
 const TZ = "Europe/Brussels";
-const ACCOUNT_DATA = "account-data";
 
 type Tab = "dashboard" | "afspraken" | "profiel";
 const tabs: [Tab, string][] = [
@@ -140,87 +148,6 @@ function PriceText({ booking }: { booking: OwnBooking }) {
     </>
   );
 }
-
-// ---- Data ----------------------------------------------------------------------------------------
-
-function useAccountClient(): AdminClient {
-  const { apiOrigin, sessionToken } = useSiteAuth();
-  const queryClient = useQueryClient();
-  return useMemo(
-    () =>
-      createAdminClient({
-        apiOrigin,
-        prefix: ACCOUNT_API_PREFIX,
-        getToken: sessionToken ?? (async () => null),
-        // The API no longer accepts the session: forget everything, the guard asks to sign in.
-        onUnauthenticated: () => {
-          queryClient.removeQueries({ queryKey: [ACCOUNT_DATA] });
-          clearAdminAccess(queryClient);
-        },
-      }),
-    [apiOrigin, sessionToken, queryClient],
-  );
-}
-
-function useAccountData<T>(
-  key: QueryKey,
-  load: (api: AdminClient) => Promise<T>,
-  options: { enabled?: boolean } = {},
-): UseQueryResult<T, AdminApiError> {
-  const api = useAccountClient();
-  return useQuery<T, AdminApiError>({
-    queryKey: [ACCOUNT_DATA, ...key],
-    queryFn: () => load(api),
-    enabled: options.enabled ?? true,
-    retry: false,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-  });
-}
-
-/** One change against the API: success only after the API answered, then a refetch. */
-function useAccountAction() {
-  const queryClient = useQueryClient();
-  const [pending, setPending] = useState(false);
-  const [flash, setFlash] = useState<Flash>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: [ACCOUNT_DATA] });
-  async function run<T>(action: () => Promise<T>, success: string | ((value: T) => string)) {
-    if (pending) return { ok: false as const, error: new AdminApiError(0, "BUSY", "Even geduld…") };
-    setPending(true);
-    setFlash(null);
-    try {
-      const value = await action();
-      setFlash({ kind: "ok", text: typeof success === "function" ? success(value) : success });
-      await refresh();
-      return { ok: true as const, value };
-    } catch (caught) {
-      const failure =
-        caught instanceof AdminApiError ? caught : new AdminApiError(0, "UNKNOWN", "");
-      setFlash({ kind: "error", text: accountErrorMessage(failure) });
-      if (failure.code === "VERSION_CONFLICT" || failure.status === 409) await refresh();
-      return { ok: false as const, error: failure };
-    } finally {
-      setPending(false);
-    }
-  }
-  return { run, pending, flash, setFlash };
-}
-
-function accountErrorMessage(error: unknown) {
-  if (error instanceof AdminApiError) {
-    if (error.code === "CONFIRMED_NOT_CANCELLABLE") return confirmedCancelMessage;
-    if (error.code === "INVALID_TRANSITION")
-      return "Deze aanvraag kan niet meer online geannuleerd worden. De actuele status is opnieuw geladen.";
-    if (error.code === "VERSION_CONFLICT")
-      return "Deze aanvraag werd intussen gewijzigd. De actuele gegevens zijn opnieuw geladen; controleer en probeer opnieuw.";
-    if (error.code === "EMAIL_NOT_VERIFIED")
-      return "Bevestig eerst je e-mailadres bij je account voor je verder gaat.";
-  }
-  return adminErrorMessage(error);
-}
-
-const isNotFound = (error: unknown) =>
-  error instanceof AdminApiError && (error.status === 404 || error.code === "VALIDATION_ERROR");
 
 // ---- Guard -----------------------------------------------------------------------------------------
 
@@ -373,6 +300,8 @@ function Portal() {
     (api) => api.get<OwnBooking[]>("/booking-requests"),
     { enabled: profile.isSuccess },
   );
+  // F4.10: until the registration is completed, the portal shows only the onboarding step.
+  const onboarding = profile.data !== undefined && !profile.data.onboardingCompleted;
 
   return (
     <div className="customer-portal account-portal">
@@ -389,25 +318,29 @@ function Portal() {
             <LogOut size={15} aria-hidden="true" /> Afmelden
           </AccountSignOutButton>
         </header>
-        <nav className="customer-tabs" aria-label="Mijn account">
-          {tabs.map(([id, label]) => (
-            <Link
-              key={id}
-              to="/account"
-              search={{ tab: id }}
-              className={tab === id ? "active" : ""}
-              aria-current={tab === id ? "page" : undefined}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
+        {!onboarding && (
+          <nav className="customer-tabs" aria-label="Mijn account">
+            {tabs.map(([id, label]) => (
+              <Link
+                key={id}
+                to="/account"
+                search={{ tab: id }}
+                className={tab === id ? "active" : ""}
+                aria-current={tab === id ? "page" : undefined}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+        )}
         {profile.isPending ? (
           <Loading label="Je account laden…" />
         ) : profile.isError ? (
           <AccountError error={profile.error} onRetry={() => void profile.refetch()} />
+        ) : onboarding ? (
+          <OnboardingForm profile={profile.data} />
         ) : tab === "profiel" ? (
-          <ProfileForm profile={profile.data} />
+          <ProfileEditor profile={profile.data} />
         ) : tab === "afspraken" && ref ? (
           <BookingDetail reference={ref} />
         ) : (
@@ -416,7 +349,7 @@ function Portal() {
               tab === "afspraken" ? (
                 <BookingList rows={rows} status={search.status} />
               ) : (
-                <Dashboard rows={rows} />
+                <Dashboard rows={rows} profile={profile.data} />
               )
             }
           </BookingsState>
@@ -467,7 +400,7 @@ function NewRequestLink({ className = "button" }: { className?: string }) {
   );
 }
 
-function Dashboard({ rows }: { rows: OwnBooking[] }) {
+function Dashboard({ rows, profile }: { rows: OwnBooking[]; profile: OwnProfile }) {
   const summary = ownSummary(rows);
   const latest = rows[0];
   const next = rows
@@ -480,6 +413,7 @@ function Dashboard({ rows }: { rows: OwnBooking[] }) {
     .sort((a, b) => (a.scheduledStartAt ?? "").localeCompare(b.scheduledStartAt ?? ""))[0];
   return (
     <>
+      <ProfileSummary profile={profile} />
       <div className="account-stats" data-testid="account-stats">
         <Link to="/account" search={{ tab: "afspraken" }} className="account-stat">
           <ClipboardList size={22} aria-hidden="true" />
@@ -908,95 +842,5 @@ function BookingDetail({ reference }: { reference: string }) {
         </ActionDialog>
       )}
     </>
-  );
-}
-
-// ---- Profile -----------------------------------------------------------------------------------------
-
-function ProfileForm({ profile }: { profile: OwnProfile }) {
-  const api = useAccountClient();
-  const action = useAccountAction();
-  const [form, setForm] = useState({
-    firstName: profile.firstName ?? "",
-    lastName: profile.lastName ?? "",
-    phone: profile.phone ?? "",
-  });
-  const [fields, setFields] = useState<Record<string, string>>({});
-  // Take over the server's values after a refetch (e.g. after saving or a conflict).
-  useEffect(() => {
-    setForm({
-      firstName: profile.firstName ?? "",
-      lastName: profile.lastName ?? "",
-      phone: profile.phone ?? "",
-    });
-  }, [profile.version, profile.firstName, profile.lastName, profile.phone]);
-
-  return (
-    <form
-      className="portal-panel profile-form account-profile"
-      noValidate
-      onSubmit={async (event) => {
-        event.preventDefault();
-        setFields({});
-        const result = await action.run(
-          () =>
-            api.patch<OwnProfile>("", {
-              firstName: form.firstName,
-              lastName: form.lastName,
-              phone: form.phone.trim() === "" ? null : form.phone,
-              expectedVersion: profile.version,
-            }),
-          "Je gegevens zijn opgeslagen.",
-        );
-        if (!result.ok) setFields(result.error.fields);
-      }}
-    >
-      <UserRound size={28} aria-hidden="true" />
-      <h2>Jouw gegevens</h2>
-      <p>Deze gegevens gebruiken we om je aanvragen op te volgen.</p>
-      <FlashMessage flash={action.flash} />
-      <div className="form-row">
-        <Field label="Voornaam" error={fields["firstName"]}>
-          <input
-            autoComplete="given-name"
-            maxLength={100}
-            value={form.firstName}
-            onChange={(e) => setForm({ ...form, firstName: e.target.value })}
-          />
-        </Field>
-        <Field label="Achternaam" error={fields["lastName"]}>
-          <input
-            autoComplete="family-name"
-            maxLength={100}
-            value={form.lastName}
-            onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-          />
-        </Field>
-      </div>
-      <div className="form-row">
-        <Field
-          label="E-mailadres"
-          hint={
-            profile.emailVerified
-              ? "Bevestigd. Je e-mailadres wijzig je via je aanmeldaccount."
-              : "Nog niet bevestigd. Je e-mailadres wijzig je via je aanmeldaccount."
-          }
-        >
-          <input type="email" value={profile.email} readOnly aria-readonly="true" />
-        </Field>
-        <Field label="Telefoonnummer" error={fields["phone"]}>
-          <input
-            type="tel"
-            autoComplete="tel"
-            maxLength={30}
-            value={form.phone}
-            onChange={(e) => setForm({ ...form, phone: e.target.value })}
-          />
-        </Field>
-      </div>
-      <button className="button" disabled={action.pending} aria-busy={action.pending}>
-        {action.pending ? "Bezig met opslaan…" : "Gegevens opslaan"}
-      </button>
-    </form>
   );
 }

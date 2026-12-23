@@ -95,6 +95,13 @@ const profile = {
   version: 3,
   createdAt: "2027-01-01T10:00:00Z",
   staffRole: null,
+  accountType: "individual",
+  onboardingCompleted: true,
+  company: null,
+  companyActive: false,
+  billingAddress: null,
+  serviceAddress: null,
+  missing: [] as string[],
   account: { outcome: "existing", claimedRequests: 0 },
 };
 
@@ -479,8 +486,154 @@ describe("cancellation", () => {
   });
 });
 
+describe("onboarding (F4.10)", () => {
+  const fresh = {
+    ...profile,
+    phone: null,
+    accountType: null,
+    onboardingCompleted: false,
+    missing: ["phone", "accountType"],
+    version: 1,
+  };
+
+  it("shows only the registration step until it is completed, with company fields for a business", async () => {
+    let current: Record<string, unknown> = fresh;
+    handler = ({ method, path, body }) => {
+      if (method === "GET" && path === "") return json(200, { data: current });
+      if (method === "POST" && path === "/onboarding") {
+        expect(body).toEqual({
+          firstName: "Anna",
+          lastName: "Janssens",
+          phone: "0470 12 34 56",
+          accountType: "business",
+          company: {
+            companyName: "Glans BV",
+            vatNumber: "BE 0403.170.701",
+            enterpriseNumber: null,
+            billingEmail: null,
+          },
+        });
+        current = {
+          ...profile,
+          accountType: "business",
+          company: {
+            companyName: "Glans BV",
+            vatNumber: "BE0403170701",
+            enterpriseNumber: null,
+            billingEmail: null,
+          },
+          companyActive: true,
+          missing: ["billingAddress"],
+          version: 2,
+        };
+        return json(200, { data: current });
+      }
+      return json(200, { data: [] });
+    };
+    await renderAccount("/account");
+    expect(await screen.findByTestId("account-onboarding")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Mijn account" })).toBeNull();
+    expect(screen.getByLabelText(/^E-mailadres/)).toHaveAttribute("readonly");
+    // No role choice anywhere in the registration.
+    expect(screen.queryByText(/beheerder|eigenaar|medewerker/i)).toBeNull();
+    expect(screen.queryByTestId("company-fields")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/^Gsm-nummer/), { target: { value: "0470 12 34 56" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Bedrijf/ }));
+    expect(screen.getByTestId("company-fields")).toBeInTheDocument();
+    // Client-side check first: the company name is required, nothing is sent.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Registratie voltooien" }));
+    });
+    expect(screen.getByText("Vul de bedrijfsnaam in.")).toBeInTheDocument();
+    expect(sent("POST", "/onboarding")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText(/^Bedrijfsnaam/), { target: { value: "Glans BV" } });
+    fireEvent.change(screen.getByLabelText(/^Btw-nummer/), {
+      target: { value: "BE 0403.170.701" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Registratie voltooien" }));
+    });
+    expect(sent("POST", "/onboarding")).toHaveLength(1);
+    // Completed: the portal opens with the summary and what is still missing.
+    expect(await screen.findByTestId("account-summary")).toHaveTextContent("Glans BV");
+    expect(screen.getByTestId("account-type")).toHaveTextContent("Bedrijf");
+    expect(screen.getByTestId("account-missing")).toHaveTextContent("facturatieadres");
+  });
+
+  it("an individual registers without any address", async () => {
+    handler = ({ method, path, body }) => {
+      if (method === "GET" && path === "") return json(200, { data: fresh });
+      if (method === "POST" && path === "/onboarding") {
+        expect(body).toEqual({
+          firstName: "Anna",
+          lastName: "Janssens",
+          phone: "0470 12 34 56",
+          accountType: "individual",
+        });
+        return json(200, { data: { ...profile, onboardingCompleted: true } });
+      }
+      return json(200, { data: [] });
+    };
+    await renderAccount("/account");
+    await screen.findByTestId("account-onboarding");
+    fireEvent.change(screen.getByLabelText(/^Gsm-nummer/), { target: { value: "0470 12 34 56" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Particulier/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Registratie voltooien" }));
+    });
+    expect(sent("POST", "/onboarding")).toHaveLength(1);
+  });
+
+  it("keeps the input and shows the server's field errors", async () => {
+    handler = ({ method, path }) => {
+      if (method === "GET" && path === "") return json(200, { data: fresh });
+      if (method === "POST")
+        return json(400, {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Controleer de ingevulde gegevens.",
+            fields: { phone: "Vul een geldig telefoonnummer in." },
+          },
+        });
+      return json(200, { data: [] });
+    };
+    await renderAccount("/account");
+    await screen.findByTestId("account-onboarding");
+    fireEvent.change(screen.getByLabelText(/^Gsm-nummer/), { target: { value: "0470 12 34 56" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Particulier/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Registratie voltooien" }));
+    });
+    expect(await screen.findByText("Vul een geldig telefoonnummer in.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Gsm-nummer/)).toHaveValue("0470 12 34 56");
+    expect(screen.queryByText("Je registratie is voltooid.")).toBeNull();
+  });
+});
+
 describe("profile", () => {
-  it("saves name and phone with the version, never the e-mail address", async () => {
+  const business = {
+    ...profile,
+    accountType: "business",
+    company: {
+      companyName: "Glans BV",
+      vatNumber: "BE0403170701",
+      enterpriseNumber: null,
+      billingEmail: null,
+    },
+    companyActive: true,
+    billingAddress: {
+      street: "Markt",
+      houseNumber: "1",
+      box: null,
+      postcode: "9100",
+      city: "Sint-Niklaas",
+      country: "BE",
+    },
+  };
+
+  it("an individual sees no company fields and saves names, gsm and addresses with the version", async () => {
     handler = ({ method, path, body }) => {
       if (method === "GET" && path === "") return json(200, { data: profile });
       if (method === "PATCH" && path === "") {
@@ -488,6 +641,16 @@ describe("profile", () => {
           firstName: "Anna",
           lastName: "Janssens",
           phone: "+32470000002",
+          accountType: "individual",
+          billingAddress: null,
+          serviceAddress: {
+            street: "Kerkstraat",
+            houseNumber: "12",
+            box: null,
+            postcode: "9100",
+            city: "Sint-Niklaas",
+            country: "BE",
+          },
           expectedVersion: 3,
         });
         return json(200, { data: { ...profile, phone: "+32470000002", version: 4 } });
@@ -495,10 +658,19 @@ describe("profile", () => {
       return json(200, { data: [] });
     };
     await renderAccount("/account?tab=profiel");
-    const email = await screen.findByLabelText(/E-mailadres/);
-    expect(email).toHaveAttribute("readonly");
-    fireEvent.change(screen.getByLabelText(/^Telefoonnummer/), {
-      target: { value: "+32470000002" },
+    await screen.findByTestId("account-profile");
+    expect(screen.queryByTestId("company-fields")).toBeNull();
+    expect(screen.getByLabelText(/^E-mailadres/)).toHaveAttribute("readonly");
+    fireEvent.change(screen.getByLabelText(/^Gsm-nummer/), { target: { value: "+32470000002" } });
+    fireEvent.click(screen.getByLabelText("Een standaard serviceadres gebruiken"));
+    const service = screen.getByTestId("address-serviceAddress");
+    fireEvent.change(within(service).getByLabelText(/^Straat/), {
+      target: { value: "Kerkstraat" },
+    });
+    fireEvent.change(within(service).getByLabelText(/^Huisnummer/), { target: { value: "12" } });
+    fireEvent.change(within(service).getByLabelText(/^Postcode/), { target: { value: "9100" } });
+    fireEvent.change(within(service).getByLabelText(/^Gemeente/), {
+      target: { value: "Sint-Niklaas" },
     });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Gegevens opslaan" }));
@@ -507,28 +679,61 @@ describe("profile", () => {
     expect(sent("PATCH", "")).toHaveLength(1);
   });
 
-  it("keeps the input and shows the field error when the API refuses it", async () => {
+  it("a business edits company and billing details; an invalid postcode is caught before sending", async () => {
     handler = ({ method, path }) => {
-      if (method === "GET" && path === "") return json(200, { data: profile });
-      if (method === "PATCH")
-        return json(400, {
-          error: {
-            code: "VALIDATION_ERROR",
-            message: "Controleer je gegevens.",
-            fields: { phone: "Ongeldig telefoonnummer." },
-          },
-        });
+      if (method === "GET" && path === "") return json(200, { data: business });
+      if (method === "PATCH") return json(200, { data: { ...business, version: 4 } });
       return json(200, { data: [] });
     };
     await renderAccount("/account?tab=profiel");
-    const phone = await screen.findByLabelText(/^Telefoonnummer/);
-    fireEvent.change(phone, { target: { value: "abc" } });
+    await screen.findByTestId("company-fields");
+    expect(screen.getByText("Contactpersoon")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Btw-nummer/)).toHaveValue("BE 0403.170.701");
+    const billing = screen.getByTestId("address-billingAddress");
+    fireEvent.change(within(billing).getByLabelText(/^Postcode/), { target: { value: "91" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Gegevens opslaan" }));
     });
-    expect(await screen.findByText("Ongeldig telefoonnummer.")).toBeInTheDocument();
-    expect(screen.getByLabelText(/^Telefoonnummer/)).toHaveValue("abc");
-    expect(screen.queryByText("Je gegevens zijn opgeslagen.")).toBeNull();
+    expect(screen.getByText("Vul een Belgische postcode van 4 cijfers in.")).toBeInTheDocument();
+    expect(sent("PATCH", "")).toHaveLength(0);
+    // Annuleren restores the stored values.
+    fireEvent.click(screen.getByRole("button", { name: "Annuleren" }));
+    expect(
+      within(screen.getByTestId("address-billingAddress")).getByLabelText(/^Postcode/),
+    ).toHaveValue("9100");
+  });
+
+  it("switching from business to individual asks for confirmation and keeps the company stored", async () => {
+    let patches = 0;
+    handler = ({ method, path, body }) => {
+      if (method === "GET" && path === "") return json(200, { data: business });
+      if (method === "PATCH") {
+        patches += 1;
+        expect((body as Record<string, unknown>)["accountType"]).toBe("individual");
+        expect(body).not.toHaveProperty("company");
+        return json(200, {
+          data: { ...business, accountType: "individual", companyActive: false, version: 4 },
+        });
+      }
+      return json(200, { data: [] });
+    };
+    await renderAccount("/account?tab=profiel");
+    await screen.findByTestId("company-fields");
+    fireEvent.click(screen.getByRole("radio", { name: /Particulier/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("niet verwijderd");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Ja, particulier" }));
+    });
+    // Confirming only changes the form; it must not submit the surrounding profile form.
+    expect(patches).toBe(0);
+    expect(screen.queryByTestId("company-fields")).toBeNull();
+    expect(screen.getByTestId("inactive-company")).toHaveTextContent("Glans BV");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Gegevens opslaan" }));
+    });
+    expect(await screen.findByText("Je gegevens zijn opgeslagen.")).toBeInTheDocument();
+    expect(patches).toBe(1);
   });
 
   it("asks to verify the e-mail address when the API refuses an unverified account", async () => {

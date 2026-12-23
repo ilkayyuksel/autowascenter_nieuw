@@ -938,14 +938,21 @@ describe("customer identity and guest linking", () => {
     );
   });
 
-  test("a linked customer needs no Clerk lookup on later requests", async () => {
+  test("a linked customer keeps working when Clerk is unreachable", async () => {
+    // F4.10: GET /me checks the e-mail copy with Clerk; without Clerk the stored copy is used.
     identity.add("cached", "cached@example.be");
     const bearer = token(userId("cached"));
     await me(bearer);
-    const calls = identity.calls;
     identity.unavailable = true;
-    assert.equal((await me(bearer)).status, 200);
+    const again = await me(bearer);
+    assert.equal(again.status, 200);
+    assert.equal(again.json["data"].email, "cached@example.be");
+    assert.equal(again.json["data"].emailSync, "unavailable");
+    // Own requests need no Clerk lookup at all once linked.
+    const calls = identity.calls;
+    assert.equal((await call("GET", "/api/v1/me/booking-requests", { bearer })).status, 200);
     assert.equal(identity.calls, calls);
+    identity.unavailable = false;
   });
 
   test("maps the Backend API user: only a verified primary address counts", () => {
@@ -1019,11 +1026,13 @@ describe("customer API: own data only", () => {
     });
     assert.equal(empty.status, 400);
 
+    // F4.10: the gsm number is required; it can be changed but no longer cleared.
     const cleared = await call("PATCH", "/api/v1/me", {
       bearer,
       payload: { phone: null, expectedVersion: version + 1 },
     });
-    assert.equal(cleared.json["data"].phone, null);
+    assert.equal(cleared.status, 400);
+    assert.ok(cleared.json["error"].fields.phone);
 
     const [customer] = await t.db
       .select()
@@ -1038,7 +1047,7 @@ describe("customer API: own data only", () => {
       .orderBy(auditLog.id);
     assert.deepEqual(
       audits.map((a) => (a.after as Json)["fields"]),
-      [["firstName", "phone"], ["phone"]],
+      [["firstName", "phone"]],
     );
     assert.ok(!JSON.stringify(audits).includes("Patrick"));
     assert.equal(

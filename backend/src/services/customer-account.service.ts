@@ -10,7 +10,7 @@
  * 4. Guest booking requests with the address move to the customer, except in the ambiguous case.
  * 5. Never by name or phone.
  */
-import { bookingCustomerSchema } from "../../../src/lib/demo-validation.ts";
+import type { Onboarding, ProfileUpdate } from "../../../src/lib/demo-validation.ts";
 import type { IdentityProvider } from "../auth/identity.ts";
 import { IdentityUnavailableError, normalizeEmail } from "../auth/identity.ts";
 import type { Database } from "../db/client.ts";
@@ -23,10 +23,19 @@ import {
   getCustomerBookingRequest,
   linkOrCreateCustomer,
   listCustomerBookingRequests,
-  updateCustomerProfile,
   type Customer,
   type LinkResult,
 } from "../repositories/customers.ts";
+import {
+  completeOnboarding,
+  loadCustomerProfile,
+  missingProfileFields,
+  syncCustomerEmail,
+  updateCustomerFullProfile,
+  type AddressRow,
+  type CustomerProfile,
+  type ProfileWrite,
+} from "../repositories/customer-profile.ts";
 
 const emailShape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -94,67 +103,163 @@ export async function resolveCustomerAccount(
   });
 }
 
-/** What GET /me returns: no internal ids, no Clerk ids, no audit data. */
-export function publicProfile(customer: Customer, staffRole: "owner" | "staff" | null) {
+/** How the stored e-mail copy relates to Clerk after this request (F4.10). */
+export type EmailSync = "unchanged" | "synced" | "unverified" | "unavailable";
+
+/**
+ * Brings the copy of the primary e-mail address in line with Clerk. Only Clerk's verified primary
+ * address is taken over; an unverified one leaves the copy as it is. Clerk being unreachable does
+ * not block the portal: the stored copy is used and `unavailable` is reported.
+ */
+async function syncEmailWithClerk(
+  db: Database,
+  identity: IdentityProvider | null,
+  customer: Customer,
+  requestId?: string,
+): Promise<{ customer: Customer; emailSync: EmailSync }> {
+  if (!identity || !customer.clerkUserId) return { customer, emailSync: "unavailable" };
+  let user;
+  try {
+    user = await identity.getUser(customer.clerkUserId);
+  } catch (error) {
+    if (error instanceof IdentityUnavailableError) return { customer, emailSync: "unavailable" };
+    throw error;
+  }
+  if (!user || user.clerkUserId !== customer.clerkUserId)
+    throw new DomainError("UNAUTHENTICATED", "Unknown Clerk user");
+  if (user.disabled) throw new DomainError("ACCOUNT_DISABLED", "Clerk account banned or locked");
+  if (!user.primaryEmail || !user.primaryEmailVerified)
+    return { customer, emailSync: "unverified" };
+  const email = normalizeEmail(user.primaryEmail);
+  if (email.length < 3 || email.length > 254 || !emailShape.test(email))
+    return { customer, emailSync: "unverified" };
+  if (email === customer.email) return { customer, emailSync: "unchanged" };
+  const updated = await syncCustomerEmail(db, {
+    customerId: customer.id,
+    email,
+    ...(requestId ? { requestId } : {}),
+  });
+  return { customer: updated, emailSync: "synced" };
+}
+
+const presentAddress = (a: AddressRow | null) =>
+  a
+    ? {
+        street: a.street,
+        houseNumber: a.houseNumber,
+        box: a.box,
+        postcode: a.postcode,
+        city: a.city,
+        country: a.country,
+      }
+    : null;
+
+/** What GET/PATCH /me and the onboarding return: no internal ids, no Clerk ids, no audit data. */
+export function publicProfile(profile: CustomerProfile, staffRole: "owner" | "staff" | null) {
+  const { customer, company } = profile;
   return {
     firstName: customer.firstName,
     lastName: customer.lastName,
     email: customer.email,
     emailVerified: customer.emailVerifiedAt !== null,
     phone: customer.phone,
+    accountType: customer.accountType,
+    onboardingCompleted: customer.onboardingCompletedAt !== null,
+    company: company
+      ? {
+          companyName: company.companyName,
+          vatNumber: company.vatNumber,
+          enterpriseNumber: company.enterpriseNumber,
+          billingEmail: company.billingEmail,
+        }
+      : null,
+    /** Stored company details count only for a business account (kept after a switch back). */
+    companyActive: customer.accountType === "business" && company !== null,
+    billingAddress: presentAddress(profile.billingAddress),
+    serviceAddress: presentAddress(profile.serviceAddress),
+    missing: missingProfileFields(profile),
     version: customer.version,
     createdAt: customer.createdAt.toISOString(),
     staffRole,
   };
 }
 
-export interface ProfileChanges {
-  firstName?: string;
-  lastName?: string;
-  phone?: string | null;
+async function loadOwn(db: Database, customerId: string) {
+  const profile = await loadCustomerProfile(db, customerId);
+  if (!profile) throw new DomainError("NOT_FOUND", "No customer");
+  return profile;
 }
 
-/** Content rules for the editable fields: the website's own schema (src/lib/demo-validation.ts). */
-const editableFields = bookingCustomerSchema.pick({ firstName: true, lastName: true, phone: true });
+/** GET /me: link or create, sync the e-mail copy with Clerk, return the full profile. */
+export async function getOwnProfile(
+  db: Database,
+  identity: IdentityProvider | null,
+  principal: Principal,
+  options: { requestId?: string } = {},
+) {
+  const linked = await resolveCustomerAccount(db, identity, principal, options);
+  const { emailSync } =
+    linked.outcome === "existing"
+      ? await syncEmailWithClerk(db, identity, linked.customer, options.requestId)
+      : { emailSync: "unchanged" as const };
+  return { link: linked, emailSync, profile: await loadOwn(db, linked.customer.id) };
+}
 
+/**
+ * POST /me/onboarding: completes the registration once. Creates or links the customer record of
+ * the signed-in Clerk user (verified e-mail only) and stores person, account type, company and
+ * addresses in one transaction. It never touches staff_members: a public registration only ever
+ * makes a customer.
+ */
+export async function completeOwnOnboarding(
+  db: Database,
+  identity: IdentityProvider | null,
+  principal: Principal,
+  input: Onboarding & { requestId?: string },
+) {
+  const { requestId, ...data } = input;
+  const linked = await resolveCustomerAccount(db, identity, principal, {
+    ...(requestId ? { requestId } : {}),
+  });
+  await syncEmailWithClerk(db, identity, linked.customer, requestId);
+  return completeOnboarding(db, {
+    customerId: linked.customer.id,
+    data: {
+      firstName: data.firstName,
+      lastName: data.lastName,
+      phone: data.phone,
+      accountType: data.accountType,
+      ...(data.company ? { company: data.company } : {}),
+      ...(data.billingAddress !== undefined ? { billingAddress: data.billingAddress } : {}),
+      ...(data.serviceAddress !== undefined ? { serviceAddress: data.serviceAddress } : {}),
+    },
+    ...(requestId ? { requestId } : {}),
+  });
+}
+
+/** PATCH /me: the signed-in customer's own profile, with the version they saw. */
 export async function updateOwnProfile(
   db: Database,
   identity: IdentityProvider | null,
   principal: Principal,
-  input: ProfileChanges & { expectedVersion: number; requestId?: string },
-): Promise<Customer> {
-  const changes: ProfileChanges = {};
-  const toCheck: Record<string, string> = {};
-  for (const key of ["firstName", "lastName", "phone"] as const) {
-    const value = input[key];
-    if (value === undefined) continue;
-    if (value === null) {
-      if (key !== "phone")
-        throw new DomainError("PROFILE_INVALID", "Required", [
-          { path: [key], message: "Vul dit veld in." },
-        ]);
-      changes.phone = null;
-    } else {
-      toCheck[key] = value;
-    }
-  }
-  const parsed = editableFields.partial().strict().safeParse(toCheck);
-  if (!parsed.success)
-    throw new DomainError("PROFILE_INVALID", "Invalid profile", parsed.error.issues);
-  Object.assign(changes, parsed.data);
-  if (Object.keys(changes).length === 0) {
+  input: ProfileUpdate & { expectedVersion: number; requestId?: string },
+) {
+  const { expectedVersion, requestId, ...changes } = input;
+  const present = Object.entries(changes).filter(([, v]) => v !== undefined);
+  if (present.length === 0) {
     throw new DomainError("PROFILE_INVALID", "Nothing to change", [
       { path: ["firstName"], message: "Geef minstens één veld om te wijzigen." },
     ]);
   }
   const { customer } = await resolveCustomerAccount(db, identity, principal, {
-    ...(input.requestId ? { requestId: input.requestId } : {}),
+    ...(requestId ? { requestId } : {}),
   });
-  return updateCustomerProfile(db, {
+  const write: ProfileWrite = Object.fromEntries(present) as ProfileWrite;
+  return updateCustomerFullProfile(db, {
     customerId: customer.id,
-    expectedVersion: input.expectedVersion,
-    changes,
-    ...(input.requestId ? { requestId: input.requestId } : {}),
+    expectedVersion,
+    changes: write,
+    ...(requestId ? { requestId } : {}),
   });
 }
 

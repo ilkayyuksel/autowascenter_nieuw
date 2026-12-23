@@ -37,16 +37,75 @@ export const customerCanCancel = (status: string) => openStatuses.includes(statu
 export const confirmedCancelMessage =
   "Deze afspraak is definitief bevestigd. Neem contact met ons op om een annulering te bespreken.";
 
+export type AccountType = "individual" | "business";
+
+export interface OwnAddress {
+  street: string;
+  houseNumber: string;
+  box: string | null;
+  postcode: string;
+  city: string;
+  country: string;
+}
+
+export interface OwnCompany {
+  companyName: string;
+  vatNumber: string | null;
+  enterpriseNumber: string | null;
+  billingEmail: string | null;
+}
+
+/** GET /me (F4.10): person, account type, company, default addresses; e-mail from Clerk. */
 export interface OwnProfile {
   firstName: string | null;
   lastName: string | null;
   email: string;
   emailVerified: boolean;
   phone: string | null;
+  accountType: AccountType | null;
+  /** False until POST /me/onboarding stored the required data. */
+  onboardingCompleted: boolean;
+  /** Stored company details; they count only when `companyActive`. */
+  company: OwnCompany | null;
+  companyActive: boolean;
+  billingAddress: OwnAddress | null;
+  serviceAddress: OwnAddress | null;
+  /** Fields still missing for a complete profile (see missingLabel). */
+  missing: string[];
   version: number;
   createdAt: string;
   staffRole: "owner" | "staff" | null;
+  emailSync?: "unchanged" | "synced" | "unverified" | "unavailable";
   account?: { outcome: string; claimedRequests: number };
+}
+
+export const accountTypeLabel: Record<AccountType, string> = {
+  individual: "Particulier",
+  business: "Bedrijf",
+};
+
+export const missingLabel: Record<string, string> = {
+  firstName: "voornaam",
+  lastName: "familienaam",
+  phone: "gsm-nummer",
+  accountType: "particulier of bedrijf",
+  companyName: "bedrijfsnaam",
+  vatNumber: "btw-nummer",
+  billingAddress: "facturatieadres",
+};
+
+/** "Kerkstraat 12A bus 3, 9100 Sint-Niklaas" (+ the country outside Belgium). */
+export function formatAddress(a: OwnAddress | null, countries: Record<string, string> = {}) {
+  if (!a) return null;
+  const line = `${a.street} ${a.houseNumber}${a.box ? ` bus ${a.box}` : ""}`;
+  return `${line}, ${a.postcode} ${a.city}${a.country !== "BE" ? `, ${countries[a.country] ?? a.country}` : ""}`;
+}
+
+/** "BE0403170701" → "BE 0403.170.701"; other numbers as stored. */
+export function formatVat(vat: string | null) {
+  if (!vat) return null;
+  const m = /^BE(\d{4})(\d{3})(\d{3})$/.exec(vat);
+  return m ? `BE ${m[1]}.${m[2]}.${m[3]}` : vat;
 }
 
 export interface OwnBooking {
@@ -77,6 +136,10 @@ export interface OwnBooking {
   /** List only: names of the treatments and extra treatments. */
   services?: string[];
   extras?: string[];
+  /** F4.10 snapshot at submission (unchanged by later profile edits). */
+  customerAccountType?: AccountType | null;
+  companyName?: string | null;
+  vatNumber?: string | null;
 }
 
 export interface OwnBookingDetail extends OwnBooking {

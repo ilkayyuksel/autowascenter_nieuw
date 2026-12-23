@@ -184,7 +184,7 @@ export function AuthPage({
         text={
           signIn
             ? "Meld je aan om later je aanvragen en gegevens te bekijken."
-            : "Maak een account aan met je e-mailadres. Na bevestiging van je e-mailadres koppelen we je eerdere aanvragen met hetzelfde adres."
+            : "Maak een account aan met je e-mailadres en bevestig het. Daarna vul je in Mijn account je gegevens aan: gsm-nummer en particulier of bedrijf. Eerdere aanvragen met hetzelfde bevestigde adres koppelen we automatisch."
         }
       />
       <section className="aw-section">

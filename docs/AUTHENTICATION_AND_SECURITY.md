@@ -721,3 +721,43 @@ API de sessie bevestigd heeft.
   bij de volgende controle.
 - **Nog demo.** De inhoud van het paneel (klanten, afspraken, omzet, prijsaanpassingen) is nog
   fictief en wordt zo gelabeld; het koppelen aan de admin-API is een volgende fase.
+
+## 19. Registratie en klantenprofiel (F4.10)
+
+### 19.1 Publieke registratie maakt alleen klanten
+
+- `/sign-up` is Clerk (naam, e-mail, wachtwoord, verificatie). Daarna toont `/account` het
+  onboardingformulier tot `POST /api/v1/me/onboarding` geslaagd is. Er is geen rolkeuze.
+- De onboarding- en profielschema's zijn `strict`: `role`, `staffRole`, `isAdmin`, `customerId`,
+  `email`, `clerkUserId` of elk ander onbekend veld geeft `400` en er wordt niets bewaard.
+- Geen enkel `/me`-pad leest of schrijft `staff_members`. Rollen komen nog steeds alleen uit
+  actieve `staff_members`-rijen (§10.5), nooit uit token-claims, Clerk-metadata of requestdata.
+  De eerste owner komt alleen uit het bootstrapcommando (§12). Medewerkers voegt alleen de owner
+  toe via `POST /api/v1/admin/staff`.
+- Getest (`backend/test/customer-profile.test.ts`): de onboarding met rolvelden geeft `400` en
+  het aantal staffrijen blijft gelijk. Een nieuwe klant krijgt `403` op `/admin/session` en op
+  `POST /admin/staff`. Owner en staff houden hun rol na een eigen onboarding.
+
+### 19.2 E-mail: Clerk is de bron
+
+- De API vertrouwt nooit een e-mailadres uit de request. Bij `GET /me` en `POST /me/onboarding`
+  vraagt de server het primaire e-mailadres op bij Clerk (Backend API, met de server-secret).
+  - Geverifieerd en anders dan de kopie: `customers.email` wordt bijgewerkt (audit `email_sync`,
+    zonder adres).
+  - Niet geverifieerd: de kopie blijft.
+  - Clerk onbereikbaar: de kopie blijft en het portaal werkt verder (`emailSync: "unavailable"`).
+- Een uitgeschakeld Clerk-account geeft `403 ACCOUNT_DISABLED`; een onbekende Clerk-user `401`.
+- Onboarding vraagt een geverifieerd primair adres (`403 EMAIL_NOT_VERIFIED`, geen record).
+- Bestaande aanvragen behouden het e-mailadres van hun snapshot.
+
+### 19.3 Profiel en snapshots
+
+- De klant komt altijd uit het token (`sub` → `customers.clerk_user_id`). Alle schrijfacties lopen
+  in één transactie met `FOR UPDATE` op de klant, `expectedVersion` en één auditregel met alleen
+  veldnamen.
+- Wijzigingen aan het profiel raken bestaande aanvragen niet. De databanktrigger
+  `booking_requests_snapshot_immutable` weigert elke update van de contact-, bedrijfs- en
+  facturatiesnapshot (`restrict_violation`), ook via de admin-API.
+- Btw-nummers worden alleen op syntax gecontroleerd. Er gaan geen gegevens naar VIES of naar
+  andere externe diensten.
+- Open privacybeslissingen: zie `DATABASE_DESIGN.md` §15.4.

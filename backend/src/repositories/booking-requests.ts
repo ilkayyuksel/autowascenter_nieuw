@@ -42,6 +42,7 @@ import {
   vehicleCategories,
 } from "../db/schema/index.ts";
 import { loadCatalog, loadDurationEntries } from "./catalog.ts";
+import { bookingProfileSnapshot } from "./customer-profile.ts";
 import { DomainError, EXCLUSION_VIOLATION, sqlState } from "./errors.ts";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD");
@@ -254,6 +255,8 @@ export async function createBookingRequest(
           reference,
           customerId: input.customerId,
           ...snapshot,
+          // F4.10: the signed-in customer's profile as it is now (account type, company, billing).
+          ...(input.customerId ? await bookingProfileSnapshot(tx, input.customerId) : {}),
           contactEmail: contact.data.email.trim().toLowerCase(),
           location: input.location,
           postcode: onSite ? (input.postcode ?? null) : null,

@@ -216,6 +216,12 @@ export function fromDomainError(error: DomainError): ApiError {
     }
     case "INVALID_TRANSITION":
       return new ApiError(409, "INVALID_TRANSITION", "Deze statuswijziging is niet toegestaan.");
+    case "ONBOARDING_COMPLETED":
+      return new ApiError(
+        409,
+        "ONBOARDING_COMPLETED",
+        "Je registratie is al voltooid. Pas je gegevens aan via Mijn account.",
+      );
     case "CONFIRMED_NOT_CANCELLABLE":
       return new ApiError(
         409,
