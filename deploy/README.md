@@ -20,7 +20,8 @@ Contabo VPS (`62.171.143.194`) als de huidige productie, maar is daar volledig v
   alleen in `api` op `/data/media`). Er wordt **geen** bestaand volume, netwerk of databank hergebruikt
   (ook niet `autowascenter_uploads_data` van de oude stack).
 - Back-up: het media-volume hoort samen met de databank geback-upt te worden; een databankdump alleen
-  mist de foto's. Zie `docs/MEDIA_STORAGE.md` §8. Gebruik nooit `docker compose down -v`.
+  mist de foto's. Handmatig hulpmiddel met verificatie en geïsoleerde hersteltest (F5.1):
+  `docs/OPERATIONS_BACKUP_RESTORE.md`. Gebruik nooit `docker compose down -v`.
 - Er wordt **geen tweede Caddy** gestart. De bestaande Caddy blijft de enige container op 80/443.
 - `web`, `api` en `postgres` (en later `backup`) publiceren op de server **geen** hostpoort.
 - Hardening van elke container: `read_only`, `tmpfs: /tmp`, `cap_drop: ALL`, `no-new-privileges`, non-root.

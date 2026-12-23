@@ -174,23 +174,20 @@ De uitvoer bevat alleen aantallen, nooit bestandsnamen of paden.
 ## 8. Back-up en herstel
 
 Een **databankback-up alleen is niet voldoende**: `media_assets` verwijst naar bestanden op het
-volume, en zonder het volume tonen de items een 404. Back-up daarom altijd beide, kort na elkaar,
-eerst de databank:
+volume, en zonder het volume tonen de items een 404. Sinds F5.1 maakt één handmatig hulpmiddel
+een **samenhangende** back-up van beide (schrijvers gestopt, `pg_dump -Fc` plus tar van het volume,
+manifest en SHA-256), controleert die en test het herstel in een geïsoleerde omgeving:
 
-```
-# 1. Databank (zie DATABASE_DESIGN.md §11.7)
-docker compose -f deploy/compose.yaml exec -T postgres sh -c \
-  'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > backup/db-$(date +%F).dump
-# 2. Media-volume (alleen-lezen gemount in een tijdelijke container)
-docker run --rm -v autowascenter-new_media_data:/data/media:ro -v "$PWD/backup":/backup alpine \
-  tar -czf /backup/media-$(date +%F).tgz -C /data/media assets
+```powershell
+cd backend
+npm run backup -- --project autowascenter-acceptance
+npm run backup:restore-test -- --bundle <bundelmap>
 ```
 
-Herstel: eerst de databank, daarna de map `assets` terug in het volume (met eigenaar `1000:1000`),
-dan de opruimtaak **droog** draaien. Ze meldt mappen zonder rij (back-up van het volume is nieuwer
-dan de databank) en gearchiveerde assets. Een rij zonder bestanden (volume ouder dan de databank)
-geeft een 404 voor die foto; upload ze opnieuw of herstel een recentere volumeback-up. De
-geautomatiseerde back-up (`backup_data`) is een latere fase.
+Procedure, controles, locatie en beperkingen: `docs/OPERATIONS_BACKUP_RESTORE.md`. Herstel gaat
+altijd naar een nieuwe, lege omgeving: eerst de databank, dan het volume (eigenaar `1000:1000`
+blijft behouden). Draai daarna de opruimtaak **droog**: ze meldt mappen zonder rij en gearchiveerde
+assets. Een automatisch geplande back-up (`backup_data`) is een latere fase.
 
 ## 9. Privacy en open punten
 

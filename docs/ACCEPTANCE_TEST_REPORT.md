@@ -248,3 +248,29 @@ niet-medewerkers met 403, en een echte verboden actie geeft nog steeds 403.
 | Oorzaak van de 7 backendfouten in de eerste F4.14-run | **NOT TESTED / onbekend**: niet reproduceerbaar in 5 runs, uitvoer niet bewaard |
 | Browsers anders dan Chrome (Firefox, Safari, mobiel) | NOT TESTED |
 | Een medewerker die tijdens een open sessie wordt gedeactiveerd, in de browser | NOT TESTED (wel gedekt door backendtests: inactieve staff → `staffRole: null`, 403) |
+
+## 9. F5.1 — Back-up en hersteltest (24 december 2026, acceptatiestack)
+
+Hulpmiddel en procedure: `docs/OPERATIONS_BACKUP_RESTORE.md`. Uitgevoerd op project
+`autowascenter-acceptance` (PostgreSQL 18.6, volume `autowascenter-acceptance_media_data`).
+
+| Stap | Resultaat |
+|---|---|
+| Back-up (eindversie van de code, 23:28 UTC) | **PASS** — 30 tabellen, 310 rijen; 6 mediabestanden, 42 866 bytes; `api` gestopt en daarna weer `healthy`; `postgres` en `web` bleven draaien |
+| Bundel | `db.dump` 132 916 bytes, `media.tar` 51 200 bytes, `media-files.txt`, `manifest.json`, `SHA256SUMS`, in `%USERPROFILE%\autowascenter-backups\autowascenter-acceptance\` (ACL: alleen de huidige gebruiker) |
+| Verificatie (`backup:verify`) | **PASS** — 5 bestanden, manifest volledig, SHA-256 van 4 bestanden, `pg_restore --list` 255 items en 30 tabellen met data, tar = bestandslijst, verwijzingen 2 assets / 6 varianten zonder ontbrekend bestand |
+| Hersteltest (`backup:restore-test`) | **PASS** — nieuwe PostgreSQL 18.6, lege doelen, `pg_restore --exit-on-error --single-transaction` zonder fouten, 30/30 tabellen met gelijke rijaantallen, 6/6 mediabestanden met gelijke SHA-256, eigenaar en modus, alle verwijzingen aanwezig |
+| API tegen de herstelde omgeving | **PASS** — `/health/ready` 200; opslagmodule van de API leest 6 varianten byte-identiek; zoals hersteld 0 gepubliceerde items en 3 niet-gepubliceerde URL's → 404; na publiceren van 1 item **in de tijdelijke kopie** 3 media-URL's 200 `image/webp`, byte-identiek; onbekende id 404 |
+| Opruimen | **PASS** — alleen de 5 eigen `awrt-*`-resources verwijderd (2 containers, 2 volumes, 1 netwerk) na labelcontrole; geen `awrt`-resten; alle bestaande volumes behouden; de brondata is ongewijzigd (het testitem blijft ongepubliceerd) |
+| Eerdere runs | Eerste back-up-poging faalde op een fout in de manifestcontrole (`INCOMPLETE_MANIFEST`, bestandsnamen met punt); de `.partial`-map werd correct verwijderd. Na de fix: 2 back-ups en 3 hersteltests geslaagd |
+
+Automatische tests: `backend/test/backup.test.ts`, 14 tests (ontbrekende databankcontainer en
+mediavolume, mislukte dump en mislukt archief met herstart en opruiming, gewijzigde gegevens tijdens
+de back-up, bestaande bestemming, andere schrijvende service, oude productieproject, map in de
+repository, ongeldige checksum, onvolledig manifest, ontbrekend bestand, niet-leeg doel, bestaande
+doelnamen, niet-verifieerbare bundel). Volledige suites: backend 308/308, Vitest 367/367, beide
+TypeScript-checks en `drizzle-kit check` foutloos, build `node-server` geslaagd, `docker compose
+config` (basis, local, acceptance) geldig.
+
+NOT TESTED: back-up en herstel op de VPS of op Linux; herstel naar een volwaardige nieuwe
+Compose-omgeving (§7 van het operationele document); versleuteling (niet aanwezig).

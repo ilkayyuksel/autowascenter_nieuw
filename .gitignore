@@ -37,3 +37,12 @@ inventory*.txt
 *.njsproj
 *.sln
 *.sw?
+
+# F5.1: backups contain customer data and are stored outside the repository
+# (~/autowascenter-backups). Never commit a bundle, a dump or a media archive.
+autowascenter-backups/
+*.dump
+*.partial/
+media.tar
+media-files.txt
+restore-reports/
