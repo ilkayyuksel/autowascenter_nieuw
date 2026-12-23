@@ -172,3 +172,79 @@ docker compose -p autowascenter-acceptance -f deploy/compose.yaml -f deploy/comp
 Nooit `down -v` op `autowascenter-new` of `autowascenter`. De Clerk-testgebruikers
 (`aw-acc-*+clerk_test@example.com`) staan in de Development-instance en kunnen daar verwijderd
 worden.
+
+## 8. F4.15 — Verificatie van F4.14 en teststabiliteit (23–24 december 2026)
+
+Doel: de twee open verificatiepunten van F4.14 sluiten. Er is geen functionaliteit toegevoegd en
+geen code of test gewijzigd; alleen dit rapport is bijgewerkt.
+
+### 8.1 Backendtests: eerdere 7 fouten
+
+**Uitgangspunt.** Tijdens F4.14 gaf de eerste volledige run (`npm test`, ±22:11–22:13 UTC op
+23 december) `294 tests, 287 pass, 7 fail`. Die uitvoer werd toen alleen op de totalen
+gefilterd; welke tests faalden en met welke melding is **niet bewaard**. De drie runs direct daarna
+(22:13, 22:15 en 22:16 UTC) slaagden.
+
+**Testopzet.** `node --test --test-concurrency=1`: bestanden lopen na elkaar. Elk testbestand maakt
+een eigen tijdelijke databank `aw_test_<random>` (gemigreerd en geseed) en verwijdert die weer;
+mediatests krijgen een eigen tijdelijke map, en servers luisteren op poort 0. Er is geen gedeelde
+databank, map of vaste poort tussen bestanden.
+
+**Onderzoek.**
+
+| Hypothese | Werkwijze | Resultaat |
+|---|---|---|
+| Databankfout of -toestand in de mislukte run | PostgreSQL-log van de dev-server (`autowascenter-new-postgres-1`) per run vergeleken, op basis van een vaste markering per run | De mislukte run gaf exact dezelfde databankfouten (verwachte negatieve tests) als de geslaagde runs. Geen extra fout, time-out of verbindingsprobleem. De 7 fouten waren dus asserties in de applicatie, zonder spoor in de databank |
+| Gedeelde state, volgorde, parallelle uitvoering | Code van `test/helpers.ts` en `test/clerk-fixtures.ts` nagelezen | Per bestand een eigen databank, mediamap en poort; uitvoering sequentieel. Geen gedeelde state gevonden |
+| Timing onder belasting | Volledige run terwijl alle CPU-kernen 100 % belast waren | 294/294 (duur ±5 min in plaats van ±1,7 min) |
+| Datumgrens UTC ↔ Europe/Brussels | De tests rekenen datums in UTC (`toISOString().slice(0, 10)`), de server in Europe/Brussels. Volledige run binnen het venster 00:00–01:00 Brussel (23:01 UTC), waar beide datums verschillen | 294/294 |
+
+**Conclusie.** De oorzaak van de 7 fouten **kon niet worden vastgesteld en niet worden
+gereproduceerd**. De instabiliteit wordt daarom **niet** als opgelost beschouwd. Er is geen
+codewijziging gedaan, omdat er geen aangetoonde oorzaak is. Om een volgende keer de oorzaak wel
+te kunnen vinden: altijd de volledige uitvoer van `npm test` bewaren, niet alleen de totalen.
+
+**Resultaten F4.15 (volledige backendsuite, telkens 294 tests):**
+
+| Run | Tijd (Brussel) | Omstandigheid | Resultaat |
+|---|---|---|---|
+| 1 | 23:37–23:38 | normaal | 294/294 geslaagd |
+| 2 | 23:38–23:40 | normaal | 294/294 geslaagd |
+| 3 | 23:40–23:42 | normaal | 294/294 geslaagd |
+| 4 | 23:43–23:48 | alle CPU-kernen belast | 294/294 geslaagd |
+| 5 | 00:01–00:02 | middernachtvenster (UTC-datum ≠ Brusselse datum) | 294/294 geslaagd |
+
+### 8.2 Admintoegang in een echte browser
+
+Omgeving: acceptatiestack `autowascenter-acceptance` (web 3200, API 3201) met images uit de
+F4.14-code, Chrome headless via Playwright, aanmelding via Clerk-testsessies (Development-instance).
+Gemeten: alle API-antwoorden van poort 3201 (status, methode, pad, inhoud van `/me/access`) en alle
+consolefouten. Daarna dezelfde API-aanroepen met het eigen Clerk-token van de gebruiker.
+
+| Scenario | Rol | Resultaat | Netwerk | Console |
+|---|---|---|---|---|
+| A | klant (`aw-acc-particulier`) | **PASS** | Op `/`, `/exclusieve-detailing`, `/galerij`, `/account` en `/admin`: `200 GET /me/access {"staffRole":null}` en **geen** aanroep van `/admin/session`. `/admin` toont "Je hebt geen toegang tot deze pagina."; geen adminlink in de header. Met het klanttoken: `/admin/session`, `/admin/booking-requests`, `/admin/staff` en `PUT /admin/prices` → **403 FORBIDDEN** | geen fouten (ook geen 403) |
+| B | eigenaar | **PASS** | `200 /me/access {"staffRole":"owner"}` gevolgd door `200 /admin/session`. `/admin` laadt het dashboard met alle secties (incl. Prijzen, Galerij, Beheer); `?tab=prijzen` laadt diensten en prijzen (200). Rechten behouden: `/admin/staff` 200; `PUT /admin/prices` met lege lijst → 400 `VALIDATION_ERROR` (geautoriseerd, niets gewijzigd) | geen fouten |
+| C | medewerker (Stef) | **PASS** | `200 /me/access {"staffRole":"staff"}` gevolgd door `200 /admin/session`. Dashboard en `?tab=reservaties` laden (200); menu alleen Dashboard, Boekingen, Agenda, Blokkades, Inbox, Klanten. `?tab=medewerkers` toont niets en doet geen admin-aanroep (zoals S1). Echte verboden acties server-side: `GET /admin/staff` en `PUT /admin/prices` → **403 FORBIDDEN** | geen fouten |
+| D | gast (geen sessie) | **PASS** | `/admin` en `/admin?tab=prijzen` sturen door naar `/sign-in?redirect=…` met het Clerk-loginformulier; geen API-aanroep. Zonder token: `/me/access`, `/admin/session`, `/admin/booking-requests` → **401 UNAUTHENTICATED** | geen fouten |
+
+De server-side autorisatie is ongewijzigd: `/admin/session` en alle adminroutes weigeren
+niet-medewerkers met 403, en een echte verboden actie geeft nog steeds 403.
+
+### 8.3 Overige controles (24 december 2026)
+
+| Controle | Resultaat |
+|---|---|
+| Frontend Vitest | 23 bestanden, 367/367 geslaagd |
+| TypeScript frontend en backend | geen fouten |
+| `drizzle-kit check` | "Everything's fine" |
+| Build `NITRO_PRESET=node-server` | geslaagd |
+| `docker compose config` basis, basis+local, basis+acceptance | geldig |
+
+### 8.4 Niet geverifieerd
+
+| Punt | Status |
+|---|---|
+| Oorzaak van de 7 backendfouten in de eerste F4.14-run | **NOT TESTED / onbekend**: niet reproduceerbaar in 5 runs, uitvoer niet bewaard |
+| Browsers anders dan Chrome (Firefox, Safari, mobiel) | NOT TESTED |
+| Een medewerker die tijdens een open sessie wordt gedeactiveerd, in de browser | NOT TESTED (wel gedekt door backendtests: inactieve staff → `staffRole: null`, 403) |
