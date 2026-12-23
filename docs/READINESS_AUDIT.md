@@ -139,6 +139,30 @@ eigenaar en medewerkers nog niet aan hun klantrecord. Ontbrekende bedrijfsgegeve
 account aangevuld, niet per aanvraag. Details: `docs/BOOKING_DOMAIN_RULES.md` §15,
 `docs/API_SPECIFICATION.md` §13, `docs/DATABASE_DESIGN.md` §17.
 
+## Update F4.13 — end-to-end acceptatietest
+
+Op 23 december 2026 is de volledige applicatie getest in een geïsoleerde lokale stack
+(`autowascenter-acceptance`, overlay `deploy/compose.acceptance.yaml`) met eigen databank,
+mediavolume en Clerk-testgebruikers, zonder echte mails. Rapport:
+`docs/ACCEPTANCE_TEST_REPORT.md`.
+
+- **PASS in de echte browser:** registratie particulier en bedrijf; boekingen met prefill en
+  snapshots; op locatie met zone, minimum, combinatieregels en garage; volledige adminworkflow tot
+  "Ingepland (bevestigd)" met weigering bij overlap (API 409 en DB-exclusieconstraint), ontbrekende
+  duur en buiten werkuren; duur per bereik en werkuren; klantenportaal en annulering per status;
+  prijswijziging met `PRICE_CHANGED` en behouden snapshots; foto-upload, vervangen, verbergen en
+  bewaren na het opnieuw aanmaken van de API-container; contact-, offerte- en
+  cadeaubonformulier met outboxrijen; medewerkerrol (alleen eigen secties, geen eigenaarsrechten,
+  geen zelfpromotie); mobiel 390 px; API-storing.
+- **NOT TESTED:** verzending via SMTP (bewust), annulering van een `completed` afspraak (pas na
+  het starttijdstip mogelijk; gedekt door backendtests).
+- **Geen codefouten** gevonden; geen beveiligingsprobleem. Open punten met lage ernst: kort een
+  404-afbeelding na het vervangen van een galerijfoto (webcache ~30 s), 403-consoleruis van de
+  adminlink voor klanten, dienstbeschrijvingen niet zichtbaar op de website, en de belofte van
+  een bevestigingsmail zolang SMTP niet geconfigureerd is.
+- **Nog te doen vóór productie:** SMTP configureren, back-up van PostgreSQL en het mediavolume
+  (met hersteltest), monitoring, bewaartermijnen. Carwashprijzen blijven bewust in de code (B10).
+
 De tabellen hieronder beschrijven de stand van F4.0; rijen die F4.7 veranderde, zijn aangepast.
 
 ## Statussen

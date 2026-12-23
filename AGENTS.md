@@ -61,6 +61,7 @@ use the editor.
 - Build the self-hosted image with `NITRO_PRESET=node-server` (`deploy/web.Dockerfile`) and leave the target in `vite.config.ts` to the Lovable config; Lovable builds and the VPS build then share one configuration.
 - Keep `nitro.config.ts` limited to response headers; it applies to every build target.
 - Keep the self-hosted stack under Compose project `autowascenter-new` in `deploy/`, without host ports in `compose.yaml`; it must never collide with the existing `autowascenter` production stack or start a second Caddy.
+- Run end-to-end acceptance tests only in Compose project `autowascenter-acceptance` (`deploy/compose.acceptance.yaml`, ignored `deploy/.env.acceptance`, ports 3200/3201/55433, no e-mail worker); results live in `docs/ACCEPTANCE_TEST_REPORT.md`, and `down -v` is only ever run with that exact project name.
 - Treat a missing treatment duration as not configured, never as a default value; see `docs/ARCHITECTURE.md`.
 - Use Clerk via `ClerkProvider` without a global `clerkMiddleware()` when authentication is added; public pages must render without a Clerk secret.
 - Clerk (F3.1): the website gets only the publishable key, at runtime from `src/lib/clerk-config.ts`; the API verifies tokens in `backend/src/auth/` and takes roles only from active `staff_members` rows through `auth/permissions.ts`, never from token claims, metadata or request data; customer linking requires Clerk's verified primary e-mail address.

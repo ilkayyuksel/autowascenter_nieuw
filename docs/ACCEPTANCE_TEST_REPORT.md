@@ -1,0 +1,155 @@
+# Acceptatietestrapport — Autowascenter (F4.13)
+
+Datum: 23 december 2026 · Basis: `main` op commit `a054aae` · Uitgevoerd in een geïsoleerde
+lokale omgeving. Productie, de oude repository, DNS en mail zijn niet aangeraakt.
+
+## 1. Omgeving en werkwijze
+
+| Onderdeel | Waarde |
+|---|---|
+| Compose-project | `autowascenter-acceptance` (`deploy/compose.yaml` + `deploy/compose.acceptance.yaml`, env-bestand `deploy/.env.acceptance`, door Git genegeerd) |
+| Poorten | website `127.0.0.1:3200`, API `127.0.0.1:3201`, PostgreSQL `127.0.0.1:55433` |
+| Volumes | `autowascenter-acceptance_postgres_data`, `autowascenter-acceptance_media_data` (nieuw, leeg gestart) |
+| Images | `autowascenter-acceptance-{web,api}:local`, gebouwd uit `a054aae` |
+| Database | eigen wachtwoorden en signing secret; `migrate` + catalogusseed (18 postcoderegels, 112 aanbiedingen); eigenaar via `bootstrap-owner` |
+| Identiteit | Clerk Development-instance; nieuwe testgebruikers met `+clerk_test@example.com`-adressen (verificatiecode `424242`) |
+| E-mail | `email-worker` niet gestart (profiel `disabled`), geen SMTP-instellingen; outboxrijen blijven `pending` |
+| Ontwikkelstack | `autowascenter-new` en zijn volumes bleven ongewijzigd en draaiend; de oude `autowascenter_*`-volumes zijn niet gebruikt |
+
+Browsertests liepen in Chrome (Playwright, desktop 1400 px en mobiel 390 px). Aanmelden gebeurde
+via de echte Clerk-registratie (scenario A) of via eenmalige Clerk-testsessies. Clerk-botbescherming
+blokkeert registratie in headless Chrome, daarom gebeurde de registratie in een zichtbaar venster.
+Elke stap is in de databank gecontroleerd met `psql` in de acceptatiecontainer.
+
+Testgegevens (allemaal herkenbaar als test, geen echte klantgegevens):
+
+| Rol | Gebruiker | Profiel |
+|---|---|---|
+| Eigenaar | bestaande Clerk-eigenaar, in de acceptatie-DB `Owner (acceptatietest)` | — |
+| Particulier | `aw-acc-particulier+clerk_test@example.com` (Piet Acceptatie-particulier) | facturatie Kerkstraat 1, 9100; service Werfstraat 8, 9000 Gent |
+| Bedrijf | `aw-acc-bedrijf+clerk_test@example.com` (Bea Acceptatie-bedrijf) | Acceptatie Test BV, BE0123456749 (fictief, geldig controlegetal) |
+| Medewerker | `aw-acc-staff+clerk_test@example.com` (Stef), door de eigenaar toegevoegd als staff | — |
+| Gast | geen account | — |
+
+Statuswaarden: **PASS** (echte browserflow + backend + databank gecontroleerd), **FAIL**,
+**BLOCKED**, **NOT TESTED**. Een onderdeel dat alleen door een unit- of integratietest gedekt is,
+staat op NOT TESTED.
+
+## 2. Resultaten per workflow
+
+| # | Scenario | Rol | Resultaat | Backendrespons | Databankcontrole | Fout / opmerking |
+|---|---|---|---|---|---|---|
+| A1 | Registratie particulier: `/sign-up`, e-mailcode, onboarding | nieuwe klant | **PASS** | `200 POST /me/onboarding`; `/admin/session` → 403 | `account_type=individual`, onboarding voltooid, 0 `staff_members` | Onboarding toont geen rolkeuze; `/admin` toont "Geen toegang" |
+| A2 | Registratie bedrijf: bedrijfsnaam, btw, ondernemingsnummer, facturatie | nieuwe klant | **PASS** | idem | `business`, `customer_companies` met naam en btw `BE0123456749`, 0 staff | Registratie in de browser, onboarding afgerond via testsessie |
+| B1 | Boeking detailcenter: prefill, voertuig, diensten, prijs, voorkeur, versturen | particulier | **PASS** | `201 POST /booking-requests` → `AW-2026-00001` | `requested`, klant gekoppeld, items 179 + 69 = €248 exact, `customer` als actor van het eerste event | Prefill naam/gsm/e-mail correct, e-mail alleen-lezen |
+| B2 | Handmatige waarde overleeft herladen | particulier | **PASS** | — | snapshot `contact_phone = 0499 12 34 56` (handmatig) | Na herladen hervat de wizard op "Controleer je aanvraag" met de handmatige gsm, niet die uit het profiel |
+| B3 | Boeking als bedrijf | bedrijf | **PASS** | `201` → `AW-2026-00003` | `customer_account_type=business`, bedrijfsnaam, btw, facturatie-e-mail en -adres als snapshot | Overzicht: "Aanvraag als Bedrijf · Acceptatie Test BV" |
+| C1 | Op locatie: standaard serviceadres voorgesteld, aanpasbaar | particulier | **PASS** | `201` → `AW-2026-00002` | `street = Acceptatiestraat 99`, `postcode 9000`, facturatie blijft Kerkstraat | Werfstraat 8 voorgesteld, factuuradres nooit als serviceadres; na aanpassen verschijnt "Mijn standaard serviceadres gebruiken" |
+| C2 | Zone, verplaatsing, minimum | particulier | **PASS** | zie C4 | zone "Antwerpen, Gent, Aalst en Mechelen", `travel_fee_cents 3000`, `on_site_minimum_cents 15000`, totaal 168 + 30 = €198 | Alleen exterieur (€89): melding "Nog € 61 … minimum van € 150" |
+| C3 | Combinatieregels in de wizard | particulier | **PASS** | — | — | Extra zonder hoofdbehandeling uitgeschakeld; coating bij "Nee" (geen garage) uitgeschakeld met verwijzing naar het detailcenter |
+| C4 | Dezelfde regels in de API (gast, met formuliertoken) | gast | **PASS** | extra alleen → 422 `INVALID_SERVICE_COMBINATION`; minimum → 422 `MINIMUM_NOT_MET`; coating zonder garage → 422; twee polijstbehandelingen → 422; vervalst totaal → 409 `PRICE_CHANGED`; `customerId`, `status`, `scheduledStartAt` → 400 `VALIDATION_ERROR`; vals token → 401 | niets opgeslagen bij weigering | Zonder formuliertoken: 422 `FORM_CHECK_FAILED`; daarna 429 na 5 pogingen per 10 minuten |
+| C5 | Geen verzonnen tijdsloten | alle | **PASS** | — | `scheduled_start_at` leeg tot inplannen | Stap 4 toont "voorkeur, geen vast tijdslot", geen uurknoppen |
+| C6 | Profielwijziging na een aanvraag | particulier | **PASS** | `200 PATCH /me` | profiel nu "Nieuwe Facturatiestraat/Nieuwe Servicestraat", gsm 0470 77 88 99; `AW-2026-00001/00002` ongewijzigd; directe `UPDATE` op `billing_street` → trigger-fout "part of the request snapshot" | — |
+| D1 | Adminworkflow: in behandeling → aanvaarden → eindprijs → klantakkoord → inplannen | eigenaar | **PASS** | elke stap `200`; inplannen → "ingepland en bevestigd door de server" | `AW-2026-00001`: `confirmed`, eindprijs en akkoord €248, `total_duration_minutes 260`, 12/01/2027 09:00–13:20, versie 6; events requested → under_review → accepted → confirmed | Detail toont prijs bij aanvraag, duur (snapshot en huidig) en status "Ingepland (bevestigd)" |
+| D2 | Inplannen zonder duur | eigenaar | **PASS** | 422 "De behandelingsduur is nog niet ingesteld" | status blijft `accepted` | Ook voor `AW-2026-00002` (exterieur zonder duur) |
+| D3 | Overlap | eigenaar | **PASS** | 409 "Dit tijdvak overlapt met een andere afspraak." | ongewijzigd; directe SQL-update → `booking_requests_no_overlap`-exclusieconstraint | — |
+| D4 | Buiten werkuren / gesloten dag | eigenaar | **PASS** | 422 "past niet binnen de detailingwerkuren"; zaterdag → 422 "Op die dag wordt er niet gedetaild." | ongewijzigd | `AW-2026-00003` daarna geldig op 13/01 09:00 |
+| D5 | Auditlog en geschiedenis | eigenaar | **PASS** | — | `audit_log`: transitions, updates, duur, werkuren, staff; geen klant-e-mail of -telefoon; profielwijziging logt alleen veldnamen | De klantakkoordnotitie van de medewerker staat er wel (eigen tekst van de medewerker) |
+| E1 | Mijn afspraken, details en geschiedenis | particulier | **PASS** | `/me/booking-requests` | alleen eigen aanvragen (4) | Bevestigde afspraak toont "Definitieve afspraak 09:00–13:20" apart van de voorkeursdatum, eindprijs en akkoord, volledig verloop |
+| E2 | Annuleren: requested, under_review, accepted | particulier | **PASS** | elk `200 POST /me/booking-requests/:ref/cancel` | `→ cancelled (customer)` voor `00006`, `00005`, `00002` | Knop verdwijnt na annulering |
+| E3 | Annuleren geweigerd: confirmed, cancelled | particulier | **PASS** | confirmed → 409 `CONFIRMED_NOT_CANCELLABLE`; cancelled → 409 `INVALID_TRANSITION` | status ongewijzigd | Geen knop bij een bevestigde afspraak, wel de uitleg |
+| E4 | Annuleren geweigerd: completed | — | **NOT TESTED** | — | — | "Afwerken" kan pas vanaf het starttijdstip (alle testafspraken liggen in 2027); alleen gedekt door backendtests |
+| E5 | Aanvraag van een andere klant of gast | particulier | **PASS** | `GET`/`cancel` van Bea's of een gastaanvraag → 404 | ongewijzigd | Portaal toont "niet gevonden", geen bedrijfsgegevens |
+| F1 | Beschrijving wijzigen | eigenaar | **PASS** (categorie) | `PATCH` 200 | API toont de nieuwe teksten | Categoriebeschrijving binnen ~11 s op de website. Een **dienst**beschrijving staat alleen in de API: de website toont ze nergens (open punt 3) |
+| F2 | Prijswijziging en `PRICE_CHANGED` | eigenaar + particulier | **PASS** | eerste verzending 409 `PRICE_CHANGED` (€250), na akkoord `201` → `AW-2026-00005` | `service_offers` 7100; nieuw item 7100; oud `AW-2026-00001` behoudt 6900 / totaal 24800 | Het prijsbord toont de compactkolom (staat op de pagina); de SUV-prijs verschijnt in de wizard |
+| F3 | Dienst deactiveren | eigenaar | **PASS** | `200` | API en website tonen de dienst niet meer | Nadien heractiveerd; prijs en teksten hersteld |
+| G1 | Duur: algemeen, per voertuig + locatie, effectieve bron | eigenaar | **PASS** | `PUT /service-durations` 200 | interieur algemeen 180, SUV + detailcenter 200 ("Voertuig + locatie"), zetels 60; teller "zonder duur" daalt van 104 naar 96 | Testwaarden, alleen in de acceptatie-DB |
+| G2 | Werkuren detailing en agenda | eigenaar | **PASS** | `PUT /detailing-work-hours` 200 | ma–vr 08:00–17:00, weekend gesloten (testwaarden) | Agenda toont werkuren per dag, beide bevestigde afspraken en een open voorkeur apart |
+| H1 | Foto kiezen, voorbeeld, titel, categorie, upload, publiceren | eigenaar | **PASS** | nepbestand → 415; upload `201 /admin/media` + `201 /admin/gallery` | `media_assets` WebP; variant zonder EXIF | Voorbeeld is een `blob:`-URL; foto op `/galerij` |
+| H2 | Vervangen | eigenaar | **PASS** met opmerking | `201` + `PATCH` 200 | oude asset `archived`, nieuwe `active` | Tot ~30 s (cache van de webserver) wijst `/galerij` nog naar de oude URL, die al 404 geeft (open punt 1) |
+| H3 | Verbergen | eigenaar | **PASS** | `PATCH` 200 | API-galerij leeg, media-URL 404, bestanden blijven tot `media-cleanup` | SSR liet de foto meteen vallen |
+| H4 | API-container opnieuw aanmaken | — | **PASS** | `--force-recreate` (nieuw container-ID), health `healthy` | 6 bestanden nog aanwezig, foto `200 image/webp` | De webcontainer heeft geen mounts en geen `/data/media` |
+| I1 | Contact, offerte en cadeaubon | gast | **PASS** | `201` → `AV-2026-00001..00003` | `enquiries` met referentie; 2 outboxrijen per formulier (`pending`, 0 pogingen); niets verzonden | Leeg verzenden: veldmeldingen, geen API-call; dubbelklik → één aanvraag |
+| I2 | Onveilige invoer | gast, staff | **PASS** | opgeslagen als tekst | HTML staat letterlijk in de databank | Niet uitgevoerd op de website of in de admininbox; mailtemplates escapen HTML (`escapeHtml`) |
+| I3 | Echte e-mail via SMTP | — | **NOT TESTED** | — | — | Bewust: geen SMTP-wachtwoord, geen echte mails (opdracht) |
+| S1 | Medewerker: alleen toegestane secties | staff | **PASS** | eigen-taken 200; `/services`, `/prices`, `/service-durations`, `/detailing-work-hours`, `/settings`, `/staff`, `/audit-log`, `/gallery`, `/media` → 403 | — | Menu: Dashboard, Boekingen, Agenda, Blokkades, Inbox, Klanten; eigenaarsecties via URL tonen niets en roepen de API niet aan |
+| S2 | Medewerker promoveert zichzelf | staff | **PASS** | `PATCH /staff/:eigenId {role: owner}` → 403; `POST /staff` → 403 | rol blijft `staff` | De eigenaar kan de eigen rol in de UI ook niet wijzigen |
+| X1 | Alle publieke pagina's, directe URL en herladen | gast | **PASS** | — | — | 15 routes × desktop/390 px: geen horizontale overflow, geen hydration- of scriptfouten; onbekende regio → 404 |
+| X2 | Mobiel menu | gast | **PASS** | — | — | Menuknop opent, links zichtbaar |
+| X3 | Geen admindata voor onbevoegden | gast | **PASS** | `/admin/*` en `/me*` zonder of met vals token → 401 | — | SSR-HTML van `/admin`, `/account` en publieke pagina's bevat geen referenties, test-e-mails, staffgegevens of geheimen |
+| X4 | API-storing | gast, eigenaar | **PASS** | — | — | Geen detailingprijs (3 en 2 "niet laden"-blokken), galerij "tijdelijk niet beschikbaar", contactformulier "niet verstuurd en niet opgeslagen", admin "Niet bereikbaar" en blijft dicht. Carwashprijzen blijven zichtbaar (vaste code, zie J) |
+| X5 | Aanmelden en afmelden | particulier | **PASS** | — | — | Na afmelden vraagt `/account` opnieuw om in te loggen. Een al uitgegeven Clerk-sessietoken blijft tot ~60 s geldig (normale Clerk-levensduur) |
+| X6 | Consolefouten | alle | **PASS** met opmerking | — | — | Alleen bedoelde 4xx-netwerkmeldingen. Een aangemelde klant ziet in de console 403 van de admin-sessiecheck in de header (cosmetisch, open punt 2) |
+
+## 3. Scenario J — vaste gegevens
+
+| Gegeven | Waar | Beheerd via admin? | Beoordeling |
+|---|---|---|---|
+| Carwashformules en -prijzen (7 voertuigrijen × Exterieur/Compleet/Premium), toeslag 7-zitter €5, zware vervuiling vanaf €25 | `src/lib/autowas.ts` (`formulas`, `carwashPrices`, `carwashTerms`) | **Nee** | Ongewijzigd sinds de eerste export van het prijsbord (zelfde bedragen in commit `dde3f68`). Bewust in de code (beslissing B10, carwash blijft walk-in). Niet naar de databank verplaatst. Een prijswijziging vraagt een codewijziging en een deploy |
+| Bedrijfsnaam, tagline, Instagram, navigatie | `src/lib/site.ts` | Nee | Redactioneel/merk; zelden gewijzigd. Kandidaat voor `business_settings` als de eigenaar ze zelf wil beheren |
+| Adres, telefoon, WhatsApp, e-mail, btw, openingsuren | databank (`business_settings`, `opening_hours`); `site.ts` alleen als seed en tijdelijke terugval voor contactgegevens | Ja | Configureerbaar, werkt live |
+| SEO-teksten en regiopagina's | `src/lib/regions.ts`, `pageHead` | Nee | Bewust redactioneel; bedragen erin komen live uit de catalogus |
+| Mailtemplates (afzender, voettekst) | `backend/src/email/templates.ts` met `site.ts` | Nee | Afzender en ontvangers via env (`AW_SMTP_*`); voettekst uit `site.ts` |
+| Afbeeldingen van de vaste pagina's | `public/media/` | Nee | Bewust (hash in de bestandsnaam); de galerij zelf is wel beheerbaar |
+
+## 4. Gevonden problemen en fixes
+
+Er is in deze fase **geen codefout** gevonden die een fix vereiste. Alle bedrijfsregels, rollen
+en snapshots gedroegen zich in de browser, de API en de databank zoals bedoeld. Er zijn daarom
+geen code- of testwijzigingen. De opmerkingen hieronder zijn open punten.
+
+| # | Punt | Soort | Ernst |
+|---|---|---|---|
+| 1 | Na het vervangen van een galerijfoto verwijst `/galerij` tot ~30 s (webcache) naar de oude, al gearchiveerde URL, die 404 geeft: kort een ontbrekende afbeelding | functioneel probleem | laag |
+| 2 | Een aangemelde klant veroorzaakt bij elke pagina een 403 op `/api/v1/admin/session` (header-adminlink); alleen consoleruis | functioneel (cosmetisch) | laag |
+| 3 | Dienstbeschrijvingen zijn beheerbaar maar worden nergens op de website getoond (alleen categoriebeschrijvingen) | niet geïmplementeerd | laag |
+| 4 | Bevestigingsscherm zegt "Je ontvangt ook een ontvangstbevestiging per e-mail" ook als SMTP niet geconfigureerd is; de mail wacht dan in de outbox | functioneel risico bij go-live | middel |
+
+## 5. Openstaande beperkingen (inventaris)
+
+| Beperking | Classificatie | Toelichting |
+|---|---|---|
+| Carwashprijzen staan vast in de code | bewust uitgesteld | B10; niet admin-beheerd |
+| Contact-, offerte- en cadeaubonformulier koppelen eigenaar/medewerker niet aan hun klantrecord | niet geïmplementeerd | Klanten worden wel gekoppeld; boekingen sinds F4.12 ook voor eigenaar en medewerkers |
+| Ontbrekende bedrijfsgegevens per aanvraag aanvullen | bewust uitgesteld | Aanvullen gebeurt in Mijn account |
+| E-mailworker / Hostinger SMTP | bewust uitgesteld (configuratie door eigenaar) | Code en outbox werken. Zonder SMTP-wachtwoord gaan er geen mails uit en is de worker `unhealthy` |
+| Automatische media-opruiming | niet geïmplementeerd | `media-cleanup` bestaat, maar zonder planning |
+| Back-up van het mediavolume | niet geïmplementeerd | Operationeel risico: foto's bestaan alleen in `media_data` |
+| PostgreSQL back-up en hersteltest | niet geïmplementeerd | B11: bestemming te kiezen door de eigenaar |
+| Monitoring en alarmering | niet geïmplementeerd | Alleen healthchecks |
+| Privacy en bewaartermijnen | niet geïmplementeerd | Geen automatische verwijdering of anonimisering |
+| Nummerplaten en personen op foto's vervagen | niet geïmplementeerd | Klantresultaten vragen wel een toestemmingsvink |
+| Afspraken over meerdere dagen | niet geïmplementeerd | Een afspraak moet binnen de werkuren van één dag passen (D4) |
+| Browsercheck van de medewerkerrol | **opgelost in F4.13** | Zie S1/S2 |
+| Status `completed` in de browser | niet getest | Pas mogelijk na het starttijdstip van een afspraak |
+
+Geen van deze punten is een beveiligingsprobleem. Er is geen beveiligingsprobleem gevonden.
+
+## 6. Automatische controles (23 december 2026)
+
+| Controle | Resultaat |
+|---|---|
+| Backendtests (`npm test`, tijdelijke databanken) | 293/293 geslaagd |
+| Backend TypeScript (`tsc --noEmit`) | geen fouten |
+| `drizzle-kit check` | "Everything's fine" |
+| Frontend Vitest | 23 bestanden, 360/360 geslaagd |
+| Frontend TypeScript | geen fouten |
+| Build `NITRO_PRESET=node-server` | geslaagd |
+| `docker compose config` basis, basis+local, basis+acceptance | geldig; basis zonder hostpoorten |
+| Docker build web en API | geslaagd (acceptatie-images uit `a054aae`) |
+| Secret scan (getrackte bestanden, overlay, build-output) | alleen placeholders in `.env.example` en testfixtures |
+| SSR-controle | publieke pagina's 200, onbekende regio 404, geen admindata in de HTML voor gasten |
+
+## 7. Opruimen
+
+De acceptatiestack bevat alleen testgegevens. Verwijderen gebeurt uitsluitend met de exacte
+projectnaam, na een controle met `config`:
+
+```powershell
+docker compose -p autowascenter-acceptance --env-file deploy/.env.acceptance -f deploy/compose.yaml -f deploy/compose.acceptance.yaml config
+docker compose -p autowascenter-acceptance -f deploy/compose.yaml -f deploy/compose.acceptance.yaml down -v
+```
+
+Nooit `down -v` op `autowascenter-new` of `autowascenter`. De Clerk-testgebruikers
+(`aw-acc-*+clerk_test@example.com`) staan in de Development-instance en kunnen daar verwijderd
+worden.

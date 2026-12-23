@@ -57,6 +57,12 @@ De poorten zijn aan `127.0.0.1` gebonden: alleen bereikbaar vanaf je eigen pc. D
 als `aw_new_app` (alleen DML); `migrate` gebruikt `aw_new_migrator` en staat in het profiel
 `tools`, zodat `up` hem nooit start.
 
+**Acceptatietest (F4.13).** `compose.acceptance.yaml` start een volledig gescheiden kopie
+(project `autowascenter-acceptance`, poorten 3200/3201/55433, eigen volumes en images, geen
+e-mailworker) met `deploy/.env.acceptance` (door Git genegeerd). Gebruik altijd `-p
+autowascenter-acceptance` en controleer eerst met `config`; de exacte commando's staan bovenaan
+het bestand en in `docs/ACCEPTANCE_TEST_REPORT.md`.
+
 Zonder Docker:
 
 ```powershell

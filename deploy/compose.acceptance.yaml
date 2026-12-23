@@ -1,0 +1,52 @@
+# Overlay for an ISOLATED local acceptance test (F4.13). Never on the VPS.
+#
+# Always with its own project name and env file, so nothing touches the development stack
+# (autowascenter-new) or the old production project (autowascenter):
+#
+#   docker compose -p autowascenter-acceptance --env-file deploy/.env.acceptance \
+#     -f deploy/compose.yaml -f deploy/compose.acceptance.yaml config        (check first)
+#   ... up -d --build postgres api web
+#   ... run --rm migrate
+#   ... run --rm migrate node src/scripts/seed.ts
+#
+# Isolation:
+#   volumes   autowascenter-acceptance_postgres_data, autowascenter-acceptance_media_data
+#             (compose.yaml names no volume explicitly; the project prefix applies)
+#   images    autowascenter-acceptance-<service>:local (the development images keep their tags)
+#   ports     127.0.0.1:3200 (web), 3201 (api), 55433 (database), this PC only
+#   e-mail    the worker is not started (profile "disabled") and gets no SMTP settings: outbox
+#             rows are only stored, never sent.
+# deploy/.env.acceptance (ignored by Git) holds its own database passwords and signing secret
+# and the Clerk Development keys with the acceptance origin as authorized party.
+# Remove afterwards only with this exact project name (it holds test data only):
+#   docker compose -p autowascenter-acceptance -f deploy/compose.yaml -f deploy/compose.acceptance.yaml down -v
+services:
+  web:
+    image: autowascenter-acceptance-web:local
+    ports:
+      - "127.0.0.1:3200:3000"
+    environment:
+      PUBLIC_API_ORIGIN: http://127.0.0.1:3201
+  api:
+    image: autowascenter-acceptance-api:local
+    ports:
+      - "127.0.0.1:3201:3001"
+    environment:
+      # Clerk Development sessions carry an http://localhost origin in azp (see compose.local.yaml).
+      NODE_ENV: development
+      CORS_ORIGIN: http://127.0.0.1:3200,http://localhost:3200
+  postgres:
+    ports:
+      - "127.0.0.1:55433:5432"
+  migrate:
+    image: autowascenter-acceptance-api:local
+  email-worker:
+    image: autowascenter-acceptance-api:local
+    profiles:
+      - disabled
+    environment:
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_PASS: ""
+      SMTP_FROM_EMAIL: ""
+      SMTP_NOTIFICATION_TO: ""
