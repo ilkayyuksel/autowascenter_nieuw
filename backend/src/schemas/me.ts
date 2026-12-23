@@ -15,6 +15,14 @@ export const profilePatchInput = z
   })
   .strict();
 
+/** POST /me/booking-requests/:reference/cancel (F4.9): the version the customer saw; reason optional. */
+export const ownCancelInput = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    reason: z.string().trim().max(500, "Gebruik maximaal 500 tekens.").optional(),
+  })
+  .strict();
+
 export const referenceParams = z
   .object({ reference: z.string().regex(/^AW-\d{4}-\d{5,}$/, "Ongeldige referentie.") })
   .strict();

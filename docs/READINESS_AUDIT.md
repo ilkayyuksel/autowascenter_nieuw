@@ -38,6 +38,17 @@ promoties (niet toegepast op prijzen), galerij (metadata) en het auditlog. Er wo
 lokaal bewaard; elke wijziging wordt na het API-antwoord opnieuw geladen. De kolom “Frontend” in
 tabel 3 is daarmee voor al die rijen ✅. Details: `docs/BACKEND_ARCHITECTURE.md` §18.
 
+## Update F4.9 — klantenportaal en eigen annulering
+
+Sinds F4.9 (commit `feat: implement customer portal and secure booking cancellation`) is
+`/account` geen demo meer: het vraagt een Clerk-sessie (gast → `/sign-in?redirect=…`) en leest
+alleen `/api/v1/me` (profiel, eigen aanvragen, detail met verloop). Klanten annuleren zelf een
+aanvraag die ontvangen, in behandeling of aanvaard is (`POST /me/booking-requests/:reference/cancel`,
+via de bestaande lifecycle met historiek en audit); een bevestigde afspraak alleen via contact.
+`src/lib/portal.ts` en `portal-ui.tsx` zijn verwijderd. Secties 5, 8 en 9 zijn daarmee voor de
+klantzijde `COMPLEET`; zakelijke profielvelden volgen in F4.10. Details:
+`docs/BACKEND_ARCHITECTURE.md` §19.
+
 De tabellen hieronder beschrijven de stand van F4.0; rijen die F4.7 veranderde, zijn aangepast.
 
 ## Statussen

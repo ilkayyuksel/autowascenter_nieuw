@@ -298,7 +298,7 @@ export function toDomainCatalog(
 
 /**
  * An API-shaped catalogue built from a domain catalogue: only for clearly marked demo screens
- * (src/lib/portal.ts) and tests. Public pages always use the response of the live API.
+ * (src/lib/demo-catalog.ts) and tests. Public pages always use the response of the live API.
  */
 export function catalogFromDomain(catalog: Catalog, revision = "demo"): PublicCatalog {
   const bySort = <T extends { sortOrder: number }>(rows: readonly T[]) =>

@@ -3,9 +3,15 @@
  * audit row; the audit row lists what changed, never the personal data itself (privacy, §10 of the
  * F3.1 brief: anonymising a customer must not require rewriting the append-only audit log).
  */
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Database, Executor } from "../db/client.ts";
-import { auditLog, bookingRequestItems, bookingRequests, customers } from "../db/schema/index.ts";
+import {
+  auditLog,
+  bookingRequestItems,
+  bookingRequests,
+  bookingStatusEvents,
+  customers,
+} from "../db/schema/index.ts";
 import { DomainError } from "./errors.ts";
 
 export type Customer = typeof customers.$inferSelect;
@@ -226,14 +232,23 @@ const ownRequestColumns = {
   status: bookingRequests.status,
   location: bookingRequests.location,
   vehicleCategoryName: bookingRequests.vehicleCategoryName,
+  // F4.9: what the customer entered and what was agreed, for "Mijn afspraken".
+  vehicleMakeModel: bookingRequests.vehicleMakeModel,
+  postcode: bookingRequests.postcode,
+  street: bookingRequests.street,
+  city: bookingRequests.city,
+  travelZoneName: bookingRequests.travelZoneName,
   preferredDate: bookingRequests.preferredDate,
   alternativeDate: bookingRequests.alternativeDate,
   preferredPeriod: bookingRequests.preferredPeriod,
   priceKind: bookingRequests.priceKind,
   totalCents: bookingRequests.totalCents,
   travelFeeCents: bookingRequests.travelFeeCents,
+  servicesSubtotalCents: bookingRequests.servicesSubtotalCents,
   finalPriceCents: bookingRequests.finalPriceCents,
   customerAgreedAt: bookingRequests.customerAgreedAt,
+  customerAgreedPriceCents: bookingRequests.customerAgreedPriceCents,
+  cancelledAt: bookingRequests.cancelledAt,
   scheduledStartAt: bookingRequests.scheduledStartAt,
   scheduledEndAt: bookingRequests.scheduledEndAt,
   version: bookingRequests.version,
@@ -242,12 +257,36 @@ const ownRequestColumns = {
 
 /** A customer's own booking requests, newest first; the filter is on the verified customer id. */
 export async function listCustomerBookingRequests(db: Executor, customerId: string) {
-  return db
+  const rows = await db
     .select(ownRequestColumns)
     .from(bookingRequests)
     .where(eq(bookingRequests.customerId, customerId))
     .orderBy(desc(bookingRequests.createdAt))
     .limit(100);
+  if (rows.length === 0) return [];
+  // The treatment names per request (F4.9), from the snapshot taken at submission.
+  const items = await db
+    .select({
+      bookingRequestId: bookingRequestItems.bookingRequestId,
+      name: bookingRequestItems.serviceName,
+      role: bookingRequestItems.role,
+    })
+    .from(bookingRequestItems)
+    .where(
+      inArray(
+        bookingRequestItems.bookingRequestId,
+        rows.map((r) => r.id),
+      ),
+    )
+    .orderBy(bookingRequestItems.sortOrder);
+  return rows.map((row) => {
+    const own = items.filter((i) => i.bookingRequestId === row.id);
+    return {
+      ...row,
+      services: own.filter((i) => i.role !== "extra").map((i) => i.name),
+      extras: own.filter((i) => i.role === "extra").map((i) => i.name),
+    };
+  });
 }
 
 /** One own request with its services; null for an unknown reference or someone else's request. */
@@ -269,9 +308,21 @@ export async function getCustomerBookingRequest(
       name: bookingRequestItems.serviceName,
       priceKind: bookingRequestItems.priceKind,
       amountCents: bookingRequestItems.amountCents,
+      role: bookingRequestItems.role,
     })
     .from(bookingRequestItems)
     .where(eq(bookingRequestItems.bookingRequestId, request.id))
     .orderBy(bookingRequestItems.sortOrder);
-  return { ...request, items };
+  // Status history without notes (staff notes are internal) and without staff names.
+  const history = await db
+    .select({
+      fromStatus: bookingStatusEvents.fromStatus,
+      toStatus: bookingStatusEvents.toStatus,
+      actor: bookingStatusEvents.actor,
+      createdAt: bookingStatusEvents.createdAt,
+    })
+    .from(bookingStatusEvents)
+    .where(eq(bookingStatusEvents.bookingRequestId, request.id))
+    .orderBy(asc(bookingStatusEvents.createdAt));
+  return { ...request, items, history };
 }

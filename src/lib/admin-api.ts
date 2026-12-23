@@ -78,6 +78,8 @@ export interface AdminClientOptions {
   onUnauthenticated?: () => void;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** API prefix; the customer portal (F4.9) uses "/api/v1/me" with the same client. */
+  prefix?: string;
 }
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
@@ -98,6 +100,7 @@ export type AdminClient = ReturnType<typeof createAdminClient>;
 export function createAdminClient(options: AdminClientOptions) {
   const fetchImpl = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const timeoutMs = options.timeoutMs ?? ADMIN_TIMEOUT_MS;
+  const prefix = options.prefix ?? ADMIN_API_PREFIX;
 
   async function send(
     method: string,
@@ -109,21 +112,18 @@ export function createAdminClient(options: AdminClientOptions) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetchImpl(
-        `${options.apiOrigin}${ADMIN_API_PREFIX}${path}${queryString(query)}`,
-        {
-          method,
-          headers: {
-            accept: "application/json",
-            ...(body !== undefined ? { "content-type": "application/json" } : {}),
-            ...(token ? { authorization: `Bearer ${token}` } : {}),
-          },
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          cache: "no-store",
-          credentials: "omit",
-          signal: controller.signal,
+      return await fetchImpl(`${options.apiOrigin}${prefix}${path}${queryString(query)}`, {
+        method,
+        headers: {
+          accept: "application/json",
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
-      );
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        cache: "no-store",
+        credentials: "omit",
+        signal: controller.signal,
+      });
     } catch {
       throw controller.signal.aborted
         ? new AdminApiError(0, "TIMEOUT", "Time-out")

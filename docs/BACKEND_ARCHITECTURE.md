@@ -32,8 +32,7 @@ Samenhangende documenten:
 - `src/lib/demo-validation.ts` — Zod-schema's voor klant, profiel, afspraak, blokkade, dienst,
   zone, galerij, duur.
 - `src/lib/regions.ts` — 22 stadspagina's met postcode en zone.
-- `src/lib/portal.ts` — mockdata en helpers voor klantportaal en admin (statussen, annuleren,
-  promoties, blokkades, galerij, zones, aanvragen, instellingen).
+- `src/lib/portal.ts` — (verwijderd in F4.9) mockdata en helpers voor het demo-klantportaal.
 - `src/lib/commercial.ts` — offerte-, contact- en cadeaubonschema's.
 - `src/lib/autowas.ts`, `src/lib/service-content.ts`, `src/lib/site.ts` — carwashformules en
   -prijzen, dienstbeschrijvingen, beheerde catalogus, bedrijfsgegevens en openingsuren.
@@ -663,3 +662,77 @@ route (`adminRoutePermissions`), het paneel verbergt alleen wat de rol toch niet
   versieconflict; nieuwe dienst inactief; duur zonder standaard; blokkade aanmaken/verwijderen;
   bericht toewijzen; geen eigen rolwijziging; promotie verandert geen prijs.
 
+## 19. Implementatie F4.9: klantenportaal en eigen annulering
+
+`/account` is een echte omgeving op Clerk, de Fastify-API en PostgreSQL. Er is geen tweede
+klant- of aanmeldsysteem: dezelfde Clerk-sessie, dezelfde `/api/v1/me`-routes (F3.1) en dezelfde
+`booking-lifecycle.service.ts` als het adminpaneel.
+
+### 19.1 Toegang en identiteit
+
+- `AccountGuard` (`components/autowas/account.tsx`) leest de bestaande `useAdminAccess()`-fase:
+  zonder Clerk een neutrale melding; gast → één keer naar `/sign-in/$` met `redirect` via
+  `safeReturnPath` (alleen `/account…`); een geweigerd token (`401`) → “Meld je opnieuw aan”.
+  Klant, eigenaar en medewerker zien daarna alleen hun **eigen** klantgegevens; `/admin` blijft
+  achter `AdminGuard` (een klant krijgt daar “geen toegang”).
+- Elke API-aanvraag gebruikt de client van `src/lib/admin-api.ts` met prefix `/api/v1/me` (vers
+  Clerk-token, één herpoging op `401`, getypeerde fouten). De server bepaalt het klantrecord bij
+  elke aanvraag uit de Clerk-gebruiker; er staat nergens een klant-ID in een pad of body.
+- `GET /me` gaat altijd eerst: het maakt of koppelt het klantrecord. Gastaanvragen worden alleen
+  gekoppeld via het **geverifieerde** primaire e-mailadres uit Clerk (nooit op naam of telefoon);
+  een niet-geverifieerd adres geeft `403 EMAIL_NOT_VERIFIED` en het portaal vraagt dat te bevestigen.
+- Aanvragen die een aangemelde **klant** indient, krijgen meteen diens `customer_id` (F3.1,
+  ongewijzigd). Een aanvraag die eigenaar of medewerker via het publieke formulier indient, blijft
+  ongekoppeld (principal `staff`); dat is bestaand gedrag en niet gewijzigd.
+
+### 19.2 Schermen
+
+- **Overzicht**: welkom met voornaam, aantal aanvragen, open aanvragen (ontvangen, in behandeling,
+  aanvaard), bevestigde toekomstige afspraken, eerstvolgende bevestigde afspraak, laatste aanvraag.
+- **Mijn afspraken** (`?tab=afspraken&status=…`): filters Alle, Ontvangen, In behandeling,
+  Aanvaard, Bevestigd, Afgewerkt, Geannuleerd; kaarten met referentie, datum van indienen,
+  behandelingen en extra's, wagen, locatie, prijs. Een voorkeursdatum staat er als “Voorkeur”, een
+  definitief tijdstip als “Afspraak” en alleen wanneer de API een ingeplande, bevestigde afspraak
+  teruggeeft.
+- **Detail** (`?ref=AW-…`): alle velden, voorkeur en definitieve afspraak gescheiden, prijs
+  (overeengekomen eindprijs, voorgestelde eindprijs of indicatie), verloop. Andermans of een
+  onbekende referentie → neutrale “niet gevonden” (de API antwoordt `404`).
+- **Annuleren**: knop alleen bij ontvangen, in behandeling of aanvaard; bevestigingsvenster met
+  optionele reden; succes pas na het API-antwoord, daarna opnieuw geladen. Bevestigd: de vaste
+  tekst “Deze afspraak is definitief bevestigd. Neem contact met ons op om een annulering te
+  bespreken.” en geen knop. De aanvraag wordt nooit verwijderd.
+- **Profiel**: voornaam, achternaam, telefoon (`PATCH /me` met `expectedVersion`); het e-mailadres
+  is alleen-lezen (bron: Clerk). Geen zakelijke velden (F4.10).
+- Afmelden wist eerst alle portaal- en admingegevens uit het geheugen. Niets wordt in
+  localStorage of sessionStorage bewaard.
+
+### 19.3 Annuleren op de server
+
+`POST /me/booking-requests/:reference/cancel` (`routes/me.ts`) → `cancelOwnBookingRequest`
+(`services/customer-account.service.ts`): klantrecord uit de Clerk-gebruiker, eigendom via
+`getCustomerBookingRequest` (anders `404`), dan `cancelBookingRequest` met een klant-principal —
+ook voor eigenaar en medewerkers, zodat beheerrechten hier nooit gelden. De lifecycle vergrendelt
+de rij, controleert versie en `canTransition` (`customerCancellableFrom` = requested,
+under_review, accepted), zet `cancelled_at`, `cancelled_by_actor = customer` en de reden, schrijft
+een statusgebeurtenis en een auditrij in dezelfde transactie. Een bevestigde afspraak geeft
+`409 CONFIRMED_NOT_CANCELLABLE`, afgewerkt of al geannuleerd `409 INVALID_TRANSITION`. Capaciteit:
+alleen bevestigde en afgewerkte afspraken bezetten de agenda (uitsluitingsconstraint), dus een
+annuleerbare aanvraag houdt geen tijd vast; een eerder ingepland tijdstip komt na annulering vrij.
+Geen databankwijziging of migratie nodig.
+
+### 19.4 Tests
+
+- `backend/test/customer-portal.test.ts` (tijdelijke PostgreSQL): gast en verlopen token `401`,
+  eigen lijst/detail zonder interne velden, andermans detail en annulering `404` (onveranderd),
+  `customerId` in de body `400`, annuleren vanuit ontvangen/in behandeling/aanvaard met
+  historiek en audit, bevestigd/afgewerkt/al geannuleerd geweigerd (ook voor de eigenaar via
+  `/me`), versieconflict, twee gelijktijdige annuleringen (één slaagt), vrijgegeven tijdstip
+  herbruikbaar, mislukte transactie laat niets achter, profiel bewaren, koppelen alleen met
+  geverifieerd e-mailadres.
+- `src/test/account-portal.test.tsx`: gast → aanmelden met terugkeerpad, verlopen sessie zonder
+  verzoeklus, tellers uit de API, lege toestand, netwerkfout met opnieuw proberen, filters,
+  voorkeur vs. afspraak, detail, andermans referentie, annuleren met venster (alleen versie en
+  reden verstuurd), sluiten annuleert niets, bevestigd zonder knop, serverweigering, profiel
+  bewaren en veldfout, niet-geverifieerd e-mailadres, afmelden.
+- Lokale browsercontrole met een Clerk-testklant: aanmelden, overzicht, aanvraag, detail,
+  annuleren, andermans referentie, `/admin` geweigerd, profiel, mobiel, afmelden.

@@ -1471,8 +1471,7 @@ describe("abuse protection (F2.4)", () => {
       (await call("POST", "/api/v1/admin/booking-requests/x/transitions", {})).status,
       401,
     );
-    for (const url of ["/api/v1/me/booking-requests/x/cancel"]) {
-      assert.equal((await call("POST", url, {})).status, 404);
-    }
+    // F4.9: customers cancel their own requests here; a guest is refused before anything else.
+    assert.equal((await call("POST", "/api/v1/me/booking-requests/x/cancel", {})).status, 401);
   });
 });

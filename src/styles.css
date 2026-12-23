@@ -813,3 +813,57 @@ nav.aw-quickbar { display: none; }
   .adm-pager { flex-wrap: wrap; justify-content: center; }
 }
 .adm-modal { max-height: 90dvh; overflow: auto; }
+
+/* Customer portal (F4.9): "Mijn account" on the live /api/v1/me data. */
+.account-intro { position: relative; }
+.account-signout { position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; gap: 6px; }
+.account-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; margin-bottom: 25px; }
+.account-stat { display: flex; flex-direction: column; gap: 6px; background: var(--background); border: 1px solid var(--border); padding: 20px; color: var(--foreground); }
+.account-stat:hover { border-color: var(--primary); }
+.account-stat svg { color: var(--primary); }
+.account-stat strong { font-family: var(--font-display); font-size: 34px; line-height: 1; }
+.account-stat span { font-size: 11px; color: var(--muted-foreground); }
+.account-list-head { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.account-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+.account-filters a { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 1px solid var(--border); background: var(--background); font-size: 11px; font-weight: 700; color: var(--foreground); }
+.account-filters a small { font-size: 10px; color: var(--muted-foreground); font-weight: 500; }
+.account-filters a.active { border-color: var(--primary); color: var(--primary); }
+.account-filter-note { font-size: 11px; color: var(--muted-foreground); margin: -10px 0 15px; }
+.account-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 18px; }
+.account-detail { display: flex; flex-direction: column; gap: 22px; }
+.account-detail__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; }
+.account-detail__head small, .account-detail__head p { font-size: 11px; color: var(--muted-foreground); margin: 0; }
+.account-detail__head h2 { font-family: var(--font-display); font-size: 32px; margin: 2px 0; }
+.account-status-text { font-size: 13px; margin: 0; }
+.account-detail h3 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 10px; }
+.account-detail h4 { font-size: 11px; font-weight: 700; margin: 12px 0 6px; }
+.account-slot { border-left: 3px solid var(--border); background: var(--secondary); padding: 15px 18px; }
+.account-slot p { font-size: 12px; margin: 0 0 10px; }
+.account-slot--confirmed { border-left-color: var(--primary); }
+.account-slot--confirmed > p { font-size: 15px; font-weight: 700; }
+.account-detail dl { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.account-row { display: grid; grid-template-columns: minmax(120px, 40%) minmax(0, 1fr); gap: 10px; font-size: 12px; }
+.account-row dt { color: var(--muted-foreground); }
+.account-row dd { margin: 0; overflow-wrap: anywhere; }
+.account-detail__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 25px; }
+.account-items { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.account-items li { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.account-note { display: block; font-size: 10px; color: var(--muted-foreground); margin-top: 10px; }
+.account-history ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.account-history li { display: grid; grid-template-columns: minmax(170px, 35%) minmax(0, 1fr); gap: 10px; font-size: 12px; }
+.account-history li span:first-child { color: var(--muted-foreground); }
+.account-detail__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 15px; border-top: 1px solid var(--border); padding-top: 18px; }
+.account-detail__actions .adm-warning { margin: 0; }
+.account-profile input[readonly] { background: var(--secondary); color: var(--muted-foreground); }
+@media (max-width: 800px) {
+  .account-detail__grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .account-signout { position: static; margin-top: 12px; }
+  .account-stats { grid-template-columns: 1fr; gap: 10px; }
+  .account-stat { flex-direction: row; align-items: center; gap: 12px; padding: 14px 15px; }
+  .account-stat strong { font-size: 26px; }
+  .account-row, .account-history li { grid-template-columns: 1fr; gap: 2px; }
+  .account-detail__head h2 { font-size: 26px; }
+  .account-portal .customer-dashboard > .portal-panel h2 { font-size: 26px; }
+}

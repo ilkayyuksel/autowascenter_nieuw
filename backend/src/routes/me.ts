@@ -7,8 +7,9 @@ import type { FastifyPluginAsync } from "fastify";
 import type { IdentityProvider } from "../auth/identity.ts";
 import { parseInput } from "../http/validation.ts";
 import { ApiError } from "../http/errors.ts";
-import { profilePatchInput, referenceParams } from "../schemas/me.ts";
+import { ownCancelInput, profilePatchInput, referenceParams } from "../schemas/me.ts";
 import {
+  cancelOwnBookingRequest,
   getOwnBookingRequest,
   listOwnBookingRequests,
   publicProfile,
@@ -23,8 +24,10 @@ function ownRequest<
     id: string;
     createdAt: Date;
     customerAgreedAt: Date | null;
+    cancelledAt: Date | null;
     scheduledStartAt: Date | null;
     scheduledEndAt: Date | null;
+    history?: { createdAt: Date }[];
   },
 >(row: T) {
   const { id: _id, ...rest } = row;
@@ -32,6 +35,10 @@ function ownRequest<
     ...rest,
     createdAt: row.createdAt.toISOString(),
     customerAgreedAt: iso(row.customerAgreedAt),
+    cancelledAt: iso(row.cancelledAt),
+    ...(row.history
+      ? { history: row.history.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })) }
+      : {}),
     scheduledStartAt: iso(row.scheduledStartAt),
     scheduledEndAt: iso(row.scheduledEndAt),
   };
@@ -89,6 +96,23 @@ export function meRoutes(identity: IdentityProvider | null): FastifyPluginAsync 
       const { reference } = parseInput(referenceParams, request.params);
       const found = await getOwnBookingRequest(app.db, identity, request.principal, reference);
       return { data: ownRequest(found) };
+    });
+
+    /**
+     * F4.9: cancel one's own request (requested, under review or accepted). A confirmed
+     * appointment answers 409 CONFIRMED_NOT_CANCELLABLE; someone else's reference 404.
+     */
+    app.post("/booking-requests/:reference/cancel", async (request) => {
+      const { reference } = parseInput(referenceParams, request.params);
+      const input = parseInput(ownCancelInput, request.body);
+      const updated = await cancelOwnBookingRequest(app.db, identity, request.principal, {
+        reference,
+        expectedVersion: input.expectedVersion,
+        ...(input.reason ? { reason: input.reason } : {}),
+        requestId: request.id,
+      });
+      request.log.info({ status: updated.status }, "booking_request.cancelled_by_customer");
+      return { data: ownRequest(updated) };
     });
   };
 }

@@ -216,6 +216,12 @@ export function fromDomainError(error: DomainError): ApiError {
     }
     case "INVALID_TRANSITION":
       return new ApiError(409, "INVALID_TRANSITION", "Deze statuswijziging is niet toegestaan.");
+    case "CONFIRMED_NOT_CANCELLABLE":
+      return new ApiError(
+        409,
+        "CONFIRMED_NOT_CANCELLABLE",
+        "Deze afspraak is definitief bevestigd. Neem contact met ons op om een annulering te bespreken.",
+      );
     case "SCHEDULE_CONFLICT":
       return new ApiError(
         409,

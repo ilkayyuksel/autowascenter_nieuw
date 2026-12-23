@@ -41,7 +41,7 @@ use the editor.
 
 - Keep the six-step detailing request wizard in `src/components/autowas/booking.tsx` and its draft, step validation and hand-off text in `src/lib/booking-request.ts`; pricing, zones and combination rules stay in `booking.ts` (`bookingQuote`, `selectionBlock`, `allowedSelection`). Date and period are preferences, never reserved slots: no generated availability and no confirmed-booking wording until a backend checks real availability. The wizard takes an optional `customer` prop so a later Clerk session can prefill contact details; it has no login of its own.
 - Render the dedicated admin shell only on `/admin`, suppressing public navigation/footer without gating Outlet; operations workspace stays visually separate from the customer portal.
-- Keep portal mock records and owner-filter/cancellation/promotion/block helpers in `src/lib/portal.ts`, with customer and admin state separate; UI isolation is explicitly not real authorization.
+- Customer portal (F4.9): `/account` renders only below `AccountGuard` (`components/autowas/account.tsx`) and reads/writes only `/api/v1/me` through the `admin-api.ts` client with prefix `/api/v1/me`; the server resolves the customer from the Clerk user on every request, customers cancel only via `POST /me/booking-requests/:reference/cancel` → `booking-lifecycle.service.ts` (requested, under_review, accepted), and a confirmed appointment is never cancellable online. No customer ID in requests, no browser storage, no demo records.
 - Keep workspace tabs, reservation search/filter/sort and agenda view/date in optional route search params; navigation is shareable without resetting each workspace's ephemeral data.
 - Read uploaded gallery images only in event handlers with FileReader and keep previews in React state; the prototype never uploads or persists customer files.
 
@@ -51,7 +51,6 @@ use the editor.
 - Keep the shared page intro in `src/components/autowas/page-intro.tsx`; avoids cyclic imports between public pages, commercial UI and regional pages.
 
 - Treat the uploaded price board as the pricing source in `autowas.ts` and `packages/domain/src/initial-catalog.ts`; do not invent scaling factors or round listed tariffs.
-- Centralize ephemeral customer-portal fixtures in `portal.ts`; one fixture source prevents divergent demo values.
 - Use shared schemas in `demo-validation.ts` for booking/profile/admin input; future API handlers must reuse validation server-side.
 - Keep carwash formulas in `components/autowas/formulas.tsx`; shared homepage and carwash presentation prevents circular imports.
 - Keep the categorized detailing price board in `components/autowas/detail-prices.tsx` and homepage showcase sections in `showcase.tsx`; both read prices from `booking.ts` only.

@@ -157,7 +157,8 @@ formulier namens een bezoeker indienen.
 ## 3. Klantendpoints (`/me`, Clerk-token verplicht)
 
 > **F3.1 geïmplementeerd:** `GET /me`, `PATCH /me`, `GET /me/booking-requests` en
-> `GET /me/booking-requests/:reference` (details in §9). De rest van deze tabel is nog ontwerp
+> `GET /me/booking-requests/:reference` (details in §9); **F4.9:** `POST
+> /me/booking-requests/:reference/cancel` (§9.2). De rest van deze tabel is nog ontwerp
 > (F4). Het koppelen van gastaanvragen gebeurt automatisch bij de eerste `GET /me`; een apart
 > `claim`-endpoint is niet nodig.
 
@@ -730,8 +731,9 @@ reden in de response; de reden (bv. `token-expired`) staat als korte code in de 
 |---|---|---|---|
 | GET | `/me` | — | `200 {data:{firstName,lastName,email,emailVerified,phone,version,createdAt,staffRole,account:{outcome,claimedRequests}}}`. Eerste aanroep koppelt of maakt het klantrecord (§9.3) |
 | PATCH | `/me` | `{firstName?, lastName?, phone? (null wist), expectedVersion}` strict | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
-| GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,preferredDate,alternativeDate,preferredPeriod,priceKind,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,scheduledStartAt,scheduledEndAt,version,createdAt}]`, nieuwste eerst, max. 100 |
-| GET | `/me/booking-requests/:reference` | — | `200` zelfde velden + `items` · `404 NOT_FOUND` voor een onbekende **of andermans** referentie · `400` bij een ongeldige referentie |
+| GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,vehicleMakeModel,postcode,street,city,travelZoneName,preferredDate,alternativeDate,preferredPeriod,priceKind,servicesSubtotalCents,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,customerAgreedPriceCents,cancelledAt,scheduledStartAt,scheduledEndAt,version,createdAt,services[],extras[]}]` (F4.9: adres, merk/model, akkoordprijs, annulatiedatum en de namen van behandelingen en extra's), nieuwste eerst, max. 100 |
+| GET | `/me/booking-requests/:reference` | — | `200` zelfde velden + `items[{service,name,priceKind,amountCents,role}]` + `history[{fromStatus,toStatus,actor,createdAt}]` (zonder notities of medewerkersnamen) · `404 NOT_FOUND` voor een onbekende **of andermans** referentie · `400` bij een ongeldige referentie |
+| POST | `/me/booking-requests/:reference/cancel` | `{expectedVersion, reason? ≤ 500}` strict (een `customerId`, status of ander veld geeft `400`) | F4.9. `200` de bijgewerkte eigen aanvraag (status `cancelled`) · `404` onbekende of andermans referentie · `409 CONFIRMED_NOT_CANCELLABLE` voor een bevestigde afspraak (“Deze afspraak is definitief bevestigd. Neem contact met ons op om een annulering te bespreken.”) · `409 INVALID_TRANSITION` voor afgewerkt of al geannuleerd · `409 VERSION_CONFLICT` bij een verouderde versie. Alleen `requested`, `under_review` en `accepted`; loopt via `booking-lifecycle.service.ts` (rij-lock, statusgebeurtenis, audit, één transactie). Ook eigenaar en medewerkers handelen hier als klant, nooit met beheerrechten |
 | GET | `/admin/session` | — | `200 {data:{role,permissions[],staffMemberId,displayName}}` voor actieve staff (F4.8: eigen `staff_members`-ID en weergavenaam, zodat het paneel de naam toont en een bericht “aan mij” kan toewijzen; geen Clerk-ID) · `401` gast · `403` andere gebruikers |
 
 Alle `/me`- en `/admin`-responses: `Cache-Control: no-store`, `Vary: authorization`. Geen

@@ -16,6 +16,7 @@ import { IdentityUnavailableError, normalizeEmail } from "../auth/identity.ts";
 import type { Database } from "../db/client.ts";
 import type { Principal } from "../plugins/request-context.ts";
 import { DomainError } from "../repositories/errors.ts";
+import { cancelBookingRequest } from "./booking-lifecycle.service.ts";
 import {
   findCustomerByClerkUserId,
   findCustomerById,
@@ -177,4 +178,47 @@ export async function getOwnBookingRequest(
   const found = await getCustomerBookingRequest(db, customer.id, reference);
   if (!found) throw new DomainError("NOT_FOUND", "Booking request not found");
   return found;
+}
+
+/**
+ * F4.9: a customer cancels their own request. Always as the customer record of the signed-in
+ * Clerk user, also when that user is staff: the portal never acts with staff rights. Ownership,
+ * the allowed statuses (requested, under review, accepted), the version check, history and audit
+ * are those of the booking lifecycle (cancelBookingRequest), in one transaction.
+ */
+export async function cancelOwnBookingRequest(
+  db: Database,
+  identity: IdentityProvider | null,
+  principal: Principal,
+  input: { reference: string; expectedVersion: number; reason?: string; requestId?: string },
+) {
+  const { customer } = await resolveCustomerAccount(db, identity, principal);
+  const own = await getCustomerBookingRequest(db, customer.id, input.reference);
+  if (!own) throw new DomainError("NOT_FOUND", "Booking request not found");
+  const asCustomer: Principal = {
+    kind: "customer",
+    customerId: customer.id,
+    clerkUserId: customer.clerkUserId ?? clerkUserIdOf(principal),
+  };
+  try {
+    await cancelBookingRequest(db, asCustomer, {
+      id: own.id,
+      expectedVersion: input.expectedVersion,
+      ...(input.reason ? { reason: input.reason } : {}),
+      ...(input.requestId ? { requestId: input.requestId } : {}),
+    });
+  } catch (error) {
+    // A confirmed appointment is cancelled by the business only (decision B7).
+    if (
+      error instanceof DomainError &&
+      error.code === "INVALID_TRANSITION" &&
+      (error.details as { from?: string } | undefined)?.from === "confirmed"
+    ) {
+      throw new DomainError("CONFIRMED_NOT_CANCELLABLE", "Confirmed appointment");
+    }
+    throw error;
+  }
+  const updated = await getCustomerBookingRequest(db, customer.id, input.reference);
+  if (!updated) throw new DomainError("NOT_FOUND", "Booking request not found");
+  return updated;
 }
