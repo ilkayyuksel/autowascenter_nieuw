@@ -22,7 +22,7 @@ openingsuren vallen dan terug op de gepubliceerde waarden. Ingelogde klanten stu
 indienen hun Clerk-sessietoken mee, zodat de aanvraag aan hun klantrecord gekoppeld wordt (punt D
 hieronder). Details: `docs/BACKEND_ARCHITECTURE.md` §17.
 
-Nog **niet** gekoppeld: het klantportaal en annuleren (F4.9), het zakelijk profiel (F4.10, intussen gebouwd), foto-upload (F4.11). Bewust statisch:
+Nog **niet** gekoppeld: het klantportaal en annuleren (F4.9), het zakelijk profiel (F4.10, intussen gebouwd), foto-upload (F4.11, intussen gebouwd). Bewust statisch:
 carwashformules en -prijzen (niet in de databank), bedrijfsnaam/tagline/Instagram, de redactionele
 teksten van de 22 regio's (bedragen erin worden live ingevuld) en het adres in de e-mailsjablonen.
 De SMTP-test (F4.6) is uitgesteld en de SMTP-configuratie is niet gewijzigd.
@@ -75,6 +75,39 @@ Secties 5, 6 en 10 zijn daarmee `COMPLEET`. Open: privacybeslissingen over bewaa
 inactieve bedrijfsgegevens en snapshots, VIES-controle (bewust niet), facturatie (latere fase).
 Details: `docs/DATABASE_DESIGN.md` §15, `docs/API_SPECIFICATION.md` §11,
 `docs/AUTHENTICATION_AND_SECURITY.md` §19.
+
+## Update F4.11 — echte foto-upload, permanente opslag en dynamische galerij
+
+Sinds F4.11 (commit `feat: implement persistent gallery image uploads`) uploadt de eigenaar foto's
+in het adminpaneel (tab Galerij). De publieke pagina `/galerij` toont ze zonder codewijziging of
+deployment.
+
+- **Upload.** `POST /api/v1/admin/media` (multipart, gestreamd, max. 15 MB, eigenaar via
+  `gallery:manage`, rate limit, audit). Alleen JPEG, PNG en WebP: de bestandssignatuur en de
+  decoder (sharp) moeten overeenkomen. SVG, HTML, JS, PDF, uitvoerbare bestanden en andere data
+  worden met een foutcode geweigerd. Afmetingen 200–12 000 px en max. 50 MP, gecontroleerd vóór
+  het decoderen; beschadigde bestanden worden geweigerd.
+- **Verwerking.** Herencodering naar drie WebP-varianten (480/1280/2048 px, nooit vergroot). EXIF
+  en GPS worden verwijderd en het origineel wordt niet bewaard. Ontdubbeling gebeurt op SHA-256.
+- **Opslag.** Docker named volume `autowascenter-new_media_data` op `/data/media`, alleen in de
+  API-container (non-root, read-only rootfs, `cap_drop: ALL`). Gegenereerde UUID-sleutels; de
+  databank bevat geen paden. Lokaal getest: de foto overleeft het opnieuw aanmaken van de container
+  en een herstart van het project.
+- **Databank.** Migratie `0009`: `media_assets`, `media_asset_variants`, en
+  `gallery_items.image_asset_id` + `description`. Bestaande items met een vast
+  `/media/`-pad blijven werken.
+- **Beheer.** Uploaden met drag-and-drop, voortgang en annuleren; titel, beschrijving, categorie
+  en alt-tekst; volgorde (`PUT /api/v1/admin/gallery/order`); verbergen; vervangen en verwijderen.
+  Vervangen en verwijderen archiveren eerst. De fysieke verwijdering doet de opruimtaak
+  `media-cleanup` na 30 dagen.
+- **Publiek.** `GET /api/v1/gallery` (alleen gepubliceerd) en
+  `GET /api/v1/media/:assetId/:variant`. Dat levert alleen actieve, gepubliceerde foto's, met
+  nosniff, een vaste `image/webp`, cache-headers en ETag.
+
+Sectie 4 is daarmee `COMPLEET`. Een databankback-up alleen is niet voldoende: het media-volume
+moet samen met de databank geback-upt worden. Details: `docs/MEDIA_STORAGE.md`,
+`docs/BACKEND_ARCHITECTURE.md` §21, `docs/API_SPECIFICATION.md` §12 en
+`docs/DATABASE_DESIGN.md` §16.
 
 De tabellen hieronder beschrijven de stand van F4.0; rijen die F4.7 veranderde, zijn aangepast.
 
@@ -216,7 +249,7 @@ dienstteksten en beelden (`service-content.ts`, `autowas.ts` `media`).
 **Ontbreekt in de admin (ook in de API):** carwashformules (bewust buiten scope), teksten van
 stadspagina's, beheer van bedrijfslogo/sociale links, e-mailinstellingen (bewust: env).
 
-## 4. Foto-upload en opslag — `ONTBREEKT` (alleen metadata `GEDEELTELIJK`)
+## 4. Foto-upload en opslag — `COMPLEET` (F4.11; stand F4.0 hieronder: `ONTBREEKT`)
 
 | Controle | Resultaat |
 |---|---|

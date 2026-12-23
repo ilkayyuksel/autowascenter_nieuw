@@ -4,9 +4,9 @@
  * Promotions are stored and shown, never applied to a price: no quote, request or final price
  * uses them until a separately approved price rule exists (decision B9).
  *
- * Gallery items are metadata only: an image path must point to an existing hashed file below
- * /media/ that ships with the website. There is no upload endpoint and no object storage yet; a
- * "result" image needs the customer's consent (database constraint).
+ * Gallery items show either a built-in hashed image below /media/ (website build) or, since
+ * F4.11, a photo uploaded through POST /admin/media (services/media.service.ts). A "result" image
+ * needs the customer's consent (database constraint).
  */
 import { asc, eq, inArray } from "drizzle-orm";
 import { authorize } from "../auth/permissions.ts";
@@ -14,6 +14,7 @@ import type { Database, Executor } from "../db/client.ts";
 import { galleryItems, promotionServices, promotions, services } from "../db/schema/index.ts";
 import type { Principal } from "../plugins/request-context.ts";
 import { DomainError } from "../repositories/errors.ts";
+import { adminGallery, archiveIfUnused, assertUsableAsset } from "./media.service.ts";
 import {
   actingStaff,
   bump,
@@ -181,18 +182,15 @@ export const deletePromotion = (
 
 // ---- Gallery -----------------------------------------------------------------------------------
 
-export async function listGallery(db: Executor, principal: Principal) {
-  authorize(principal, "gallery:manage");
-  return db
-    .select()
-    .from(galleryItems)
-    .orderBy(asc(galleryItems.sortOrder), asc(galleryItems.createdAt));
-}
+/** F4.11: every item with its uploaded asset (status, size, admin preview path). */
+export const listGallery = (db: Database, principal: Principal) => adminGallery(db, principal);
 
 type GalleryRow = typeof galleryItems.$inferSelect;
 
 /** Rules of the database constraints, checked first for a clear field error. */
-function assertGallery(row: Pick<GalleryRow, "kind" | "afterImagePath" | "resultConsent">) {
+function assertGallery(
+  row: Pick<GalleryRow, "kind" | "afterImagePath" | "resultConsent" | "imagePath" | "imageAssetId">,
+) {
   if (row.kind !== "result" && row.afterImagePath !== null) {
     throw new DomainError("PROFILE_INVALID", "Gallery", [
       { path: ["afterImagePath"], message: "Een na-foto hoort alleen bij een resultaat." },
@@ -201,6 +199,14 @@ function assertGallery(row: Pick<GalleryRow, "kind" | "afterImagePath" | "result
   if (row.kind === "result" && !row.resultConsent) {
     throw new DomainError("PROFILE_INVALID", "Gallery", [
       { path: ["resultConsent"], message: "Een klantresultaat vraagt toestemming van de klant." },
+    ]);
+  }
+  if ((row.imagePath === null) === (row.imageAssetId === null)) {
+    throw new DomainError("PROFILE_INVALID", "Gallery", [
+      {
+        path: ["imageAssetId"],
+        message: "Kies een geüploade foto of een bestaand beeld onder /media/, niet beide.",
+      },
     ]);
   }
 }
@@ -215,15 +221,24 @@ export async function createGalleryItem(
     kind: row.kind,
     afterImagePath: row.afterImagePath ?? null,
     resultConsent: row.resultConsent ?? false,
+    imagePath: row.imagePath ?? null,
+    imageAssetId: row.imageAssetId ?? null,
   });
   return createRow(db, principal, galleryItems, {
     permission: "gallery:manage",
     entity: "gallery_item",
     requestId,
     values: row,
+    check: async (tx) => {
+      if (row.imageAssetId) await assertUsableAsset(tx, row.imageAssetId);
+    },
   });
 }
 
+/**
+ * Metadata changes, (de)activation and replacing the photo. A replaced uploaded photo is archived
+ * in the same transaction when no other item uses it; it is never served again.
+ */
 export const updateGalleryItem = (
   db: Database,
   principal: Principal,
@@ -237,10 +252,22 @@ export const updateGalleryItem = (
     permission: "gallery:manage",
     entity: "gallery_item",
     ...input,
-    check: async (_tx, _row, next) => assertGallery(next),
+    check: async (tx, row, next) => {
+      assertGallery(next);
+      if (next.imageAssetId && next.imageAssetId !== row.imageAssetId) {
+        await assertUsableAsset(tx, next.imageAssetId);
+      }
+      if (row.imageAssetId && row.imageAssetId !== next.imageAssetId) {
+        await archiveIfUnused(tx, row.imageAssetId, row.id);
+      }
+    },
   });
 
-/** Removes the metadata only; the image file is part of the website build and stays. */
+/**
+ * Removes the item. Its uploaded photo is archived (no longer served) when no other item uses it;
+ * the files are removed later by the cleanup job (docs/MEDIA_STORAGE.md). Built-in /media/ images
+ * belong to the website build and stay.
+ */
 export const deleteGalleryItem = (
   db: Database,
   principal: Principal,
@@ -250,4 +277,52 @@ export const deleteGalleryItem = (
     permission: "gallery:manage",
     entity: "gallery_item",
     ...input,
+    cascade: async (tx) => {
+      const [row] = await tx
+        .select({ assetId: galleryItems.imageAssetId })
+        .from(galleryItems)
+        .where(eq(galleryItems.id, input.id));
+      return row?.assetId
+        ? { archivedMediaAssets: await archiveIfUnused(tx, row.assetId, input.id) }
+        : {};
+    },
   });
+
+/**
+ * F4.11: a new order for the whole gallery in one transaction. Every item must be listed once with
+ * the version the caller saw; positions become 10, 20, 30… One audit row records the new order.
+ */
+export async function reorderGallery(
+  db: Database,
+  principal: Principal,
+  input: { items: { id: string; expectedVersion: number }[] } & Req,
+) {
+  return db.transaction(async (tx) => {
+    const actor = await actingStaff(tx, principal, "gallery:manage");
+    const all = await tx.select({ id: galleryItems.id }).from(galleryItems).for("update");
+    const listed = new Set(input.items.map((i) => i.id));
+    if (all.length !== listed.size || all.some((row) => !listed.has(row.id))) {
+      throw new DomainError("VERSION_CONFLICT", "Gallery changed", { currentVersion: null });
+    }
+    for (const [index, item] of input.items.entries()) {
+      const row = await lockVersioned(tx, galleryItems, item.id, item.expectedVersion);
+      const position = (index + 1) * 10;
+      if (row.sortOrder === position) continue;
+      await tx
+        .update(galleryItems)
+        .set({ sortOrder: position, version: bump(galleryItems.version) })
+        .where(eq(galleryItems.id, item.id));
+    }
+    await writeAudit(tx, {
+      actor,
+      entity: "gallery_item",
+      entityId: "order",
+      action: "update",
+      change: "gallery_item_reorder",
+      before: null,
+      after: { order: input.items.map((i) => i.id) },
+      requestId: input.requestId,
+    });
+    return adminGallery(tx as unknown as Database, principal);
+  });
+}

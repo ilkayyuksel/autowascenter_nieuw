@@ -12,6 +12,8 @@
 
 export const ADMIN_API_PREFIX = "/api/v1/admin";
 export const ADMIN_TIMEOUT_MS = 15_000;
+/** F4.11: a 15 MB photo on a slow line, plus re-encoding on the server. */
+export const ADMIN_UPLOAD_TIMEOUT_MS = 180_000;
 
 export type AdminErrorKind =
   | "unauthenticated"
@@ -63,6 +65,8 @@ export function adminErrorMessage(error: unknown): string {
       return "De server is niet bereikbaar. Controleer je verbinding en probeer opnieuw. Je invoer blijft bewaard.";
     case "TIMEOUT":
       return "De server antwoordde niet op tijd. Probeer opnieuw. Je invoer blijft bewaard.";
+    case "ABORTED":
+      return "De upload is geannuleerd. Er is niets opgeslagen.";
   }
   if (error.kind === "forbidden") return "Je hebt geen toestemming voor deze actie.";
   if (error.kind === "unauthenticated") return "Je sessie is verlopen. Meld je opnieuw aan.";
@@ -80,6 +84,15 @@ export interface AdminClientOptions {
   timeoutMs?: number;
   /** API prefix; the customer portal (F4.9) uses "/api/v1/me" with the same client. */
   prefix?: string;
+  /** F4.11: XMLHttpRequest for uploads (upload progress); replaceable in tests. */
+  xhrFactory?: () => XMLHttpRequest;
+}
+
+export interface UploadOptions {
+  /** 0…1 while the bytes are sent. */
+  onProgress?: (fraction: number) => void;
+  /** Aborting cancels the transfer; the API then stores nothing. */
+  signal?: AbortSignal;
 }
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
@@ -145,13 +158,20 @@ export function createAdminClient(options: AdminClientOptions) {
       if (fresh) response = await send(method, path, fresh, init.body, init.query);
     }
     if (response.status === 204) return undefined as T;
-    type Envelope = { data?: unknown; error?: Record<string, unknown>; page?: unknown };
     let json: Envelope | null = null;
     try {
       json = (await response.json()) as Envelope | null;
     } catch {
       json = null;
     }
+    return settle<T>(response.status, json);
+  }
+
+  type Envelope = { data?: unknown; error?: Record<string, unknown>; page?: unknown };
+
+  /** The value of a successful answer, or the API error as AdminApiError. */
+  function settle<T>(status: number, json: Envelope | null): T {
+    const response = { ok: status >= 200 && status < 300, status };
     if (response.ok && json && "data" in json) {
       // Lists come with `page`; everything else is the bare `data`.
       return (json.page !== undefined ? { data: json.data, page: json.page } : json.data) as T;
@@ -172,7 +192,72 @@ export function createAdminClient(options: AdminClientOptions) {
     );
   }
 
+  /** F4.11: one file as multipart/form-data (field `file`), with progress and cancel. */
+  function sendFile(path: string, token: string | null, file: Blob, upload: UploadOptions) {
+    return new Promise<{ status: number; json: Envelope | null }>((resolve, reject) => {
+      if (upload.signal?.aborted) {
+        reject(new AdminApiError(0, "ABORTED", "Geannuleerd"));
+        return;
+      }
+      const xhr = (options.xhrFactory ?? (() => new XMLHttpRequest()))();
+      xhr.open("POST", `${options.apiOrigin}${prefix}${path}`);
+      xhr.timeout = ADMIN_UPLOAD_TIMEOUT_MS;
+      xhr.withCredentials = false;
+      xhr.setRequestHeader("accept", "application/json");
+      if (token) xhr.setRequestHeader("authorization", `Bearer ${token}`);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0)
+          upload.onProgress?.(event.loaded / event.total);
+      };
+      xhr.onload = () => {
+        let json: Envelope | null = null;
+        try {
+          json = xhr.responseText ? (JSON.parse(xhr.responseText) as Envelope) : null;
+        } catch {
+          json = null;
+        }
+        resolve({ status: xhr.status, json });
+      };
+      xhr.onerror = () => reject(new AdminApiError(0, "NETWORK", "Netwerkfout"));
+      xhr.ontimeout = () => reject(new AdminApiError(0, "TIMEOUT", "Time-out"));
+      xhr.onabort = () => reject(new AdminApiError(0, "ABORTED", "Geannuleerd"));
+      upload.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+      const form = new FormData();
+      // The server ignores the name; a neutral one keeps the owner's file names off the wire.
+      form.append("file", file, "foto");
+      xhr.send(form);
+    });
+  }
+
+  async function uploadFile<T>(path: string, file: Blob, upload: UploadOptions = {}): Promise<T> {
+    let result = await sendFile(path, await options.getToken(false), file, upload);
+    if (result.status === 401) {
+      const fresh = await options.getToken(true);
+      if (fresh) result = await sendFile(path, fresh, file, upload);
+    }
+    return settle<T>(result.status, result.json);
+  }
+
+  /** F4.11: a protected file (admin photo preview) as a Blob. */
+  async function blob(path: string): Promise<Blob> {
+    let response = await send("GET", path, await options.getToken(false), undefined, undefined);
+    if (response.status === 401) {
+      const fresh = await options.getToken(true);
+      if (fresh) response = await send("GET", path, fresh, undefined, undefined);
+    }
+    if (response.ok) return response.blob();
+    let json: Envelope | null = null;
+    try {
+      json = (await response.json()) as Envelope | null;
+    } catch {
+      json = null;
+    }
+    return settle<Blob>(response.status, json);
+  }
+
   return {
+    upload: uploadFile,
+    blob,
     get: <T>(path: string, query?: Query) => request<T>("GET", path, query ? { query } : {}),
     post: <T>(path: string, body: unknown) => request<T>("POST", path, { body }),
     put: <T>(path: string, body: unknown) => request<T>("PUT", path, { body }),
@@ -767,12 +852,35 @@ export interface PromotionRow {
   version: number;
 }
 
+/** F4.11: an uploaded photo as the admin API shows it (no storage key, no path). */
+export interface GalleryAsset {
+  id: string;
+  status: "active" | "archived";
+  sourceFormat: "jpeg" | "png" | "webp";
+  sourceBytes: number;
+  mimeType: string;
+  width: number;
+  height: number;
+  createdAt: string;
+  variants: {
+    variant: "thumb" | "standard" | "large";
+    width: number;
+    height: number;
+    bytes: number;
+  }[];
+  previewPath: string;
+}
+
 export interface GalleryRow {
   id: string;
   title: string;
+  description: string | null;
   category: "carwash" | "detailing";
   kind: "atmosphere" | "result";
-  imagePath: string;
+  /** A built-in image of the website build, or null when `imageAssetId` is set. */
+  imagePath: string | null;
+  imageAssetId: string | null;
+  asset: GalleryAsset | null;
   afterImagePath: string | null;
   alt: string;
   resultConsent: boolean;

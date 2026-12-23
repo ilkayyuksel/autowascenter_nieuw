@@ -272,7 +272,10 @@ Er bestaat geen endpoint om klanten, aanvragen of auditregels te verwijderen.
 |---|---|---|---|
 | GET · POST | `/admin/promotions` | `promotions:manage` | `{name, discountPercent 1..100, startsOn, endsOn, active?, referencePriceCents, services: [slug]}`; `appliedToPrices: false` |
 | PATCH · DELETE | `/admin/promotions/:id` | `promotions:manage` | velden optioneel + `expectedVersion` |
-| GET · POST | `/admin/gallery` | `gallery:manage` | `{title, category, kind, imagePath, afterImagePath?, alt, resultConsent?, published?, sortOrder?}`; paden `/media/<naam>.<hash>.<webp\|avif\|jpg\|png>` |
+| GET · POST | `/admin/gallery` | `gallery:manage` | `{title, description?, category, kind, imageAssetId? \| imagePath?, afterImagePath?, alt, resultConsent?, published?, sortOrder?}`: precies één beeldbron (**F4.11**: `imageAssetId` van een actieve upload, of een vast pad `/media/<naam>.<hash>.<webp\|avif\|jpg\|png>`) |
+| PUT | `/admin/gallery/order` | `gallery:manage` | **F4.11.** `{items:[{id, expectedVersion}…]}`: alle items in de nieuwe volgorde, zie §12 |
+| POST | `/admin/media` | `gallery:manage` | **F4.11.** Multipart-upload, zie §12 |
+| GET | `/admin/media/:assetId/:variant` | `gallery:manage` | **F4.11.** Admin-preview, zie §12 |
 | PATCH · DELETE | `/admin/gallery/:id` | `gallery:manage` | velden optioneel + `expectedVersion` |
 
 ## 5. JSON-voorbeelden
@@ -902,3 +905,48 @@ andere EU-voorvoegsels alleen op vorm. Er is geen VIES-controle.
 | `VALIDATION_ERROR` | 400 | ongeldige of onbekende velden, ontbrekende bedrijfsnaam |
 | `EMAIL_NOT_VERIFIED` | 403 | onboarding zonder geverifieerd e-mailadres |
 | `VERSION_CONFLICT` | 409 | `PATCH /me` met verouderde `expectedVersion` |
+
+## 12. Galerij en media-upload (F4.11)
+
+Architectuur, limieten, opslag, retentie en back-up: `docs/MEDIA_STORAGE.md`.
+
+### 12.1 Admin (eigenaar, `gallery:manage`)
+
+| Methode | Endpoint | Request | Response |
+|---|---|---|---|
+| POST | `/admin/media` | `multipart/form-data` met precies één deel `file` (max. 15 MB). De bestandsnaam en het MIME-type van de client worden genegeerd | `201 {data: asset, duplicate: false}`, of `200 {data: asset, duplicate: true}` als dezelfde foto (SHA-256) al bestaat. `asset` = `{id, status, sourceFormat, sourceBytes, mimeType, width, height, createdAt, variants:[{variant,width,height,bytes}], previewPath}`, zonder opslagsleutel of pad |
+| GET | `/admin/media/:assetId/:variant` | `variant` = `thumb\|standard\|large` | WebP-bestand, ook niet-gepubliceerd of gearchiveerd; `Cache-Control: private, no-store` |
+| PUT | `/admin/gallery/order` | `{items:[{id, expectedVersion}…]}`, alle items precies één keer, in de nieuwe volgorde | `200` met de lijst. Een onvolledige of verouderde lijst geeft `409 VERSION_CONFLICT`. Posities worden 10, 20, 30… |
+| POST · PATCH | `/admin/gallery`, `/admin/gallery/:id` | `imageAssetId` koppelt een upload; een nieuwe `imageAssetId` in PATCH = **vervangen** | Het vorige asset wordt gearchiveerd als geen ander item het gebruikt |
+| DELETE | `/admin/gallery/:id` | `expectedVersion` | `{archivedMediaAssets:[id…]}`; de bestanden blijven tot de opruimtaak (standaard 30 dagen) |
+
+Uploadflow in de UI: eerst `POST /admin/media`, daarna `POST /admin/gallery` (nieuw) of
+`PATCH /admin/gallery/:id` (vervangen) met de teruggegeven `id`. Een asset dat binnen 24 uur
+niet gekoppeld is, wordt door de opruimtaak gearchiveerd. Elke upload schrijft één auditregel
+(`media_asset`, `media_asset_upload`: formaat, bytes, afmetingen, varianten, zonder
+bestandsnaam).
+
+### 12.2 Publiek
+
+| Methode | Endpoint | Response |
+|---|---|---|
+| GET | `/gallery` | `[{id, title, description, category, kind, alt, position, image:{src, thumb, width, height, srcset:[{src,width}]}, afterImage}]`: alleen gepubliceerde items, in volgorde; een item met een gearchiveerd asset valt weg. Voor een vast beeld is `image.src` het `/media/`-pad en zijn `width`/`height` `null`. `Cache-Control: public, max-age=60` + ETag |
+| GET | `/media/:assetId/:variant` | WebP als het asset actief is **en** door een gepubliceerd item gebruikt wordt, anders `404` (ook bij een ongeldige id of variant). Headers: `Content-Type: image/webp`, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Cache-Control: public, max-age=86400`, ETag (`304` bij `If-None-Match`), `Cross-Origin-Resource-Policy: cross-origin`. Rate limit `mediaFiles` (600/min) |
+
+URL's zijn relatief (`/api/v1/media/<uuid>/<variant>`). Een vervangen foto krijgt een nieuwe id
+en dus een nieuwe URL.
+
+### 12.3 Foutcodes (F4.11)
+
+| Code | HTTP | Wanneer |
+|---|---|---|
+| `MEDIA_MISSING` | 400 | geen multipart, geen deel `file`, extra velden of een tweede bestand |
+| `MEDIA_TOO_LARGE` | 413 | origineel groter dan 15 MB |
+| `MEDIA_UNSUPPORTED_TYPE` | 415 | signatuur geen JPEG/PNG/WebP, of de decoder ziet een ander formaat (SVG, HTML, JS, PDF, exe, GIF, …) |
+| `MEDIA_UNREADABLE` | 422 | beschadigd of afgebroken beeld |
+| `MEDIA_DIMENSIONS` | 422 | kleiner dan 200 px, groter dan 12 000 px per zijde of meer dan 50 megapixel |
+| `MEDIA_NOT_FOUND` | 422 | `imageAssetId` bestaat niet of is gearchiveerd |
+| `MEDIA_STORAGE_FAILED` | 503 | het volume kon niet schrijven; er wordt niets opgeslagen |
+| `MEDIA_UNAVAILABLE` | 503 | de API draait zonder `MEDIA_ROOT` |
+| `RATE_LIMITED` | 429 | meer dan 30 uploads per 10 minuten |
+

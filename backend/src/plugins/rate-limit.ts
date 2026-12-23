@@ -9,6 +9,10 @@ export interface RateLimits {
   postcodeLookup: { max: number; timeWindow: string };
   bookingRequests: { max: number; timeWindow: string };
   enquiries: { max: number; timeWindow: string };
+  /** F4.11: photo uploads (owner only). */
+  mediaUploads: { max: number; timeWindow: string };
+  /** F4.11: public image files; a gallery page loads many at once. */
+  mediaFiles: { max: number; timeWindow: string };
 }
 
 export const defaultRateLimits: RateLimits = {
@@ -17,6 +21,8 @@ export const defaultRateLimits: RateLimits = {
   postcodeLookup: { max: 60, timeWindow: "1 minute" },
   bookingRequests: { max: 5, timeWindow: "10 minutes" },
   enquiries: { max: 5, timeWindow: "10 minutes" },
+  mediaUploads: { max: 30, timeWindow: "10 minutes" },
+  mediaFiles: { max: 600, timeWindow: "1 minute" },
 };
 
 export const rateLimitPlugin = fp<{ limits: RateLimits }>(

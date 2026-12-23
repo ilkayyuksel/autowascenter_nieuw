@@ -5,7 +5,11 @@
  * least-privilege role on a temporary, migrated and seeded database. Nothing here talks to Clerk.
  */
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import pg from "pg";
+import { LocalMediaStorage, type MediaStorage } from "../src/media/storage.ts";
 import type { FastifyInstance } from "fastify";
 import { buildApp, type BuildAppOptions } from "../src/app.ts";
 import { createClerkVerifier } from "../src/auth/clerk-verifier.ts";
@@ -85,15 +89,28 @@ const generous = {
   postcodeLookup: { max: 100_000, timeWindow: "1 minute" },
   bookingRequests: { max: 100_000, timeWindow: "1 minute" },
   enquiries: { max: 100_000, timeWindow: "1 minute" },
+  mediaUploads: { max: 100_000, timeWindow: "1 minute" },
+  mediaFiles: { max: 100_000, timeWindow: "1 minute" },
 };
 
 // Response bodies are arbitrary JSON; every assertion checks concrete values.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Json = Record<string, any>;
 
-/** A temporary database, a least-privilege API role and an app with Clerk verification on. */
-export async function createAuthenticatedApi() {
+/**
+ * A temporary database, a least-privilege API role and an app with Clerk verification on. F4.11:
+ * also a temporary media folder (removed on close) unless another storage is given.
+ */
+export async function createAuthenticatedApi(options: { media?: MediaStorage | null } = {}) {
   const t = await createTestDatabase();
+  const mediaRoot = await mkdtemp(join(tmpdir(), "aw-media-"));
+  let media: MediaStorage | null;
+  if (options.media !== undefined) media = options.media;
+  else {
+    const local = new LocalMediaStorage(mediaRoot);
+    await local.init();
+    media = local;
+  }
   const role = `aw_test_admin_${randomBytes(4).toString("hex")}`;
   const password = randomBytes(18).toString("hex");
   const admin = new pg.Client({ connectionString: adminUrl() });
@@ -116,6 +133,7 @@ export async function createAuthenticatedApi() {
     database: appDb,
     logger: false,
     rateLimits: generous,
+    media,
     auth: {
       verifier: createClerkVerifier({ jwtKey, issuer: ISSUER, authorizedParties: [PARTY] }),
       identity,
@@ -144,8 +162,12 @@ export async function createAuthenticatedApi() {
     appDb,
     identity,
     call,
+    /** The API's database role (tests revoke a right to provoke a database error). */
+    role,
+    mediaRoot,
     async close() {
       await app.close();
+      await rm(mediaRoot, { recursive: true, force: true });
       await appDb.close();
       await t.pool.query(`DROP OWNED BY ${role}`);
       const cleanup = new pg.Client({ connectionString: adminUrl() });

@@ -126,6 +126,7 @@ describe("sitemap", () => {
       "/detailing",
       "/bedrijven",
       "/cadeaubon",
+      "/galerij",
       "/over-ons",
       "/contact",
     ];
@@ -150,6 +151,7 @@ describe("public components", () => {
     "showcase.tsx",
     "formulas.tsx",
     "detail-prices.tsx",
+    "gallery.tsx",
   ];
 
   it("contain no fake reviews, star ratings or before/after claims", () => {

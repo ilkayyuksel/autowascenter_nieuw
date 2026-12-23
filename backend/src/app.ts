@@ -8,6 +8,7 @@ import type { TokenVerifier } from "./auth/clerk-verifier.ts";
 import type { IdentityProvider } from "./auth/identity.ts";
 import { defaultAbuseConfig, type AbuseConfig, type ServerConfig } from "./config/env.ts";
 import type { createDatabase } from "./db/client.ts";
+import type { MediaStorage } from "./media/storage.ts";
 import { authPlugin } from "./plugins/auth.ts";
 import { databasePlugin } from "./plugins/database.ts";
 import { errorHandlerPlugin } from "./plugins/error-handler.ts";
@@ -35,6 +36,8 @@ export interface BuildAppOptions {
    * authentication is off (bearer tokens get 401) and account linking answers 503.
    */
   auth?: { verifier?: TokenVerifier | null; identity?: IdentityProvider | null };
+  /** F4.11: the media volume. Omitted or null: uploads answer 503, uploaded photos 404. */
+  media?: MediaStorage | null;
 }
 
 /** Fields that are never written to the log (security doc §5.6). */
@@ -88,10 +91,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(authPlugin, { verifier: options.auth?.verifier ?? null });
 
   await app.register(healthRoutes);
-  await app.register(publicRoutes(limits, { ...abuse, signingSecret }), { prefix: "/api/v1" });
+  const media = options.media ?? null;
+  await app.register(publicRoutes(limits, { ...abuse, signingSecret }, media), {
+    prefix: "/api/v1",
+  });
   // Each behind a guard on the whole prefix (routes/me.ts, routes/admin.ts).
   await app.register(meRoutes(options.auth?.identity ?? null), { prefix: "/api/v1/me" });
-  await app.register(adminRoutes(options.auth?.identity ?? null), { prefix: "/api/v1/admin" });
+  await app.register(adminRoutes(options.auth?.identity ?? null, limits, media), {
+    prefix: "/api/v1/admin",
+  });
 
   return app;
 }

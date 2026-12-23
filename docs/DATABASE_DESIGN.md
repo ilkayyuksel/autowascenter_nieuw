@@ -991,3 +991,44 @@ wizard. Gastaanvragen hebben geen profielsnapshot.
   facturatiegegevens bewaard worden, en of ze bij een verwijderverzoek gewist of geanonimiseerd
   worden. Dat wissen is een bewuste onderhoudsstap (trigger tijdelijk uit, met audit) en
   gebeurt niet via de API.
+
+## 16. Implementatie F4.11: media-assets en galerij
+
+Migratie `0009_f411_media` (gegenereerd, plus één trigger met de hand). Bestanden staan op het
+volume `autowascenter-new_media_data` en niet in de databank; zie `docs/MEDIA_STORAGE.md`.
+
+### 16.1 Tabellen
+
+| Tabel | Kolommen | Regels |
+|---|---|---|
+| `media_assets` | `id`, `storage_key` (uuid, uniek; mapnaam op het volume), `sha256` (van het origineel, uniek), `source_format` (jpeg/png/webp), `source_bytes`, `mime_type` (altijd `image/webp`), `width`, `height` (na oriëntatie), `status` (`media_asset_status`: active/archived), `archived_at`, `created_by` → `staff_members` (restrict), `created_at`, `updated_at` (trigger) | checks op hashformaat, formaat, MIME, grootte > 0, afmetingen > 0 en `(status = 'archived') = (archived_at IS NOT NULL)`; index `(status, archived_at)` voor de opruimtaak |
+| `media_asset_variants` | `asset_id` → `media_assets` (cascade), `variant` (`media_variant`: thumb/standard/large), `width`, `height`, `bytes` | PK `(asset_id, variant)`; alle maten > 0 |
+| `gallery_items` (gewijzigd) | nieuw: `image_asset_id` → `media_assets` (**restrict**), `description` (≤ 500 tekens); `image_path` is nu nullable | `gallery_items_one_image`: precies één van `image_path` en `image_asset_id`; indexen op `image_asset_id` en `(published, sort_order)` |
+
+De databank bewaart geen publieke URL en geen bestandssysteempad: de API leidt
+`/api/v1/media/<id>/<variant>` af uit de id, en het pad op het volume uit `storage_key`.
+`title`, `alt`, `category`, `kind`, `sort_order` (positie), `published` en de
+toestemmingsregel voor klantresultaten bestonden al (F2.2/F3.2).
+
+### 16.2 Levenscyclus
+
+- Upload: één transactie voegt het asset, drie varianten en één auditregel toe. Bij een fout
+  worden de al geschreven bestanden verwijderd.
+- Vervangen of verwijderen van een item zet een niet meer gebruikt asset op `archived` (in
+  dezelfde transactie). `ON DELETE RESTRICT` verhindert dat een gebruikt asset verdwijnt.
+- De opruimtaak (`media-cleanup --apply`) verwijdert gearchiveerde, ongebruikte assets na
+  `MEDIA_ARCHIVE_RETENTION_DAYS` (30) met een auditregel en daarna hun bestanden.
+- Audit: entiteit `media_asset` met `media_asset_upload`, `media_asset_restore` of
+  `media_cleanup`; geen bestandsnamen.
+
+### 16.3 Bestaande data en terugdraaien
+
+- Bestaande galerij-items houden hun `image_path` en voldoen aan de nieuwe check; geen rij wordt
+  gewijzigd.
+- Terugdraaien: geen automatische down-migratie. Herstel de back-up van vóór de migratie, of
+  (alleen zolang geen geüploade foto gebruikt wordt) verwijder de trigger, de twee checks, de
+  foreign key, de twee indexen en de kolommen `image_asset_id` en `description` van
+  `gallery_items`, beide mediatabellen en beide types, en zet `image_path` weer op
+  `NOT NULL`. Migraties raken het media-volume nooit.
+- **Back-up**: een databankback-up alleen is niet voldoende. `media_assets` verwijst naar bestanden
+  op het volume; back-up beide samen (`MEDIA_STORAGE.md` §8).

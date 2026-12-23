@@ -11,6 +11,7 @@
 #   e-mail worker      node src/scripts/email-worker.ts   compose service `email-worker` (F4.5)
 #   migrations         node src/scripts/migrate.ts    explicit step (compose service `migrate`)
 #   catalogue seed     node src/scripts/seed.ts       inserts only missing rows
+#   media cleanup      node src/scripts/media-cleanup.ts [--apply]   (F4.11, needs the media volume)
 
 FROM node:22.18.0-alpine
 WORKDIR /app
@@ -33,6 +34,9 @@ COPY backend/drizzle ./backend/drizzle
 COPY backend/src ./backend/src
 
 WORKDIR /app/backend
+# F4.11: mount point of the media volume. A new named volume takes this owner and mode, so only
+# the `node` user (the API) can read and write the photos; everything else stays root-owned.
+RUN mkdir -p /data/media && chown node:node /data/media && chmod 0750 /data/media
 # Non-root: the image's unprivileged `node` user (uid 1000). Files stay root-owned (read-only).
 USER node
 EXPOSE 3001

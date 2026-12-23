@@ -11,9 +11,18 @@ import {
   smallint,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { app, enquiryStatus, enquiryType, timestamps, version } from "./common.ts";
+import {
+  app,
+  enquiryStatus,
+  enquiryType,
+  mediaAssetStatus,
+  mediaVariant,
+  timestamps,
+  version,
+} from "./common.ts";
 import { customers, staffMembers } from "./people.ts";
 import { services } from "./catalog.ts";
 
@@ -90,7 +99,14 @@ export const galleryItems = app.table(
     category: text("category").notNull(),
     /** "atmosphere" = mood image, "result" = real customer result. */
     kind: text("kind").notNull(),
-    imagePath: text("image_path").notNull(),
+    /** A built-in image under /media/ (website build); null when `image_asset_id` is set. */
+    imagePath: text("image_path"),
+    /** F4.11: an uploaded image; exactly one of `image_path` and `image_asset_id` is set. */
+    imageAssetId: uuid("image_asset_id").references(() => mediaAssets.id, {
+      onDelete: "restrict",
+    }),
+    /** F4.11: optional public description. */
+    description: text("description"),
     afterImagePath: text("after_image_path"),
     alt: text("alt").notNull(),
     resultConsent: boolean("result_consent").notNull().default(false),
@@ -108,6 +124,68 @@ export const galleryItems = app.table(
       sql`${t.kind} = 'result' OR ${t.afterImagePath} IS NULL`,
     ),
     check("gallery_items_result_consent", sql`${t.kind} <> 'result' OR ${t.resultConsent}`),
+    check("gallery_items_one_image", sql`(${t.imagePath} IS NULL) <> (${t.imageAssetId} IS NULL)`),
+    check(
+      "gallery_items_description_length",
+      sql`${t.description} IS NULL OR char_length(${t.description}) <= 500`,
+    ),
+    index("gallery_items_image_asset_idx").on(t.imageAssetId),
+    index("gallery_items_published_order_idx").on(t.published, t.sortOrder),
+  ],
+);
+
+/**
+ * F4.11: an image uploaded through the admin API. The files live in the media volume under
+ * `<storage_key>/<variant>.webp`; the key is a server-generated UUID, never a client file name or
+ * path. Only the re-encoded WebP variants are stored, never the original upload.
+ */
+export const mediaAssets = app.table(
+  "media_assets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storageKey: uuid("storage_key").notNull().unique(),
+    /** SHA-256 of the uploaded bytes: the same file is stored once. */
+    sha256: text("sha256").notNull(),
+    /** What the upload really was, from its signature and the decoder. */
+    sourceFormat: text("source_format").notNull(),
+    sourceBytes: integer("source_bytes").notNull(),
+    /** MIME type of every stored variant. */
+    mimeType: text("mime_type").notNull().default("image/webp"),
+    /** Dimensions after applying the EXIF orientation, before resizing. */
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    status: mediaAssetStatus("status").notNull().default("active"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => staffMembers.id, { onDelete: "restrict" }),
+    ...timestamps(),
+  },
+  (t) => [
+    uniqueIndex("media_assets_sha256_unique").on(t.sha256),
+    index("media_assets_status_idx").on(t.status, t.archivedAt),
+    check("media_assets_sha256_format", sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    check("media_assets_source_format", sql`${t.sourceFormat} IN ('jpeg', 'png', 'webp')`),
+    check("media_assets_mime", sql`${t.mimeType} = 'image/webp'`),
+    check("media_assets_source_bytes", sql`${t.sourceBytes} > 0`),
+    check("media_assets_dimensions", sql`${t.width} > 0 AND ${t.height} > 0`),
+    check("media_assets_archived", sql`(${t.status} = 'archived') = (${t.archivedAt} IS NOT NULL)`),
+  ],
+);
+
+/** F4.11: the stored WebP files of one asset. */
+export const mediaAssetVariants = app.table(
+  "media_asset_variants",
+  {
+    assetId: uuid("asset_id")
+      .notNull()
+      .references(() => mediaAssets.id, { onDelete: "cascade" }),
+    variant: mediaVariant("variant").notNull(),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    bytes: integer("bytes").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.assetId, t.variant] }),
+    check("media_asset_variants_size", sql`${t.width} > 0 AND ${t.height} > 0 AND ${t.bytes} > 0`),
   ],
 );
 

@@ -29,6 +29,10 @@ import {
 import { calculateQuote } from "../services/quote.service.ts";
 import { submitBookingRequest } from "../services/booking-requests.service.ts";
 import { submitEnquiry, type EnquiryKind } from "../services/enquiries.service.ts";
+import { publicGallery, publicMediaFile } from "../services/media.service.ts";
+import { mediaParams } from "../schemas/admin.ts";
+import type { MediaStorage } from "../media/storage.ts";
+import { sendMediaFile } from "./media-file.ts";
 
 /** Cacheable public GET: short public cache plus a weak ETag (304 when unchanged). */
 function cached(request: FastifyRequest, reply: FastifyReply, data: unknown, maxAge = 60) {
@@ -99,7 +103,11 @@ function enforceFormTiming(
 }
 
 export const publicRoutes =
-  (limits: RateLimits, abuse: AbuseConfig & { signingSecret: string }): FastifyPluginAsync =>
+  (
+    limits: RateLimits,
+    abuse: AbuseConfig & { signingSecret: string },
+    media: MediaStorage | null = null,
+  ): FastifyPluginAsync =>
   async (app) => {
     app.addHook("onSend", async (request, reply, payload) => {
       if (request.method !== "GET" && !reply.hasHeader("cache-control"))
@@ -233,4 +241,26 @@ export const publicRoutes =
     enquiryRoute("/enquiries/contact", "contact");
     enquiryRoute("/enquiries/business-quote", "business_quote");
     enquiryRoute("/enquiries/gift-card", "gift_card");
+
+    // ---- Gallery (F4.11) --------------------------------------------------------------------
+    // Published items only. Short cache with ETag: a new or deactivated photo shows within a minute.
+    app.get("/gallery", async (request, reply) =>
+      cached(request, reply, await publicGallery(app.db), 60),
+    );
+    // One stored WebP of a photo that a published item shows; any other id gives 404. The id and
+    // variant are validated; the file path comes from the database, never from the request.
+    app.get(
+      "/media/:assetId/:variant",
+      { config: { rateLimit: limits.mediaFiles } },
+      async (request, reply) => {
+        const { assetId, variant } = parseInput(mediaParams, request.params);
+        const file = media ? await publicMediaFile(app.db, media, assetId, variant) : null;
+        if (!file) throw new ApiError(404, "NOT_FOUND", "Deze afbeelding bestaat niet.");
+        // Public photos may be shown by the website on another origin (local test: :3100 → :3101).
+        reply.header("cross-origin-resource-policy", "cross-origin");
+        // A photo never changes under its id (replacing creates a new asset); one day, so that a
+        // deactivated photo also leaves browser caches.
+        return sendMediaFile(request, reply, file, "public, max-age=86400");
+      },
+    );
   };

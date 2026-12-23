@@ -17,6 +17,7 @@ import { Route as CadeaubonRouteImport } from './routes/cadeaubon'
 import { Route as CarwashRouteImport } from './routes/carwash'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as ExclusieveDetailingRouteImport } from './routes/exclusieve-detailing'
+import { Route as GalerijRouteImport } from './routes/galerij'
 import { Route as OverOnsRouteImport } from './routes/over-ons'
 import { Route as DetailingIndexRouteImport } from './routes/detailing.index'
 import { Route as DetailingStadRouteImport } from './routes/detailing.$stad'
@@ -63,6 +64,11 @@ const ExclusieveDetailingRoute = ExclusieveDetailingRouteImport.update({
   path: '/exclusieve-detailing',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GalerijRoute = GalerijRouteImport.update({
+  id: '/galerij',
+  path: '/galerij',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OverOnsRoute = OverOnsRouteImport.update({
   id: '/over-ons',
   path: '/over-ons',
@@ -98,6 +104,7 @@ export interface FileRoutesByFullPath {
   '/carwash': typeof CarwashRoute
   '/contact': typeof ContactRoute
   '/exclusieve-detailing': typeof ExclusieveDetailingRoute
+  '/galerij': typeof GalerijRoute
   '/over-ons': typeof OverOnsRoute
   '/detailing/$stad': typeof DetailingStadRoute
   '/sign-in/$': typeof SignInSplatRoute
@@ -113,6 +120,7 @@ export interface FileRoutesByTo {
   '/carwash': typeof CarwashRoute
   '/contact': typeof ContactRoute
   '/exclusieve-detailing': typeof ExclusieveDetailingRoute
+  '/galerij': typeof GalerijRoute
   '/over-ons': typeof OverOnsRoute
   '/detailing/$stad': typeof DetailingStadRoute
   '/sign-in/$': typeof SignInSplatRoute
@@ -129,6 +137,7 @@ export interface FileRoutesById {
   '/carwash': typeof CarwashRoute
   '/contact': typeof ContactRoute
   '/exclusieve-detailing': typeof ExclusieveDetailingRoute
+  '/galerij': typeof GalerijRoute
   '/over-ons': typeof OverOnsRoute
   '/detailing/$stad': typeof DetailingStadRoute
   '/sign-in/$': typeof SignInSplatRoute
@@ -146,6 +155,7 @@ export interface FileRouteTypes {
     | '/carwash'
     | '/contact'
     | '/exclusieve-detailing'
+    | '/galerij'
     | '/over-ons'
     | '/detailing/$stad'
     | '/sign-in/$'
@@ -161,6 +171,7 @@ export interface FileRouteTypes {
     | '/carwash'
     | '/contact'
     | '/exclusieve-detailing'
+    | '/galerij'
     | '/over-ons'
     | '/detailing/$stad'
     | '/sign-in/$'
@@ -176,6 +187,7 @@ export interface FileRouteTypes {
     | '/carwash'
     | '/contact'
     | '/exclusieve-detailing'
+    | '/galerij'
     | '/over-ons'
     | '/detailing/$stad'
     | '/sign-in/$'
@@ -192,6 +204,7 @@ export interface RootRouteChildren {
   CarwashRoute: typeof CarwashRoute
   ContactRoute: typeof ContactRoute
   ExclusieveDetailingRoute: typeof ExclusieveDetailingRoute
+  GalerijRoute: typeof GalerijRoute
   OverOnsRoute: typeof OverOnsRoute
   DetailingStadRoute: typeof DetailingStadRoute
   SignInSplatRoute: typeof SignInSplatRoute
@@ -257,6 +270,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ExclusieveDetailingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/galerij': {
+      id: '/galerij'
+      path: '/galerij'
+      fullPath: '/galerij'
+      preLoaderRoute: typeof GalerijRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/over-ons': {
       id: '/over-ons'
       path: '/over-ons'
@@ -304,6 +324,7 @@ const rootRouteChildren: RootRouteChildren = {
   CarwashRoute: CarwashRoute,
   ContactRoute: ContactRoute,
   ExclusieveDetailingRoute: ExclusieveDetailingRoute,
+  GalerijRoute: GalerijRoute,
   OverOnsRoute: OverOnsRoute,
   DetailingStadRoute: DetailingStadRoute,
   SignInSplatRoute: SignInSplatRoute,

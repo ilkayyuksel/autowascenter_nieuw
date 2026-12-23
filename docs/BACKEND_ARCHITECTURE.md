@@ -749,3 +749,29 @@ Geen databankwijziging of migratie nodig.
 
 Schema en migraties: `DATABASE_DESIGN.md` §15. API: `API_SPECIFICATION.md` §11. Beveiliging:
 `AUTHENTICATION_AND_SECURITY.md` §19.
+
+## 21. Foto-upload en galerij (F4.11)
+
+| Laag | Bestand |
+|---|---|
+| Beeldcontrole en WebP-varianten | `backend/src/media/images.ts` (`detectFormat`, `processImage`, `mediaLimits`, `variantSizes`) |
+| Opslag op het volume | `backend/src/media/storage.ts` (`MediaStorage`, `LocalMediaStorage`) |
+| Opruimen | `backend/src/media/cleanup.ts`, script `src/scripts/media-cleanup.ts` (droog; `--apply`) |
+| Service | `backend/src/services/media.service.ts` (`storeUpload`, `publicGallery`, `publicMediaFile`, `adminGallery`); galerijbeheer in `admin-content.service.ts` (`reorderGallery`, archiveren bij vervangen/verwijderen) |
+| Routes | `routes/admin/media.ts` (`POST /admin/media`, preview), `routes/admin/business.ts` (`PUT /admin/gallery/order`), `routes/public.ts` (`GET /gallery`, `GET /media/:assetId/:variant`), `routes/media-file.ts` (headers) |
+| Admin-UI | `src/components/autowas/admin/gallery.tsx`, upload via `AdminApi.upload` (XHR met voortgang en annuleren) in `src/lib/admin-api.ts`, voorcontrole in `src/lib/gallery-upload.ts` |
+| Publieke website | `/galerij` (`src/routes/galerij.tsx`, `components/autowas/gallery.tsx`), server-functie `src/lib/gallery-data.ts` (30 s cache), schema `src/lib/public-gallery.ts` |
+
+- `createApp({ media })`: `server.ts` maakt `LocalMediaStorage(MEDIA_ROOT)`. Zonder `MEDIA_ROOT`
+  starten de API en de galerij met vaste beelden; uploads geven `503 MEDIA_UNAVAILABLE`.
+- Multipart wordt alleen in de scope van de mediaroute geregistreerd (één bestand, geen velden,
+  15 MB) en gestreamd naar een tijdelijk bestand op het volume. sharp decodeert één beeld
+  tegelijk (`sharp.concurrency(1)`, geen cache).
+- Rechten: de drie nieuwe adminroutes staan in `adminRoutePermissions` met `gallery:manage`
+  (alleen de eigenaar); `adminTabPermissions` was al gelijk. Rate limits: `mediaUploads` (30 per
+  10 min) en `mediaFiles` (600/min).
+- Docker: het volume `media_data` is alleen in de `api`-service op `/data/media` gemount;
+  `api.Dockerfile` maakt de map voor `node` (0750). De rootfs blijft read-only.
+
+Opslag, limieten, retentie en back-up: `MEDIA_STORAGE.md`. API: `API_SPECIFICATION.md` §12.
+Databank: `DATABASE_DESIGN.md` §16.

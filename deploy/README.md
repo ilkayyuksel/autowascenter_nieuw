@@ -15,8 +15,12 @@ Contabo VPS (`62.171.143.194`) als de huidige productie, maar is daar volledig v
 
 - De bestaande stack heet `autowascenter` (zie `C:\Users\ilkay\Documents\autowascenter\deploy\docker-compose.yml`).
   Alles hier krijgt het voorvoegsel `autowascenter-new`: containers `autowascenter-new-web-1`,
-  netwerk `autowascenter-new_internal`, image `autowascenter-new-web:local`, en later volumes zoals
-  `autowascenter-new_postgres_data`. Er wordt **geen** bestaand volume, netwerk of databank hergebruikt.
+  netwerk `autowascenter-new_internal`, image `autowascenter-new-web:local`, en de volumes
+  `autowascenter-new_postgres_data` en `autowascenter-new_media_data` (F4.11: geüploade galerijfoto's,
+  alleen in `api` op `/data/media`). Er wordt **geen** bestaand volume, netwerk of databank hergebruikt
+  (ook niet `autowascenter_uploads_data` van de oude stack).
+- Back-up: het media-volume hoort samen met de databank geback-upt te worden; een databankdump alleen
+  mist de foto's. Zie `docs/MEDIA_STORAGE.md` §8. Gebruik nooit `docker compose down -v`.
 - Er wordt **geen tweede Caddy** gestart. De bestaande Caddy blijft de enige container op 80/443.
 - `web`, `api` en `postgres` (en later `backup`) publiceren op de server **geen** hostpoort.
 - Hardening van elke container: `read_only`, `tmpfs: /tmp`, `cap_drop: ALL`, `no-new-privileges`, non-root.

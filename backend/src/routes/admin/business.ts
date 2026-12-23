@@ -12,6 +12,7 @@ import {
   enquiryListQuery,
   enquiryPatch,
   galleryCreate,
+  galleryOrder,
   galleryPatch,
   idParams,
   lookupQuery,
@@ -53,6 +54,7 @@ import {
   deleteGalleryItem,
   deletePromotion,
   listGallery,
+  reorderGallery,
   listPromotions,
   updateGalleryItem,
   updatePromotion,
@@ -240,7 +242,7 @@ export function businessRoutes(identity: IdentityProvider | null): FastifyPlugin
       return reply.status(204).send();
     });
 
-    // ---- Gallery (metadata only) ----
+    // ---- Gallery (F3.2 metadata; F4.11 uploaded photos via /media) ----
     app.get("/gallery", async (request) => ({
       data: await listGallery(app.db, request.principal),
     }));
@@ -251,6 +253,13 @@ export function businessRoutes(identity: IdentityProvider | null): FastifyPlugin
         requestId: request.id,
       });
       return reply.status(201).send({ data });
+    });
+    // F4.11: the whole order at once, in one transaction.
+    app.put("/gallery/order", async (request) => {
+      const body = parseInput(galleryOrder, request.body);
+      return {
+        data: await reorderGallery(app.db, request.principal, { ...body, requestId: request.id }),
+      };
     });
     app.patch("/gallery/:id", async (request) => {
       const { id } = parseInput(idParams, request.params);

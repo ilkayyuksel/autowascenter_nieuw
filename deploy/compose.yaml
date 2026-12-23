@@ -37,9 +37,13 @@ networks:
     driver: bridge
 
 # Compose prefixes volumes with the project name (autowascenter-new_postgres_data), so they can
-# never be the existing production volumes. Later phases add uploads_data and backup_data.
+# never be the existing production volumes. A later phase adds backup_data.
 volumes:
   postgres_data:
+  # F4.11: uploaded gallery photos (re-encoded WebP files only), separate from the database.
+  # Mounted read-write in the API container only; no other service and no host port sees it.
+  # Back it up together with the database (docs/MEDIA_STORAGE.md); never `down -v`.
+  media_data:
 
 services:
   web:
@@ -152,6 +156,11 @@ services:
       CLERK_ISSUER: ${AW_CLERK_ISSUER:-}
       CLERK_AUTHORIZED_PARTIES: ${AW_CLERK_AUTHORIZED_PARTIES:-}
       CLERK_SECRET_KEY: ${AW_CLERK_SECRET_KEY:-}
+      # F4.11: photo storage on the named volume below; the root filesystem stays read-only.
+      MEDIA_ROOT: /data/media
+      MEDIA_ARCHIVE_RETENTION_DAYS: ${AW_MEDIA_ARCHIVE_RETENTION_DAYS:-30}
+    volumes:
+      - media_data:/data/media
     depends_on:
       postgres:
         condition: service_healthy

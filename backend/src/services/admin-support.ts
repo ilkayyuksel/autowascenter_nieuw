@@ -55,7 +55,8 @@ export type AuditEntity =
   | "business_settings"
   | "enquiry"
   | "promotion"
-  | "gallery_item";
+  | "gallery_item"
+  | "media_asset";
 
 /**
  * One audit row. `before` and `after` hold only the changed business fields: never tokens,

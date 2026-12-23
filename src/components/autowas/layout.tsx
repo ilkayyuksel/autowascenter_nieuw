@@ -340,6 +340,7 @@ export function Footer() {
         </nav>
         <nav aria-label="Autowascenter">
           <h2 className="aw-footer__title">Autowascenter</h2>
+          <Link to="/galerij">Galerij</Link>
           <Link to="/over-ons">Over ons</Link>
           <Link to="/contact">Contact & route</Link>
           <Link to="/detailing/$stad" params={{ stad: "sint-niklaas" }}>

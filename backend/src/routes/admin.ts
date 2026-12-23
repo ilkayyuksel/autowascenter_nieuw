@@ -22,6 +22,9 @@ import { bookingRoutes } from "./admin/bookings.ts";
 import { businessRoutes } from "./admin/business.ts";
 import { catalogRoutes } from "./admin/catalog.ts";
 import { scheduleRoutes } from "./admin/schedule.ts";
+import { mediaRoutes } from "./admin/media.ts";
+import type { RateLimits } from "../plugins/rate-limit.ts";
+import type { MediaStorage } from "../media/storage.ts";
 
 /**
  * Endpoint → required permission: the API side of the rights matrix
@@ -104,6 +107,10 @@ export const adminRoutePermissions = {
   "POST /gallery": "gallery:manage",
   "PATCH /gallery/:id": "gallery:manage",
   "DELETE /gallery/:id": "gallery:manage",
+  // F4.11: photo upload, admin preview and the gallery order (owner)
+  "PUT /gallery/order": "gallery:manage",
+  "POST /media": "gallery:manage",
+  "GET /media/:assetId/:variant": "gallery:manage",
 } as const satisfies Record<string, Permission | null>;
 
 type RouteKey = keyof typeof adminRoutePermissions;
@@ -115,7 +122,11 @@ const routeKey = (method: string, url: string) =>
 
 const isRouteKey = (key: string): key is RouteKey => key in adminRoutePermissions;
 
-export function adminRoutes(identity: IdentityProvider | null): FastifyPluginAsync {
+export function adminRoutes(
+  identity: IdentityProvider | null,
+  limits: RateLimits,
+  media: MediaStorage | null,
+): FastifyPluginAsync {
   return async (app) => {
     // Start-up check: every admin route must declare its permission.
     app.addHook("onRoute", (route) => {
@@ -189,5 +200,6 @@ export function adminRoutes(identity: IdentityProvider | null): FastifyPluginAsy
     await app.register(scheduleRoutes);
     await app.register(catalogRoutes);
     await app.register(businessRoutes(identity));
+    await app.register(mediaRoutes(limits, media));
   };
 }

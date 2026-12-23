@@ -198,7 +198,7 @@ const sections: Section[] = [
     group: catalogue,
     icon: Images,
     title: "Galerij",
-    intro: "Metadata van bestaande beelden. Uploaden komt in een latere fase.",
+    intro: "Foto's uploaden, ordenen en publiceren voor de galerij op de website.",
     component: Gallery,
   },
   {

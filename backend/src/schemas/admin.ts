@@ -435,23 +435,51 @@ export const promotionPatch = withVersion(promotionFields);
 
 const galleryFields = {
   title: name(80),
+  /** F4.11: optional public description. */
+  description: text(500)
+    .nullable()
+    .transform((value) => (value ? value : null)),
   category: z.enum(["carwash", "detailing"]),
   /** "atmosphere" = mood image; "result" = real customer result, only with consent. */
   kind: z.enum(["atmosphere", "result"]),
-  imagePath: mediaPath,
+  /** A built-in image of the website build; or `imageAssetId` (F4.11 upload), never both. */
+  imagePath: mediaPath.nullable(),
+  imageAssetId: uuid.nullable(),
   afterImagePath: mediaPath.nullable(),
   alt: name(200),
   resultConsent: z.boolean(),
   published: z.boolean(),
   sortOrder,
 };
+const oneImage = {
+  message: "Kies een geüploade foto of een bestaand beeld onder /media/, niet beide.",
+  path: ["imageAssetId"],
+};
 export const galleryCreate = z
   .object({
     ...galleryFields,
+    description: galleryFields.description.default(null),
+    imagePath: galleryFields.imagePath.default(null),
+    imageAssetId: galleryFields.imageAssetId.default(null),
     afterImagePath: galleryFields.afterImagePath.default(null),
     resultConsent: z.boolean().default(false),
     published: z.boolean().default(false),
     sortOrder: sortOrder.default(0),
   })
-  .strict();
+  .strict()
+  .refine((item) => (item.imagePath === null) !== (item.imageAssetId === null), oneImage);
 export const galleryPatch = withVersion(galleryFields);
+/** F4.11: the complete new order; every gallery item exactly once, with the version last seen. */
+export const galleryOrder = z
+  .object({
+    items: z
+      .array(z.object({ id: uuid, expectedVersion }).strict())
+      .min(1)
+      .max(500)
+      .refine((list) => new Set(list.map((i) => i.id)).size === list.length, "Dubbele id."),
+  })
+  .strict();
+/** F4.11: GET /media/:assetId/:variant (public and admin). */
+export const mediaParams = z
+  .object({ assetId: uuid, variant: z.enum(["thumb", "standard", "large"]) })
+  .strict();

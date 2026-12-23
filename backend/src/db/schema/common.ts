@@ -43,3 +43,8 @@ export const timestamps = () => ({
 
 /** Optimistic locking for rows an admin edits. */
 export const version = () => integer("version").notNull().default(1);
+
+/** F4.11: an uploaded image is active (may be served) or archived (waiting for cleanup). */
+export const mediaAssetStatus = app.enum("media_asset_status", ["active", "archived"]);
+/** F4.11: the WebP sizes generated for every upload (backend/src/media/images.ts). */
+export const mediaVariant = app.enum("media_variant", ["thumb", "standard", "large"]);

@@ -114,6 +114,8 @@ describe("migrations", () => {
         "enquiries",
         "gallery_items",
         "idempotency_keys",
+        "media_asset_variants",
+        "media_assets",
         "opening_hours",
         "postcode_zone_rules",
         "promotion_services",
@@ -145,7 +147,7 @@ describe("migrations", () => {
     const { rows } = await t.pool.query(
       `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`,
     );
-    assert.equal(rows[0].n, 9);
+    assert.equal(rows[0].n, 10);
   });
 });
 

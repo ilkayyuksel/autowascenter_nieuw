@@ -81,6 +81,11 @@ const schema = z
     FORM_TIMING_ACTION: z.enum(["log", "reject"]).default("log"),
     /** Lifetime of a signed form start token. */
     FORM_TOKEN_MAX_AGE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+    // F4.11: folder of the media volume (uploaded gallery photos). Unset: uploads answer 503 and
+    // only built-in /media/ images are shown. In Docker: /data/media (named volume media_data).
+    MEDIA_ROOT: z.string().trim().min(1).optional(),
+    // F4.11: days an archived (replaced or deleted) photo is kept before the cleanup job removes it.
+    MEDIA_ARCHIVE_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
     /**
      * Clerk (F3.1). Without CLERK_JWT_KEY authentication is off: the public API works and every
      * bearer token gets 401. The PEM key is public; the secret key only serves the Backend API
@@ -305,6 +310,7 @@ export function describeEnv(env: Env) {
     requestSigningSecret: env.REQUEST_SIGNING_SECRET ? "present" : "missing",
     bookingRequestsPerDay: env.BOOKING_REQUESTS_PER_IP_PER_DAY,
     formTiming: `${env.FORM_TIMING_ACTION} < ${env.FORM_MIN_FILL_SECONDS}s`,
+    mediaRoot: env.MEDIA_ROOT ? "configured" : "missing (uploads off)",
     clerkAuth: env.CLERK_JWT_KEY ? "configured" : "disabled",
     clerkAuthorizedParties: env.CLERK_AUTHORIZED_PARTIES?.length ?? 0,
     clerkSecretKey: env.CLERK_SECRET_KEY
