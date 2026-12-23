@@ -1,0 +1,9 @@
+{
+  "$comment": "Copy to %USERPROFILE%\\.autowascenter\\backup-config.json (outside Git) and fill in the FULL fingerprint of the owner's PUBLIC backup key. Never put a private key or passphrase here. See docs/OPERATIONS_BACKUP_RESTORE.md.",
+  "encryption": "required",
+  "gpg": "C:\\Program Files\\Git\\usr\\bin\\gpg.exe",
+  "gpgPathStyle": "msys",
+  "gpgHome": null,
+  "recipient": "<40 hex characters of the public key fingerprint>",
+  "outRoot": "C:\\Users\\<user>\\autowascenter-backups"
+}

@@ -274,3 +274,38 @@ config` (basis, local, acceptance) geldig.
 
 NOT TESTED: back-up en herstel op de VPS of op Linux; herstel naar een volwaardige nieuwe
 Compose-omgeving (§7 van het operationele document); versleuteling (niet aanwezig).
+
+## 10. F5.2 — Versleutelde back-up en herstel (24 december 2026, acceptatiestack)
+
+Procedure: `docs/OPERATIONS_BACKUP_RESTORE.md`. Getest met een **wegwerp-testsleutel** (ed25519 +
+cv25519, aangemaakt in een tijdelijke GnuPG-map en daarna verwijderd). De echte eigenaarssleutel
+is **niet** aangemaakt of geconfigureerd.
+
+### 10.1 Geautomatiseerde tests (`backend/test/backup-encryption.test.ts`, echte GnuPG 2.4.7)
+
+PASS: versleutelen (alleen `.tar.gpg` + `.sha256`, geen klare-tekstmarkeringen, geen tussenmap
+over) · ontsleutelen met identieke inhoud en volledige bundelverificatie · verkeerde privésleutel
+(`WRONG_PRIVATE_KEY`) · ontbrekende privésleutel (`MISSING_PRIVATE_KEY`) · verkeerde passphrase
+(`WRONG_PASSPHRASE`) · beschadigd bestand (checksum én OpenPGP-integriteit, `CORRUPT_BACKUP`) ·
+checksumfout en ongeldig manifest ná ontsleutelen · ontbrekende publieke sleutel en ongeldige
+ontvangers, vóór enige Docker-actie · bestaand doelbestand (`DESTINATION_EXISTS`) · schrijffout
+tijdens versleutelen (geen bestanden achtergelaten) · opruimen van tijdelijke bestanden en geen
+klare tekst na een fout · strikte configuratie (geen passphrase-veld, geen terugval) · uitpakken
+weigert paden buiten de bundel. Samen met de F5.1-tests: 24/24.
+
+### 10.2 Praktijktest
+
+| Stap | Resultaat |
+|---|---|
+| `backup:key-check` | OK, 1 versleutelsleutel |
+| `backup --project autowascenter-acceptance` | OK: 192 702 bytes `.tar.gpg`; 30 tabellen / 310 rijen; 6 mediabestanden / 42 866 bytes; `api` gestopt en herstart; tussenmap verwijderd |
+| Klare-tekstcontrole | map bevat alleen `.tar.gpg` + `.sha256`; `PGDMP`, `manifest.json`, `ustar`, `assets/`, `SHA256SUMS` 0× in het bestand; AEAD-pakket (AES-256, OCB) |
+| `verify --encrypted` (zonder sleutel) | OK |
+| `verify --encrypted --decrypt`, verkeerde passphrase | geweigerd: `WRONG_PASSPHRASE` |
+| `verify --encrypted --decrypt` | 6/6 controles OK; ontsleutelde kopie verwijderd |
+| `restore-test --encrypted` | PostgreSQL 18.6, lege doelen, `pg_restore` OK, 30 tabellen gelijk; 6 bestanden met gelijke SHA-256/eigenaar/modus; 6 varianten / 2 assets; API: health 200, opslag leest 6 varianten byte-identiek, 3 niet-gepubliceerde URL's 404, na publiceren in de tijdelijke kopie 3 URL's 200 en byte-identiek, onbekende id 404 |
+| Opruimen | precies de 5 eigen `awrt-*`-resources verwijderd; 0 over. Testsleutel, passphrases, testuitvoer verwijderd; geen gpg-agent meer actief; acceptatiestack weer gestopt, volumes behouden |
+| Bestaande F5.1-back-ups | ongewijzigd (13 bestanden, SHA-256 voor/na identiek) |
+
+NOT TESTED: interactieve passphrase-invoer via pinentry-venster; de echte eigenaarssleutel;
+Linux/VPS; externe opslag; planning.

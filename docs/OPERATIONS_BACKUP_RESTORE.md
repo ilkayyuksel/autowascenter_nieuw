@@ -1,12 +1,18 @@
-# Back-up en herstel — PostgreSQL + media (F5.1)
+# Back-up en herstel — PostgreSQL + media, versleuteld (F5.1, F5.2)
 
-Status: **handmatig** back-up- en hersteltestsysteem, getest op de lokale acceptatiestack.
-Dit is **nog geen automatisch gepland back-upsysteem**: er is geen planning, geen externe opslag,
-geen monitoring en geen bewaartermijn. Bewaartermijn, RPO en RTO worden in een volgende
-operationele fase vastgelegd.
+Status: **handmatig**, **versleuteld** back-up- en hersteltestsysteem, getest op de lokale
+acceptatiestack met een **wegwerp-testsleutel**. Dit is **nog geen automatisch gepland
+back-upsysteem**: geen planning, geen externe opslag, geen monitoring, geen bewaartermijn.
+Bewaartermijn, RPO en RTO worden in een volgende operationele fase vastgelegd.
 
-Code: `backend/ops/backup/` (`backup.ts`, `verify.ts`, `restore.ts`, `common.ts`, `cli.ts`).
-Tests: `backend/test/backup.test.ts`. De code zit niet in het API-image (dat kopieert alleen
+> **De echte eigenaarssleutel bestaat nog niet.** Zolang de eigenaar het eigen sleutelpaar niet
+> heeft aangemaakt, geconfigureerd en zelf een back-up heeft ontsleuteld (§6), is er **geen
+> productieklare sleutelconfiguratie** en weigert `npm run backup` te starten
+> (`ENCRYPTION_NOT_CONFIGURED`).
+
+Code: `backend/ops/backup/` (`backup.ts`, `verify.ts`, `restore.ts` uit F5.1; `encrypt.ts`,
+`pack.ts`, `config.ts` uit F5.2; `common.ts`, `cli.ts`). Tests: `backend/test/backup.test.ts`,
+`backend/test/backup-encryption.test.ts`. De code zit niet in het API-image (dat kopieert alleen
 `backend/src`).
 
 ## 1. Architectuur
@@ -17,199 +23,314 @@ Tests: `backend/test/backup.test.ts`. De code zit niet in het API-image (dat kop
 | Databankvolume | `<project>_postgres_data` op `/var/lib/postgresql` | idem |
 | Media | volume `<project>_media_data`, alleen in `api` gemount op `/data/media` (`MEDIA_ROOT`); structuur `assets/<storage_key>/{thumb,standard,large}.webp` en `tmp/` | `deploy/compose.yaml`, `backend/src/media/storage.ts` |
 | Verwijzingen | `app.media_assets.storage_key` + `app.media_asset_variants (variant, bytes)` | `backend/src/db/schema/content.ts` |
-| Schrijvers | `api` (databank + media), `email-worker` (databank; in de acceptatiestack uitgeschakeld), eenmalige `migrate`/`media-cleanup`-runs. `web` schrijft niets (leest via de API) | `deploy/compose.yaml` |
+| Schrijvers | `api` (databank + media), `email-worker` (databank; in de acceptatiestack uitgeschakeld), eenmalige `migrate`/`media-cleanup`-runs. `web` schrijft niets | `deploy/compose.yaml` |
+| Versleuteling | GnuPG (OpenPGP), publieke sleutel van de eigenaar; op deze pc GnuPG 2.4.7 van Git for Windows (`C:\Program Files\Git\usr\bin\gpg.exe`) | F5.2 |
 
-Voor de acceptatiestack is `<project>` = `autowascenter-acceptance`, voor de lokale
-ontwikkelstack `autowascenter-new`. Het hulpmiddel zoekt containers en volumes **op de
-Compose-labels** van het opgegeven project; het veronderstelt geen namen.
+Containers en volumes worden gevonden **op de Compose-labels** van het opgegeven project
+(`autowascenter-acceptance`, `autowascenter-new`); er worden geen namen verondersteld.
+
+### 1.1 OpenPGP-architectuur (F5.2)
+
+- **Asymmetrisch.** Een back-up wordt versleuteld met de **publieke** sleutel van de eigenaar. Alleen
+  de bijbehorende **privésleutel** (beschermd met een sterke passphrase) kan hem ontsleutelen. De
+  machine die back-ups maakt, heeft de privésleutel **niet nodig** en hoort hem niet te hebben.
+- **De hele bundel.** Dump, media-archief, bestandslijst, manifest en checksums worden eerst
+  samen gecontroleerd (F5.1), dan in één tar verpakt en als geheel versleuteld. Ook bestandsnamen,
+  paden, aantallen en checksums zijn dus beschermd.
+- **Methode.** `gpg --encrypt --recipient <fingerprint>` met `--compress-algo none`. GnuPG kiest
+  het algoritme uit de sleutelvoorkeuren; met een standaardsleutel van GnuPG 2.4 (ed25519 +
+  cv25519) is dat **AES-256 met AEAD (OCB)**, met integriteitscontrole (een gewijzigd bestand wordt
+  bij ontsleutelen geweigerd). Een symmetrisch (wachtwoord-)pakket wordt bij controle geweigerd.
+- **Ontvanger vast.** De configuratie bevat de **volledige fingerprint** (40 tekens); een
+  e-mailadres, naam of korte id wordt geweigerd (`INVALID_RECIPIENT`). Daardoor is de
+  `--trust-model always` van gpg veilig: er kan niet stil naar een andere sleutel versleuteld worden.
+- **Wat waar staat:**
+
+| Wat | Waar | Nooit |
+|---|---|---|
+| Publieke sleutel | GnuPG-sleutelring op de back-upmachine (eventueel een eigen `gpgHome` met alleen die sleutel) | — |
+| Configuratie (fingerprint, gpg-pad, back-upmap) | `%USERPROFILE%\.autowascenter\backup-config.json`, buiten Git | geen privésleutel, geen passphrase (velden zoals `passphrase` worden geweigerd) |
+| Privésleutel | sleutelring van de eigenaar op een vertrouwde pc **en** een offline kopie (USB in een kluis) | niet in Git, code, Docker-image, applicatievolume, `.env`, logs, terminaluitvoer, chat of Claude Code |
+| Passphrase | alleen in het hoofd/de wachtwoordkluis van de eigenaar; gpg-agent vraagt ze via een venster (pinentry) | nergens opgeslagen; nooit via deze tool |
 
 ## 2. Wat een back-up bevat
 
-Elke back-up is één map `<project>-<UTC-tijd>` (bv. `autowascenter-acceptance-20261223T232254Z`):
+Resultaat van `npm run backup`: in `<outRoot>\<project>\`
 
 | Bestand | Inhoud |
 |---|---|
-| `db.dump` | `pg_dump -Fc` (custom format) van de volledige databank: alle schema's (`app`, `drizzle`, `public`), tabellen, gegevens, constraints, indexen, triggers, functies, sequences, eigenaars en rechten. Herstelbaar met `pg_restore` |
-| `media.tar` | tar van de **volledige** volumewortel (`assets/` en `tmp/`), met mapstructuur, eigenaar (uid/gid), rechten en tijdstempels |
-| `media-files.txt` | per bestand: SHA-256, uid, gid, modus, grootte, pad (alleen UUID's en variantnamen, geen persoonsgegevens) |
-| `manifest.json` | formaat, `complete: true`, start- en eindtijd (UTC), project, containers, images (Postgres en API), mediavolume en mountpad, gestopte services, Git-commit (+ of er niet-gecommitte wijzigingen waren), PostgreSQL-versie en majorversie, databank- en bootstrapgebruikersnaam, `pg_dump`-versie, **rijaantallen per tabel**, aantal mediabestanden en bytes, controle van de mediaverwijzingen, grootte en SHA-256 van elk databestand |
-| `SHA256SUMS` | SHA-256 van `manifest.json`, `db.dump`, `media.tar`, `media-files.txt` (formaat van `sha256sum`) |
+| `<project>-<UTC>.tar.gpg` | OpenPGP-versleutelde tar met de vijf bundelbestanden hieronder |
+| `<project>-<UTC>.tar.gpg.sha256` | SHA-256 van het versleutelde bestand (bevat geen gevoelige gegevens) |
 
-Niet in de back-up: wachtwoorden en rolhashes (geen `pg_dumpall --globals`). De rollen maakt het
-initscript bij een nieuwe databank opnieuw aan, met nieuwe wachtwoorden.
+Inhoud van de tar (de F5.1-bundel, ongewijzigd):
 
-## 3. Een handmatige back-up maken
+| Bestand | Inhoud |
+|---|---|
+| `db.dump` | `pg_dump -Fc` van de volledige databank: schema's, tabellen, gegevens, constraints, indexen, triggers, functies, sequences, eigenaars en rechten |
+| `media.tar` | het **volledige** mediavolume (`assets/` en `tmp/`) met mapstructuur, eigenaar, rechten en tijdstempels |
+| `media-files.txt` | per bestand: SHA-256, uid, gid, modus, grootte, pad |
+| `manifest.json` | UTC-tijden, project, containers, images, mediavolume en mountpad, gestopte services, Git-commit, PostgreSQL-(major)versie, databank, `pg_dump`-versie, **rijaantallen per tabel**, mediabestanden en bytes, controle van de mediaverwijzingen, grootte en SHA-256 per bestand |
+| `SHA256SUMS` | SHA-256 van de vier andere bestanden |
 
-Voorwaarden: Docker, Node ≥ 22.18 op de machine, de stack draait (minstens `postgres`).
+Niet in de back-up: wachtwoorden en rolhashes. De rollen maakt het initscript bij een nieuwe
+databank opnieuw aan, met nieuwe wachtwoorden.
+
+## 3. Een versleutelde back-up maken
+
+Voorwaarden: Docker, Node ≥ 22.18, GnuPG, de stack draait (minstens `postgres`), en een geldige
+configuratie met de publieke sleutel (§6).
 
 ```powershell
 cd F:\repo_autowascenter_nieuw\backend
-npm run backup -- --project autowascenter-acceptance            # standaardmap
-npm run backup -- --project autowascenter-acceptance --out D:\aw-backups
+npm run backup:key-check                                       # sleutel aanwezig en bruikbaar?
+npm run backup -- --project autowascenter-acceptance           # [--config <bestand>]
 ```
 
 Verloop:
 
-1. Zoekt de draaiende `postgres`-container en het `media_data`-volume van het project. Weigert als
-   een van beide ontbreekt, en weigert als er een andere draaiende service van het project is
-   (bv. een `migrate`-run): die eerst laten eindigen.
-2. Maakt `.<naam>.partial` aan; bestaat de map of de eindmap al, dan stopt het (er wordt nooit
-   iets overschreven).
-3. Stopt de schrijvers `api` en `email-worker` (`docker stop`, niet verwijderen). PostgreSQL blijft
-   draaien. De website blijft bereikbaar maar toont tijdens de back-up de melding dat de catalogus
-   niet beschikbaar is.
-4. Telt alle rijen, leest de mediaverwijzingen, maakt de dump, de bestandslijst en het archief
-   (volume **alleen-lezen** gemount, container zonder netwerk), en telt de rijen opnieuw: zijn ze
-   veranderd, dan wordt de back-up geweigerd (`INCONSISTENT`).
-5. Start **altijd** opnieuw wat het stopte, ook na een fout.
-6. Schrijft manifest en checksums, **verifieert** de bundel (§4) en geeft pas dan de map haar
-   eindnaam. Bij elke fout wordt de `.partial`-map verwijderd; er blijft dus nooit een halve
-   back-up achter.
+1. **Eerst de sleutel**: GnuPG start, de fingerprint staat in de sleutelring, de sleutel is niet
+   ingetrokken of verlopen en kan versleutelen. Anders stopt alles, vóór er iets gestopt of
+   geschreven is (`PUBLIC_KEY_MISSING`, `PUBLIC_KEY_UNUSABLE`, `INVALID_RECIPIENT`,
+   `ENCRYPTION_NOT_CONFIGURED`). Bestaat het doelbestand al: `DESTINATION_EXISTS`.
+2. F5.1-back-up in een privé tussenmap `<outRoot>\.staging-…` (alleen de huidige gebruiker):
+   containers zoeken, `api`/`email-worker` stoppen (PostgreSQL blijft draaien), rijen tellen, dump,
+   bestandslijst, archief, opnieuw tellen (`INCONSISTENT` als er iets veranderde), schrijvers
+   **altijd** herstarten, manifest en checksums, **volledige verificatie** (§4.1).
+3. Verpakken in één tar en versleutelen naar een `.partial`-bestand. Gecontroleerd: gpg eindigde
+   zonder fout, het resultaat is groter dan de klare tekst, het is een intact OpenPGP-bericht met
+   uitsluitend de geconfigureerde sleutel als ontvanger, integriteitsbeschermd, zonder klare tekst.
+4. Pas dan krijgt het bestand zijn eindnaam (via een hard link die faalt als de naam bestaat: nooit
+   overschrijven) en wordt `.sha256` geschreven.
+5. De tussenmap met de onversleutelde bundel wordt **altijd** verwijderd, ook na een fout. Er wordt
+   nooit een onversleutelde back-up bewaard; er bestaat geen optie of terugval daarvoor.
 
-Wachtwoorden: elk databankcommando loopt als `docker exec … sh -c` en leest `$POSTGRES_PASSWORD`
-**binnen** de container. Het hulpmiddel leest geen `.env`-bestand en geen wachtwoord verschijnt in
-een argument, een log of de bundel.
+Exitcode 0 = versleutelde, vooraf geverifieerde back-up; 1 = mislukt (`FAILED <CODE>: …`, zonder
+sleutel- of persoonsgegevens); 3 = back-up geldig maar een gestopte container kon niet herstart
+worden.
 
-Uitvoer: alleen technische samenvattingen (aantallen, bytes, checksums). Exitcode 0 = geverifieerde
-back-up; 1 = mislukt (`FAILED <CODE>: …`); 3 = back-up geldig maar een gestopte container kon niet
-herstart worden (meteen nakijken).
+## 4. Controleren
 
-## 4. Integriteitscontrole
+### 4.1 Zonder privésleutel (op elke machine met de publieke sleutel)
 
 ```powershell
-npm run backup:verify -- --bundle C:\Users\<gebruiker>\autowascenter-backups\autowascenter-acceptance\<map>
+npm run backup:verify -- --encrypted <bestand.tar.gpg>
 ```
 
-Controleert, en weigert bij de eerste fout:
+`.sha256` klopt, het bestand is een intact OpenPGP-bericht voor de geconfigureerde sleutel
+(geen wachtwoordpakket, geen klare tekst). De inhoud is hiermee **niet** gecontroleerd.
 
-1. alle vijf bestanden bestaan (`MISSING_FILE`);
-2. het manifest is volledig en `complete: true` (`INCOMPLETE_MANIFEST`);
-3. de SHA-256 van elk bestand klopt met `SHA256SUMS` én met het manifest, inclusief grootte
-   (`CHECKSUM_MISMATCH`);
-4. `db.dump` begint met `PGDMP` en `pg_restore --list` (zelfde Postgres-image, zonder netwerk) leest
-   het archief; het aantal `TABLE DATA`-items is gelijk aan het aantal tabellen in het manifest en
-   schema `app` is aanwezig (`INVALID_DUMP`);
-5. `media.tar` bevat precies de bestanden uit `media-files.txt`, en aantallen en bytes kloppen met
-   het manifest (`MEDIA_MISMATCH`);
-6. bij de back-up ontbrak geen enkel bestand waarnaar de databank verwijst, en geen grootte week af.
+### 4.2 Met ontsleuteling (alleen de eigenaar)
 
-Een back-up die hier niet slaagt, is geen back-up.
+```powershell
+npm run backup:verify -- --encrypted <bestand.tar.gpg> --decrypt
+```
+
+GnuPG vraagt de passphrase in een venster. Daarna de volledige F5.1-controle: alle vijf
+bestanden, manifest volledig, SHA-256 van elk bestand, `pg_restore --list` (aantal tabellen),
+`media.tar` = bestandslijst, geen ontbrekende mediabestanden. De ontsleutelde kopie staat alleen in
+een privé tijdelijke map en wordt daarna verwijderd.
+
+### 4.3 Onversleutelde F5.1-bundels
+
+`npm run backup:verify -- --bundle <map>` en `npm run backup:restore-test -- --bundle <map>`
+blijven werken voor de bestaande onversleutelde mappen (§9).
 
 ## 5. Geïsoleerde hersteltest
 
 ```powershell
-npm run backup:restore-test -- --bundle <bundelmap>                # met API-controle
-npm run backup:restore-test -- --bundle <bundelmap> --no-api       # alleen databank en media
+npm run backup:restore-test -- --encrypted <bestand.tar.gpg>               # met API-controle
+npm run backup:restore-test -- --encrypted <bestand.tar.gpg> --no-api
 ```
 
-Alles wat de test aanmaakt krijgt één gegenereerde id `awrt-<utc>-<random>` in de naam en het
-label `aw.restore-test=<id>`:
+1. Controle van het versleutelde bestand (§4.1).
+2. Sleutelcontrole: is er een privésleutel (`MISSING_PRIVATE_KEY`) en hoort die bij deze back-up
+   (`WRONG_PRIVATE_KEY`)?
+3. Ontsleutelen naar `<outRoot>\.decrypt-…` (alleen de huidige gebruiker). Geweigerd bij een
+   verkeerde passphrase (`WRONG_PASSPHRASE`), geannuleerde invoer (`PASSPHRASE_CANCELLED`) of een
+   beschadigd/gewijzigd bestand (`CORRUPT_BACKUP`, de integriteitscontrole van OpenPGP).
+4. Strikt uitpakken: alleen de vijf bundelbestanden, alleen gewone bestanden, geen paden of links
+   (`INVALID_ARCHIVE`).
+5. De F5.1-hersteltest (ongewijzigd), in uitsluitend eigen resources met id `awrt-<utc>-<random>`
+   en label `aw.restore-test`: `--internal` netwerk zonder hostpoort, nieuwe volumes, nieuwe
+   PostgreSQL van dezelfde majorversie met het initscript en willekeurige wachtwoorden.
+   - verificatie van de bundel (checksums, manifest, dump, media);
+   - lege doelen (`TARGET_NOT_EMPTY`), bestaande namen geweigerd (`TARGET_EXISTS`);
+   - `pg_restore --exit-on-error --single-transaction`;
+   - zelfde rijaantallen per tabel, schema's `app` en `drizzle`;
+   - media: SHA-256, eigenaar en modus per bestand gelijk; alle verwijzingen aanwezig;
+   - API tegen het herstel: `/health/ready` 200, opslagmodule leest alle varianten byte-identiek,
+     niet-gepubliceerde foto's 404, na publiceren **alleen in de tijdelijke kopie** alle media-URL's
+     200 en byte-identiek, onbekende id 404.
+6. Opruimen: alleen de eigen `awrt-*`-resources (na labelcontrole) en de ontsleutelde kopie.
 
-- netwerk `<id>-net` met `--internal` (geen verkeer naar buiten, geen hostpoort, geen Caddy);
-- nieuwe volumes `<id>-pgdata` en `<id>-media` (bestaande volumes zijn nooit een doel; bestaat een
-  van de namen al, dan stopt de test met `TARGET_EXISTS`);
-- container `<id>-postgres` met het Postgres-image uit het manifest en het initscript van het
-  project, met **nieuwe willekeurige wachtwoorden** in een tijdelijk bestand (0600) dat na de test
-  verwijderd wordt;
-- container `<id>-api` met het API-image uit het manifest (read-only, zonder capabilities).
+Rapport (alleen aantallen en controles): `<outRoot>\<project>\restore-reports\`, ook bij een fout.
+Een herstel naar de bestaande acceptatie- of productieomgeving gebeurt **nooit** automatisch.
 
-Stappen en controles:
+## 6. Sleutel instellen — door de eigenaar zelf
 
-1. de bundel slaagt voor §4;
-2. dezelfde PostgreSQL-majorversie; databank en mediavolume zijn leeg (`TARGET_NOT_EMPTY`);
-3. `pg_restore --exit-on-error --single-transaction` eindigt zonder fouten;
-4. schema's `app` en `drizzle` bestaan en **elke tabel heeft hetzelfde aantal rijen** als in het
-   manifest;
-5. `media.tar` wordt uitgepakt; per bestand zijn SHA-256, eigenaar, modus en grootte identiek aan
-   `media-files.txt`;
-6. elke verwijzing uit de herstelde databank wijst naar een aanwezig bestand van de juiste grootte,
-   en de verwijzingscontrole is identiek aan die van de back-up;
-7. de API start tegen de herstelde databank en het herstelde volume:
-   - `/health/ready` geeft 200;
-   - de **eigen opslagmodule van de API** (`LocalMediaStorage.readVariant`, dezelfde code die elke
-     mediarespons levert) leest elke variant, byte-identiek;
-   - zoals hersteld: gepubliceerde foto's geven 200, niet-gepubliceerde geven **404** (de
-     publicatieregel is mee hersteld);
-   - daarna, **alleen in de tijdelijke kopie**, worden de items van actieve foto's gepubliceerd en
-     moet elke media-URL 200 `image/webp` geven, byte-identiek aan het bestand; een onbekende id
-     geeft 404;
-8. opruimen: alleen de containers, het netwerk en de volumes van deze run, en alleen na controle
-   van het label. Nooit `prune`, nooit een bestaand volume.
+Claude Code maakt, vraagt of bewaart de echte sleutel of passphrase niet. De eigenaar voert dit
+zelf uit, bij voorkeur op een vertrouwde eigen pc, in **Git Bash** (die gebruikt dezelfde gpg):
 
-Het rapport (alleen aantallen en controles, geen persoonsgegevens) komt in
-`<backupmap>\<project>\restore-reports\`, ook als de test mislukt.
+```bash
+# 1. Sleutelpaar: ed25519 (ondertekenen) + cv25519 (versleutelen). gpg vraagt de passphrase in
+#    een venster: kies een lange, unieke zin en bewaar ze in een wachtwoordkluis.
+gpg --quick-generate-key "Autowascenter back-up <e-mailadres eigenaar>" default default never
 
-## 6. Locatie en beveiliging
+# 2. Fingerprint controleren (40 tekens; noteer ze)
+gpg --fingerprint "Autowascenter back-up"
 
-- Standaard: `%USERPROFILE%\autowascenter-backups\<project>\` (Linux: `~/autowascenter-backups/`),
-  buiten de repository en buiten elk Docker-volume. Een `--out` binnen de repository wordt
-  geweigerd (`DESTINATION_IN_REPOSITORY`).
-- Rechten: op Windows zet het hulpmiddel op de hoofdmap een ACL zonder overerving met **alleen de
-  huidige gebruiker** (volledig beheer); op Linux/macOS mode `0700` voor mappen en `0600` voor
-  bestanden.
-- `.gitignore` sluit `autowascenter-backups/`, `*.dump`, `*.partial/`, `media.tar`,
-  `media-files.txt` en `restore-reports/` uit.
-- **Encryptie: de lokale back-ups zijn NIET versleuteld.** `gpg` is op deze pc beschikbaar (Git
-  for Windows), maar er bestaat nog geen sleutelpaar van de eigenaar en geen afspraak over
-  sleutelbeheer; een wachtwoord of sleutel in de repository is uitgesloten. Daarom: **een back-up
-  mag deze pc niet verlaten** (geen cloud, geen USB-stick, geen e-mail) tot een volgende fase
-  versleuteling met de publieke sleutel van de eigenaar (`gpg --encrypt -r …`) en externe opslag
-  vastlegt.
-- Een back-up bevat klantgegevens (namen, e-mail, telefoon, adressen, aanvragen) en foto's.
-  Behandel hem als productiegegevens. Verwijder oude test-back-ups zelf; er is nog geen
-  bewaartermijn.
+# 3. Publieke sleutel exporteren (mag gedeeld worden met de back-upmachine)
+gpg --armor --export <FINGERPRINT> > autowascenter-backup-public.asc
 
-## 7. Herstellen naar een nieuwe omgeving (toekomstige procedure)
+# 5. Privésleutel en intrekkingscertificaat naar een OFFLINE medium (bv. USB-stick E:)
+gpg --armor --export-secret-keys <FINGERPRINT> > /e/autowascenter-backup-PRIVATE.asc
+cp ~/.gnupg/openpgp-revocs.d/<FINGERPRINT>.rev /e/
+```
 
-Nog niet uitgevoerd op een server. Bedoelde volgorde, altijd naar een **nieuwe, lege** omgeving:
+4. Configuratie op de back-upmachine, buiten Git, in
+   `%USERPROFILE%\.autowascenter\backup-config.json` (voorbeeld:
+   `backend/ops/backup/backup-config.example.json`):
 
-1. Verplichte veiligheidscontroles (§8).
-2. `npm run backup:verify -- --bundle <map>` en een geslaagde `restore-test` van dezelfde bundel.
-3. Nieuw Compose-project met nieuwe volumes en eigen `.env` (nieuwe wachtwoorden):
-   `docker compose -p <nieuw> --env-file <env> -f deploy/compose.yaml up -d postgres`; wachten
-   tot `healthy` (het initscript maakt de rollen).
-4. Databank: `docker exec -i <nieuw>-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error --single-transaction' < db.dump`.
-   **Geen** `migrate` vóór de restore (de dump bevat het schema en de migratietabel).
-5. Media: `docker run --rm -i --network none -v <nieuw>_media_data:/data/media postgres:18.6-alpine tar -xpf - -C /data/media < media.tar`.
-6. Rijaantallen vergelijken met `manifest.json`, daarna `api` en `web` starten en
-   `/health/ready` en de galerij controleren.
-7. Pas daarna verkeer omleiden. Nooit herstellen over een bestaande databank of een bestaand
-   volume.
+```json
+{
+  "encryption": "required",
+  "gpg": "C:\\Program Files\\Git\\usr\\bin\\gpg.exe",
+  "gpgPathStyle": "msys",
+  "gpgHome": null,
+  "recipient": "<40 tekens fingerprint>",
+  "outRoot": "C:\\Users\\<gebruiker>\\autowascenter-backups"
+}
+```
 
-## 8. Verplichte controles vóór elke herstelactie
+   - `gpgHome: null` = de standaard sleutelring (`~/.gnupg`). Wie de back-upmachine strikt zonder
+     privésleutel wil, importeert alleen de publieke sleutel in een aparte map
+     (`gpg --homedir /c/Users/<gebruiker>/.autowascenter/gnupg-public --import autowascenter-backup-public.asc`)
+     en zet die map in `gpgHome`. Ontsleutelen gebeurt dan met een tweede configuratie zonder
+     `gpgHome` (`--config <bestand>`) op de pc met de privésleutel.
+   - `gpgPathStyle: "msys"` is nodig voor de gpg van Git for Windows (die geen `C:\`-paden voor
+     zijn agent aanvaardt); voor een andere gpg `"native"`.
+   - `encryption` moet `"required"` zijn; elke andere waarde wordt geweigerd.
 
-- De bundel slaagt voor `verify` en de hersteltest van **dezelfde** bundel is geslaagd.
-- Het doel is aantoonbaar nieuw en leeg (nieuw projectnaam, nieuwe volumes); nooit
-  `autowascenter` (oude productie) of een draaiend project.
-- Geen `docker compose down -v`, geen `docker volume rm` van bestaande volumes, geen `prune`.
+6. Testen:
+
+```powershell
+npm run backup:key-check
+npm run backup -- --project autowascenter-acceptance
+npm run backup:verify -- --encrypted <bestand.tar.gpg> --decrypt         # passphrase in venster
+npm run backup:restore-test -- --encrypted <bestand.tar.gpg>
+```
+
+Pas wanneer de eigenaar dit met de eigen sleutel met succes heeft uitgevoerd, is de sleutelconfiguratie
+klaar voor gebruik.
+
+**Alleen voor tests:** `--passphrase-file <bestand>` laat gpg de passphrase uit een bestand lezen
+(loopback). Dat is uitsluitend bedoeld voor geautomatiseerde tests met een **wegwerpsleutel**;
+gebruik het nooit met de echte sleutel. Een passphrasebestand in de repository wordt geweigerd.
+
+## 7. Verlies of diefstal van de privésleutel
+
+- **Verlies:** zonder privésleutel (of zonder passphrase) is een versleutelde back-up **niet meer
+  te herstellen**. Niemand, ook Claude Code niet, kan dat omzeilen. Daarom: offline kopie van de
+  privésleutel op een apart medium op een andere plek, passphrase in een wachtwoordkluis, en de
+  offline kopie jaarlijks testen met `verify --decrypt`.
+- Bij verlies: meteen een **nieuw** sleutelpaar maken (§6), de configuratie op de nieuwe
+  fingerprint zetten en meteen een nieuwe back-up maken. Oudere back-ups zijn dan verloren.
+- **Diefstal of vermoeden van misbruik:** het intrekkingscertificaat importeren
+  (`gpg --import <FINGERPRINT>.rev`), een nieuw sleutelpaar maken, de configuratie aanpassen, een
+  nieuwe back-up maken, en beslissen wat met oude back-ups gebeurt (wie het bestand én de sleutel
+  heeft, kan ze lezen).
+
+## 8. Waarom nooit onversleuteld extern
+
+Een back-up bevat alle klantgegevens (namen, e-mail, telefoon, adressen, aanvragen) en foto's.
+Een onversleutelde kopie op een cloudopslag, USB-stick of in een e-mail is bij verlies of inbraak
+een datalek. Alleen het versleutelde `.tar.gpg` (met `.sha256`) mag later naar externe opslag, en
+alleen nadat de eigenaar de eigen sleutel heeft ingesteld en getest. Externe opslag zelf is nog
+niet ingericht.
+
+## 9. Bestaande onversleutelde back-ups (F5.1)
+
+In `C:\Users\ilkay\autowascenter-backups\autowascenter-acceptance\` staan twee **onversleutelde**
+test-back-ups uit F5.1 (`autowascenter-acceptance-20261223T232254Z` en `…T232809Z`, plus
+`restore-reports`). Ze bevatten gegevens van de acceptatieomgeving en zijn bewust **niet**
+gemigreerd, hernoemd, gewijzigd of verwijderd.
+
+- Ze mogen **alleen op deze beveiligde pc** blijven (map met rechten voor de huidige gebruiker).
+- Ze mogen **niet** naar externe opslag, USB of cloud gekopieerd worden.
+- De eigenaar kan ze op eigen beslissing verwijderen; Claude Code doet dat niet.
+- `verify --bundle` en `restore-test --bundle` werken er nog op.
+
+## 10. Herstellen naar een nieuwe omgeving (toekomstige procedure)
+
+Nog niet uitgevoerd op een server. Altijd naar een **nieuwe, lege** omgeving:
+
+1. Verplichte controles (§11).
+2. `verify --encrypted … --decrypt` en een geslaagde `restore-test` van **dezelfde** back-up.
+3. Ontsleutelen door de eigenaar naar een privémap
+   (`gpg --output bundle.tar --decrypt <bestand.tar.gpg>`, dan `tar -xf bundle.tar` in een lege map),
+   en `verify --bundle <map>`.
+4. Nieuw Compose-project met nieuwe volumes en eigen `.env`, alleen `postgres` starten tot
+   `healthy` (het initscript maakt de rollen).
+5. Databank: `docker exec -i <nieuw>-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error --single-transaction' < db.dump`
+   (geen `migrate` vooraf).
+6. Media: `docker run --rm -i --network none -v <nieuw>_media_data:/data/media postgres:18.6-alpine tar -xpf - -C /data/media < media.tar`.
+7. Rijaantallen vergelijken met `manifest.json`, `api` en `web` starten, `/health/ready` en galerij
+   controleren; daarna de ontsleutelde kopie verwijderen. Pas dan verkeer omleiden.
+
+## 11. Verplichte controles vóór elke herstelactie
+
+- Het bestand slaagt voor `verify --encrypted --decrypt` en de hersteltest van **dezelfde** back-up
+  is geslaagd.
+- Het doel is aantoonbaar nieuw en leeg; nooit `autowascenter` (oude productie) of een draaiend
+  project. Geen `docker compose down -v`, geen `docker volume rm` van bestaande volumes, geen
+  `prune`.
 - Dezelfde PostgreSQL-majorversie als in het manifest.
 - Toestemming van de eigenaar voor elke herstelactie buiten een tijdelijke testomgeving.
+- De ontsleutelde kopie wordt na afloop verwijderd.
 
-## 9. Fouten herkennen
+## 12. Locatie en beveiliging
+
+- Standaard `%USERPROFILE%\autowascenter-backups\<project>\` (`outRoot` in de configuratie),
+  buiten de repository en buiten elk Docker-volume; een map binnen de repository wordt geweigerd.
+- Op Windows zet het hulpmiddel op `outRoot` een ACL zonder overerving met alleen de huidige
+  gebruiker; op Linux/macOS `0700`/`0600`. Tussen- en ontsleutelmappen staan onder `outRoot`.
+- `.gitignore` sluit back-ups, dumps, archieven, `*.gpg`, `*.asc`, `*.key`, `*.pgp` en
+  `backup-config.json` uit.
+- Verwijderen van de onversleutelde tussenbestanden gebeurt met een gewone verwijderactie. Op een
+  SSD is dat geen gegarandeerde fysieke wissing; volledige schijfversleuteling (BitLocker) op de
+  back-upmachine wordt aangeraden.
+
+## 13. Fouten herkennen
 
 | Code | Betekenis |
 |---|---|
-| `MISSING_DATABASE_CONTAINER` / `MISSING_MEDIA_VOLUME` | project niet gestart, verkeerde projectnaam of volume ontbreekt |
-| `UNEXPECTED_WRITER` | een andere service van het project draait (bv. `migrate`) |
-| `FORBIDDEN_PROJECT` / `DESTINATION_IN_REPOSITORY` | beveiliging: oude productieprojectnaam of map in de repository |
+| `ENCRYPTION_NOT_CONFIGURED`, `CONFIG_INVALID` | geen of ongeldige configuratie (§6) |
+| `GPG_UNAVAILABLE` | gpg niet gevonden of start niet |
+| `INVALID_RECIPIENT` | geen volledige fingerprint, of niet die van de hoofdsleutel |
+| `PUBLIC_KEY_MISSING`, `PUBLIC_KEY_UNUSABLE` | publieke sleutel niet in de sleutelring, ingetrokken, verlopen of zonder versleutelsleutel |
+| `MISSING_DATABASE_CONTAINER`, `MISSING_MEDIA_VOLUME`, `UNEXPECTED_WRITER` | project niet klaar voor een back-up |
+| `FORBIDDEN_PROJECT`, `DESTINATION_IN_REPOSITORY` | beveiliging: oude productieproject of map in de repository |
 | `DESTINATION_EXISTS` | er bestaat al een back-up met die naam; niets overschreven |
-| `STOP_FAILED`, `DUMP_FAILED`, `MEDIA_ARCHIVE_FAILED` | stap mislukt; partial verwijderd, schrijvers herstart |
-| `INCONSISTENT` | gegevens veranderden tijdens de back-up; opnieuw proberen |
-| `MISSING_FILE`, `INCOMPLETE_MANIFEST`, `CHECKSUM_MISMATCH`, `INVALID_DUMP`, `MEDIA_MISMATCH` | bundel onvolledig of beschadigd: niet gebruiken |
+| `STOP_FAILED`, `DUMP_FAILED`, `MEDIA_ARCHIVE_FAILED`, `INCONSISTENT` | back-upstap mislukt; tussenmap verwijderd, schrijvers herstart |
+| `PACK_FAILED`, `ENCRYPTION_FAILED` | verpakken of versleutelen mislukt; geen klare tekst, geen half bestand achtergelaten |
+| `MISSING_FILE`, `CORRUPT_BACKUP`, `WRONG_RECIPIENT` | versleuteld bestand ontbreekt, is beschadigd/gewijzigd of voor een andere sleutel |
+| `MISSING_PRIVATE_KEY`, `WRONG_PRIVATE_KEY`, `WRONG_PASSPHRASE`, `PASSPHRASE_CANCELLED` | ontsleutelen niet mogelijk |
+| `INVALID_ARCHIVE` | de ontsleutelde inhoud is geen geldige bundel |
+| `INCOMPLETE_MANIFEST`, `CHECKSUM_MISMATCH`, `INVALID_DUMP`, `MEDIA_MISMATCH` | bundel onvolledig of beschadigd: niet gebruiken |
 | `TARGET_EXISTS`, `TARGET_NOT_EMPTY`, `VERSION_MISMATCH` | hersteltest weigert een bestaand, niet-leeg of verkeerd doel |
-| `RESTORE_FAILED`, `RESTORE_MISMATCH`, `API_CHECK_FAILED` | herstel of controle mislukt; zie het rapport in `restore-reports` |
+| `RESTORE_FAILED`, `RESTORE_MISMATCH`, `API_CHECK_FAILED` | herstel of controle mislukt; zie het rapport |
 
-## 10. Beperkingen
+## 14. Beperkingen
 
 - Handmatig: geen planning, geen externe kopie, geen monitoring of melding bij mislukking.
-- Niet versleuteld (§6).
-- Korte onderbreking: `api` (en `email-worker`) zijn tijdens de back-up gestopt (enkele seconden
-  bij de huidige gegevens).
-- Alleen getest op de lokale acceptatiestack (Windows, Docker Desktop). Niet op de VPS uitgevoerd.
-- Het mediavolume en de databank worden **samen** geback-upt; een databankdump alleen is
-  onvoldoende (`docs/MEDIA_STORAGE.md` §8).
+- De echte eigenaarssleutel is nog niet ingesteld (§6); alleen met wegwerp-testsleutels getest.
+- De interactieve passphrase-invoer (pinentry-venster) is niet geautomatiseerd getest; de tests
+  gebruiken loopback met een wegwerp-passphrase.
+- Korte onderbreking: `api` (en `email-worker`) zijn tijdens de back-up enkele seconden gestopt.
+- Tijdens de back-up staat de onversleutelde bundel kort in een privé tussenmap op schijf.
+- Alleen getest op de lokale acceptatiestack (Windows, Docker Desktop), niet op de VPS of Linux.
 - Bewaartermijn, RPO en RTO zijn nog niet bepaald.
 
-## 11. Uitgevoerde test (F5.1, 24 december 2026, acceptatiestack)
+## 15. Uitgevoerde tests
 
-Zie `docs/ACCEPTANCE_TEST_REPORT.md` §9 voor de resultaten.
+Zie `docs/ACCEPTANCE_TEST_REPORT.md` §9 (F5.1) en §10 (F5.2).

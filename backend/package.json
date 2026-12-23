@@ -22,6 +22,7 @@
     "backup": "node ops/backup/cli.ts backup",
     "backup:verify": "node ops/backup/cli.ts verify",
     "backup:restore-test": "node ops/backup/cli.ts restore-test",
+    "backup:key-check": "node ops/backup/cli.ts key-check",
     "media:cleanup": "node --env-file-if-exists=.env src/scripts/media-cleanup.ts"
   },
   "dependencies": {

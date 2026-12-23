@@ -46,3 +46,10 @@ autowascenter-backups/
 media.tar
 media-files.txt
 restore-reports/
+# F5.2: encrypted backups, OpenPGP key exports and the local backup configuration stay out of Git.
+*.gpg
+*.gpg.sha256
+*.asc
+*.pgp
+*.key
+backup-config.json
