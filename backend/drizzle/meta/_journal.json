@@ -71,6 +71,13 @@
       "when": 1798032743637,
       "tag": "0009_f411_media",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798071471611,
+      "tag": "0010_f416_availability",
+      "breakpoints": true
     }
   ]
 }

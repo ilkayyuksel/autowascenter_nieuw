@@ -309,3 +309,57 @@ weigert paden buiten de bundel. Samen met de F5.1-tests: 24/24.
 
 NOT TESTED: interactieve passphrase-invoer via pinentry-venster; de echte eigenaarssleutel;
 Linux/VPS; externe opslag; planning.
+
+## 11. F4.16 — Echte beschikbaarheid en tijdslotreservatie (24 december 2026, acceptatiestack)
+
+**Omgeving.**
+- Stack: `autowascenter-acceptance`. De images voor web en API zijn opnieuw gebouwd uit de
+  F4.16-werkkopie.
+- `migrate` paste `0010` toe; de databank telt nu 11 migraties.
+- Browser: Chrome headless via Playwright, desktop 1400 px en mobiel 390 px.
+- Aanmelden: Clerk-testsessies (Development-instance) voor de eigenaar en voor
+  `aw-acc-particulier`.
+- Er is geen e-mail verstuurd: de outbox bevat alleen `pending` rijen en de e-mailworker draait
+  niet.
+
+**Beginsituatie (echte configuratie, niets verzonnen).**
+- Werkuren detailing: ma–vr 08:00–17:00, za–zo gesloten.
+- Behandelingsduur:
+  - `interior` 180 min standaard en 200 min voor SUV in het detailcenter;
+  - `seats` 60 min;
+  - `exterior` heeft geen duur.
+- Startinterval: niet ingesteld.
+
+| Scenario | Resultaat | Waarneming |
+|---|---|---|
+| Interval niet ingesteld | **PASS** | De wizard toont bij stap 3 "de planning is nog niet ingesteld" en geen enkel uur. De API geeft `slot_interval_not_configured` en `dates: []` |
+| Eigenaar stelt interval in | **PASS** | Admin → Bedrijfsgegevens, veld "Startinterval afspraken (minuten)". De waarde 7 geeft meteen de foutmelding; 30 geeft `PATCH /admin/settings` 200, een auditrij `business_settings`, en het veld toont 30 na herladen |
+| Behandeling zonder duur (`exterior`) | **PASS** | "Voor deze behandeling is de behandelingsduur nog niet ingesteld…" en geen uren |
+| Datums en starturen | **PASS** | SUV, interieur, detailcenter: duur 200 min. Vandaag na 16:00 valt af. Per werkdag 12 starturen (08:00 … 13:30, elk "tot" eindtijd ≤ 17:00). Op 12 en 13 januari staan bevestigde afspraken (09:00–13:20), daarom is er alleen 13:30. Het weekend wordt niet getoond |
+| Reserveren als klant | **PASS** | De profielvulling werkt nog (voornaam vooraf ingevuld). `201`, referentie `AW-2026-00007`, tekst "gekozen tijdstip voor je gereserveerd … nog niet definitief bevestigd". In de DB: `requested`, 25/12 08:00–11:20 (Brussel), 200 min |
+| Verouderd slot (twee browsers) | **PASS** | Een gast had hetzelfde uur open. Bij de volgende stap werd het uur opnieuw opgehaald en geschrapt: "Je eerder gekozen startuur is niet meer beschikbaar". Daarna staat 08:00 niet meer in de lijst; de volgende start is 11:30 |
+| Slot intussen bezet → 409 | **PASS** | De gast staat op het overzicht. Een andere aanvraag neemt hetzelfde uur via de echte API (`201`). Versturen van de gast geeft `409 SLOT_UNAVAILABLE`, de melding "Dit tijdstip is net niet meer beschikbaar…", een nieuwe `GET /availability` en terug naar stap 3. Naam en e-mail blijven behouden. De volle dag (28/12) wordt niet meer aangeboden. De gast werd niet opgeslagen |
+| Rate limit | **PASS** (nevenbevinding) | De zesde `POST /booking-requests` binnen 10 minuten vanaf hetzelfde IP gaf `429`. Daarna is alleen de acceptatie-API herstart (de teller zit in het geheugen) |
+| Admin-agenda | **PASS** | Dagweergave 25/12: "08:00–11:20 Aangevraagd · Gereserveerd · nog niet bevestigd · AW-2026-00007 · SUV / crossover · Detailcenter · duur 3 u 20 min · Diep clean interieur", plus de tweede reservatie 11:30–14:50 |
+| Klantenportaal en annuleren | **PASS** | `/account` toont "vr 25 december 2026 om 08:00 – 11:20" als gereserveerd en niet bevestigd. Annuleren geeft `POST /me/…/cancel` 200. Daarna biedt de wizard 25/12 08:00 opnieuw aan |
+| Layout | **PASS** na fix | Datum- en uurknoppen in een raster (desktop 6 kolommen, mobiel 2), zonder horizontale overflow |
+
+**Gevonden en opgelost tijdens deze test:**
+- het meervoud "startuuren" is nu "starturen" (met een testassertie);
+- de datum- en uurknoppen hadden geen CSS; er zijn stijlen toegevoegd in `src/styles.css`.
+
+**Niet in de browser getest** (wel gedekt door PostgreSQL-tests in
+`backend/test/availability.test.ts`):
+- weigeren door een medewerker geeft het tijdstip vrij;
+- bevestigen op het gereserveerde tijdstip;
+- de blokkade-conflictmelding;
+- de gelijktijdigheid van 6 parallelle verzoeken.
+
+**Nevenbevinding (al bestaand, niet gewijzigd).** Na Opslaan in Bedrijfsgegevens verdwijnt de
+succesmelding, omdat het formulier hertekend wordt met de nieuwe versie. De waarde is wel
+opgeslagen.
+
+**Testgegevens.** In de acceptatie-DB blijven deze fictieve aanvragen staan, met
+`+clerk_test@example.com`-adressen:
+- `AW-2026-00007`, geannuleerd;
+- `AW-2026-00008`, `00009` en `00010`, open reservaties van een gast of "Andere Acceptatietest".

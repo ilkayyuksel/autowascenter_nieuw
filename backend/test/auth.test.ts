@@ -47,6 +47,8 @@ import {
 } from "../src/services/staff.service.ts";
 import { changeStatus } from "../src/services/booking-lifecycle.service.ts";
 import { adminUrl, createTestDatabase, tomorrow, withDatabase } from "./helpers.ts";
+import { configurePlanning, localStart, localToday } from "./planning.ts";
+import { addCalendarDays } from "../../packages/domain/src/index.ts";
 
 // Response bodies are arbitrary JSON; every assertion checks concrete values.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -154,6 +156,8 @@ const generous = {
 
 before(async () => {
   t = await createTestDatabase();
+  // F4.16 test fixture: bookings carry a chosen start time, which needs configured planning.
+  await configurePlanning(t.pool);
   role = `aw_test_auth_${randomBytes(4).toString("hex")}`;
   const password = randomBytes(18).toString("hex");
   const admin = new pg.Client({ connectionString: adminUrl() });
@@ -231,12 +235,8 @@ function bookingBody(email: string): Json {
     coveredGarage: null,
     vehicle: { category: "suv", makeModel: "Voorbeeldmerk X3" },
     services: ["interior", "exterior", "seats"],
-    // A different date per request keeps the 10-minute duplicate detection out of the way.
-    preference: {
-      date: tomorrow(new Date(Date.now() + sequence * 86_400_000)),
-      alternativeDate: null,
-      period: "morning",
-    },
+    // A different day per request keeps duplicate detection and slot conflicts out of the way.
+    slot: { startAt: localStart(addCalendarDays(localToday(), 1 + sequence), "09:00") },
     customer: { firstName: "Gast", lastName: `Nummer${sequence}`, email, phone: "0470 00 00 00" },
     notes: `Aanvraag ${sequence}`,
     expectedTotalCents: 39700,

@@ -28,6 +28,8 @@ import { registerShutdown } from "../src/server.ts";
 import { describeEnv, readEnv, serverConfig } from "../src/config/env.ts";
 import { adminUrl, createTestDatabase, tomorrow, withDatabase } from "./helpers.ts";
 import { issueFormToken } from "../src/http/abuse.ts";
+import { configurePlanning, localStart, localToday, slotSequence } from "./planning.ts";
+import { addCalendarDays } from "../../packages/domain/src/index.ts";
 
 let t: Awaited<ReturnType<typeof createTestDatabase>>;
 let appDb: ReturnType<typeof createDatabase>;
@@ -99,7 +101,12 @@ const count = async (
 ) => (await t.pool.query(`SELECT count(*)::int AS n FROM app.${table}`)).rows[0].n as number;
 
 let sequence = 0;
-/** A valid on-site request; each call uses another e-mail so duplicate detection does not interfere. */
+/** F4.16: every request gets a free start time of its own (one per day, see test/planning.ts). */
+const nextSlot = slotSequence(2);
+/**
+ * A valid on-site request with a chosen start time; each call uses another e-mail and another slot,
+ * so duplicate detection and slot conflicts do not interfere.
+ */
 function bookingBody(overrides: Json = {}): Json {
   sequence += 1;
   return {
@@ -108,7 +115,7 @@ function bookingBody(overrides: Json = {}): Json {
     coveredGarage: null,
     vehicle: { category: "suv", makeModel: "Voorbeeldmerk X3" },
     services: ["interior", "exterior", "seats"],
-    preference: { date: tomorrow(), alternativeDate: null, period: "morning" },
+    slot: { startAt: nextSlot() },
     customer: {
       firstName: "Alex",
       lastName: "Voorbeeld",
@@ -121,8 +128,18 @@ function bookingBody(overrides: Json = {}): Json {
   };
 }
 const key = () => ({ "idempotency-key": randomUUID() });
-const book = (body: Json, headers: Record<string, string> = key()) =>
-  call("POST", "/api/v1/booking-requests", body, headers);
+/**
+ * Test fixture: work hours, a slot interval and 30 minutes per service, configured before the
+ * first booking (the catalogue tests above run on the unconfigured seed, like a new installation).
+ */
+let planned = false;
+async function book(body: Json, headers: Record<string, string> = key()) {
+  if (!planned) {
+    await configurePlanning(t.pool);
+    planned = true;
+  }
+  return call("POST", "/api/v1/booking-requests", body, headers);
+}
 const quote = (body: Json) => call("POST", "/api/v1/quotes", body);
 
 describe("server", () => {
@@ -777,20 +794,30 @@ describe("price calculation", () => {
 });
 
 describe("booking requests", () => {
-  test("a guest request is stored with a snapshot and is not an appointment", async () => {
+  test("a guest request is stored with its reserved start time and is not an appointment", async () => {
     const before = await count("booking_requests");
-    const { status, json, headers } = await book(bookingBody());
+    const body = bookingBody();
+    const { status, json, headers } = await book(body);
     assert.equal(status, 201);
     assert.equal(headers["cache-control"], "no-store");
     const data = json["data"];
     assert.match(data.reference, /^AW-\d{4}-\d{5}$/);
     assert.equal(data.status, "requested");
     assert.equal(data.statusLabel, "Ontvangen");
+    // F4.16: the chosen time is reserved, but this is still no confirmed appointment.
     assert.equal(data.scheduled, null);
+    const start = new Date(body["slot"].startAt);
+    assert.deepEqual(data.reservedSlot, {
+      startAt: start.toISOString(),
+      endAt: new Date(start.getTime() + 90 * 60_000).toISOString(),
+      durationMinutes: 90,
+    });
     assert.equal(data.pricing.totalCents, 39700);
     assert.equal(data.pricing.travelZone, "Antwerpen, Gent, Aalst en Mechelen");
     assert.equal(data.items.length, 3);
-    assert.doesNotMatch(data.message, /bevestigd|geboekt|gereserveerd/i);
+    assert.match(data.message, /gereserveerd/);
+    assert.match(data.message, /nog geen definitief bevestigde afspraak/);
+    assert.doesNotMatch(data.message, /is bevestigd|geboekt/i);
     assert.equal(await count("booking_requests"), before + 1);
 
     const [row] = await t.db
@@ -799,12 +826,10 @@ describe("booking requests", () => {
       .where(eq(bookingRequests.reference, data.reference));
     assert.equal(row?.customerId, null);
     assert.equal(row?.status, "requested");
-    assert.equal(
-      row?.totalDurationMinutes,
-      null,
-      "missing durations are stored as NULL, never a default",
-    );
-    assert.equal(row?.scheduledStartAt, null);
+    assert.equal(row?.totalDurationMinutes, 90, "the configured durations, summed");
+    assert.equal(row?.scheduledStartAt?.toISOString(), start.toISOString());
+    assert.equal(row?.scheduledEndAt?.getTime(), start.getTime() + 90 * 60_000);
+    assert.equal(row?.preferredPeriod, "no_preference", "no period is guessed from the time");
     const items = await t.pool.query(
       `SELECT service_slug, amount_cents, duration_minutes FROM app.booking_request_items WHERE booking_request_id = $1 ORDER BY sort_order`,
       [row!.id],
@@ -812,9 +837,9 @@ describe("booking requests", () => {
     assert.deepEqual(
       items.rows.map((r) => [r.service_slug, r.amount_cents, r.duration_minutes]),
       [
-        ["interior", 19900, null],
-        ["exterior", 8900, null],
-        ["seats", 7900, null],
+        ["interior", 19900, 30],
+        ["exterior", 8900, 30],
+        ["seats", 7900, 30],
       ],
     );
     const events = await t.pool.query(
@@ -927,13 +952,26 @@ describe("booking requests", () => {
     await expectError(bookingBody({ address: { postcode: "91000" } }), 400, "INVALID_POSTCODE");
     await expectError(bookingBody({ address: undefined }), 400, "INVALID_POSTCODE");
     await expectError(bookingBody({ vehicle: { category: "tank" } }), 400, "VALIDATION_ERROR");
+    // F4.16: a start time in the past, off the interval grid, outside the work hours or beyond
+    // the horizon is never accepted; the old preference fields no longer exist on this route.
+    for (const startAt of [
+      "2020-01-01T09:00:00Z",
+      localStart(addCalendarDays(localToday(), 300), "09:07"),
+      localStart(addCalendarDays(localToday(), 301), "06:00"),
+      localStart(addCalendarDays(localToday(), 302), "20:00"),
+      localStart(addCalendarDays(localToday(), 900), "09:00"),
+    ]) {
+      const refused = await expectError(
+        bookingBody({ slot: { startAt } }),
+        409,
+        "SLOT_UNAVAILABLE",
+      );
+      assert.deepEqual(Object.keys(refused).sort(), ["code", "message", "requestId"].sort());
+    }
+    await expectError(bookingBody({ slot: { startAt: "morgen" } }), 400, "VALIDATION_ERROR");
+    await expectError(bookingBody({ slot: undefined }), 400, "VALIDATION_ERROR");
     await expectError(
-      bookingBody({ preference: { date: "2020-01-01", period: "morning" } }),
-      422,
-      "DATE_OUT_OF_RANGE",
-    );
-    await expectError(
-      bookingBody({ preference: { date: tomorrow(), period: "evening" } }),
+      bookingBody({ slot: undefined, preference: { date: tomorrow(), period: "morning" } }),
       400,
       "VALIDATION_ERROR",
     );
@@ -946,11 +984,18 @@ describe("booking requests", () => {
     assert.ok(contact.fields["customer.firstName"]);
     assert.ok(contact.fields["customer.phone"]);
 
-    const date = tomorrow(new Date(Date.now() + 3 * 86400000));
+    const date = addCalendarDays(localToday(), 303);
     const weekday = ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
-    await t.db.insert(detailingWorkHours).values({ weekday, closed: true });
-    await expectError(bookingBody({ preference: { date, period: "morning" } }), 422, "DATE_CLOSED");
-    await t.db.delete(detailingWorkHours);
+    await t.db
+      .update(detailingWorkHours)
+      .set({ closed: true, opensAt: null, closesAt: null })
+      .where(eq(detailingWorkHours.weekday, weekday));
+    await expectError(
+      bookingBody({ slot: { startAt: localStart(date, "09:00") } }),
+      409,
+      "SLOT_UNAVAILABLE",
+    );
+    await configurePlanning(t.pool);
   });
 
   test("idempotency: same key replays, a different payload conflicts, parallel submissions store once", async () => {
@@ -1051,7 +1096,8 @@ describe("booking requests", () => {
     assert.deepEqual(afterCounts, before);
   });
 
-  test("configured durations are snapshotted, but a request still never gets a time slot", async () => {
+  test("configured durations are snapshotted and decide the reserved end; a missing one blocks planning", async () => {
+    await t.db.delete(serviceDurations);
     const interior = await t.pool.query(`SELECT id FROM app.services WHERE slug = 'interior'`);
     await t.db
       .insert(serviceDurations)
@@ -1074,22 +1120,37 @@ describe("booking requests", () => {
     ).json["data"];
     assert.deepEqual(full.duration, { totalMinutes: 180, configured: true, missingServices: [] });
 
-    const { json } = await book(
+    // A selection with a missing duration cannot be planned online: nothing is stored.
+    const before = await count("booking_requests");
+    const missing = await book(
       bookingBody({ services: ["interior", "exterior"], expectedTotalCents: 31800 }),
     );
+    assert.equal(missing.status, 422);
+    assert.equal(missing.json["error"].code, "PLANNING_UNAVAILABLE");
+    assert.equal(missing.json["error"].status, "duration_not_configured");
+    assert.equal(await count("booking_requests"), before);
+
+    const exterior = await t.pool.query(`SELECT id FROM app.services WHERE slug = 'exterior'`);
+    await t.db
+      .insert(serviceDurations)
+      .values({ serviceId: exterior.rows[0].id, durationMinutes: 45 });
+    const body = bookingBody({ services: ["interior", "exterior"], expectedTotalCents: 31800 });
+    const { json } = await book(body);
     const row = await t.pool.query(
-      `SELECT r.status, r.total_duration_minutes, r.scheduled_start_at, array_agg(i.duration_minutes ORDER BY i.sort_order) AS durations
+      `SELECT r.status, r.total_duration_minutes, r.scheduled_start_at, r.scheduled_end_at, array_agg(i.duration_minutes ORDER BY i.sort_order) AS durations
        FROM app.booking_requests r JOIN app.booking_request_items i ON i.booking_request_id = r.id
        WHERE r.reference = $1 GROUP BY r.id`,
       [json["data"].reference],
     );
+    const start = new Date(body["slot"].startAt);
     assert.deepEqual(row.rows[0], {
       status: "requested",
-      total_duration_minutes: null,
-      scheduled_start_at: null,
-      durations: [180, null],
+      total_duration_minutes: 225,
+      scheduled_start_at: start,
+      scheduled_end_at: new Date(start.getTime() + 225 * 60_000),
+      durations: [180, 45],
     });
-    await t.db.delete(serviceDurations);
+    await configurePlanning(t.pool);
   });
 });
 

@@ -390,6 +390,28 @@ describe("mijn afspraken", () => {
     expect(screen.queryByTestId("account-slot")).toBeNull();
   });
 
+  it("F4.16: a chosen start time is shown as reserved, never as a confirmed appointment", async () => {
+    const reserved = {
+      status: "under_review",
+      preferredPeriod: "no_preference",
+      alternativeDate: null,
+      scheduledStartAt: "2099-05-11T07:00:00.000Z",
+      scheduledEndAt: "2099-05-11T09:00:00.000Z",
+    };
+    handler = ({ method, path }) => {
+      if (path === "") return json(200, { data: profile });
+      if (method === "GET" && path === "/booking-requests/AW-2027-00002")
+        return json(200, { data: detail({ reference: "AW-2027-00002", ...reserved }) });
+      return undefined;
+    };
+    await renderAccount("/account?tab=afspraken&ref=AW-2027-00002");
+    const card = await screen.findByTestId("account-detail");
+    expect(screen.getByTestId("account-reserved-slot")).toHaveTextContent(/09:00/);
+    expect(card).toHaveTextContent(/gereserveerd, nog niet bevestigd/);
+    expect(card).not.toHaveTextContent("Je voorkeur (nog geen afspraak)");
+    expect(screen.queryByTestId("account-slot")).toBeNull();
+  });
+
   it("shows a neutral not-found for a reference that is not the customer's own", async () => {
     await renderAccount("/account?tab=afspraken&ref=AW-2027-99999");
     expect(await screen.findByTestId("account-not-found")).toHaveTextContent(

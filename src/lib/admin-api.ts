@@ -600,8 +600,11 @@ export interface ScheduleView {
     scheduledStartAt: string;
     scheduledEndAt: string;
     totalDurationMinutes: number | null;
+    /** F4.16: names of the selected treatments (snapshot). */
+    services?: string[];
     version: number;
-    kind: "appointment" | "cancelled_appointment";
+    /** "reservation": an active request holding the start time the customer chose (F4.16). */
+    kind: "appointment" | "reservation" | "cancelled_appointment";
     blocksCapacity: boolean;
   }[];
   requests: {
@@ -749,6 +752,8 @@ export interface ZoneLookup {
 export interface BusinessSettings {
   onSiteMinimumCents: number;
   maxPreferenceDaysAhead: number;
+  /** F4.16: minutes between bookable start times; null = not configured (no online slots). */
+  slotIntervalMinutes: number | null;
   phone: string;
   whatsapp: string;
   email: string;

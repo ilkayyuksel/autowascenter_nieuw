@@ -20,6 +20,11 @@ export const businessSettings = app.table(
     id: smallint("id").primaryKey().default(1),
     onSiteMinimumCents: integer("on_site_minimum_cents").notNull(),
     maxPreferenceDaysAhead: integer("max_preference_days_ahead").notNull(),
+    /**
+     * F4.16: minutes between the bookable start times of an appointment, counted from the opening
+     * time of the detailing work day. NULL = not configured yet: no slots are offered (no default).
+     */
+    slotIntervalMinutes: integer("slot_interval_minutes"),
     timezone: text("timezone").notNull().default("Europe/Brussels"),
     phone: text("phone").notNull(),
     whatsapp: text("whatsapp").notNull(),
@@ -36,6 +41,10 @@ export const businessSettings = app.table(
     check("business_settings_single_row", sql`${t.id} = 1`),
     check("business_settings_minimum_nonnegative", sql`${t.onSiteMinimumCents} >= 0`),
     check("business_settings_preference_days", sql`${t.maxPreferenceDaysAhead} BETWEEN 1 AND 730`),
+    check(
+      "business_settings_slot_interval",
+      sql`${t.slotIntervalMinutes} IS NULL OR (${t.slotIntervalMinutes} BETWEEN 5 AND 240 AND ${t.slotIntervalMinutes} % 5 = 0)`,
+    ),
   ],
 );
 

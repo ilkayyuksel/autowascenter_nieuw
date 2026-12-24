@@ -50,6 +50,9 @@ export interface BookingEmailData {
   preferredDate: string;
   alternativeDate: string | null;
   preferredPeriod: "morning" | "afternoon" | "no_preference";
+  /** F4.16: the start time reserved at submission (null for a request without a slot). */
+  reservedStartAt?: Date | null;
+  reservedEndAt?: Date | null;
 }
 
 const htmlEscapes: Record<string, string> = {
@@ -95,6 +98,24 @@ const timestampFormat = new Intl.DateTimeFormat("nl-BE", {
   timeZone: "Europe/Brussels",
 });
 const sentAt = (moment: Date) => timestampFormat.format(moment);
+
+const timeFormat = new Intl.DateTimeFormat("nl-BE", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Europe/Brussels",
+});
+const slotDateFormat = new Intl.DateTimeFormat("nl-BE", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Europe/Brussels",
+});
+/** "dinsdag 3 maart 2026, 09:00–11:00" in the business time zone. */
+const slotText = (start: Date, end: Date) =>
+  `${slotDateFormat.format(start)}, ${timeFormat.format(start)}–${timeFormat.format(end)}`;
+
+const hasSlot = (b: BookingEmailData) => Boolean(b.reservedStartAt && b.reservedEndAt);
 
 const periods = {
   morning: "Voormiddag",
@@ -399,9 +420,18 @@ function bookingRows(b: BookingEmailData): Row[] {
         : null,
     ],
     ["Prijsindicatie (incl. btw)", totalText(b)],
-    ["Voorkeursdatum", longDate(b.preferredDate)],
-    ["Alternatieve datum", b.alternativeDate ? longDate(b.alternativeDate) : null],
-    ["Voorkeursperiode", periods[b.preferredPeriod]],
+    ...((hasSlot(b)
+      ? [
+          [
+            "Gekozen tijdstip (gereserveerd, nog niet bevestigd)",
+            slotText(b.reservedStartAt!, b.reservedEndAt!),
+          ],
+        ]
+      : [
+          ["Voorkeursdatum", longDate(b.preferredDate)],
+          ["Alternatieve datum", b.alternativeDate ? longDate(b.alternativeDate) : null],
+          ["Voorkeursperiode", periods[b.preferredPeriod]],
+        ]) as Row[]),
   ];
 }
 
@@ -423,7 +453,9 @@ export function renderBooking(
       title: "Nieuwe boekingsaanvraag",
       notice: notConfirmed,
       intro: [
-        "Datum en periode zijn voorkeuren van de klant; er is niets gereserveerd. Neem contact op om prijs, datum en uur vast te leggen. Antwoord rechtstreeks op deze e-mail om de klant te bereiken.",
+        hasSlot(b)
+          ? "De klant koos een beschikbaar startuur; dat tijdstip is voor deze aanvraag gereserveerd in de agenda, maar nog niet bevestigd. Bevestig prijs en tijdstip met de klant, of annuleer de aanvraag om het tijdstip vrij te geven. Antwoord rechtstreeks op deze e-mail om de klant te bereiken."
+          : "Datum en periode zijn voorkeuren van de klant; er is niets gereserveerd. Neem contact op om prijs, datum en uur vast te leggen. Antwoord rechtstreeks op deze e-mail om de klant te bereiken.",
       ],
       rows: [
         ...bookingRows(b),
@@ -441,7 +473,9 @@ export function renderBooking(
     notice: notConfirmed,
     intro: [
       `Beste ${b.firstName},`,
-      "Wij hebben je boekingsaanvraag ontvangen. Je afspraak is nog niet definitief bevestigd. We nemen contact met je op om de prijs, de datum en het uur samen vast te leggen.",
+      hasSlot(b)
+        ? "Wij hebben je boekingsaanvraag ontvangen en het gekozen tijdstip voor je gereserveerd. Je afspraak is nog niet definitief bevestigd: we nemen contact met je op om de prijs en het tijdstip samen te bevestigen."
+        : "Wij hebben je boekingsaanvraag ontvangen. Je afspraak is nog niet definitief bevestigd. We nemen contact met je op om de prijs, de datum en het uur samen vast te leggen.",
     ],
     rows: [...bookingRows(b), ["Ontvangen", sentAt(b.createdAt)]],
     block: b.notes ? { label: "Je opmerkingen", text: b.notes } : null,

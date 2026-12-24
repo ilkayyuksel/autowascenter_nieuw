@@ -16,6 +16,7 @@ import {
   staffMembers,
 } from "../src/db/schema/index.ts";
 import { createAuthenticatedApi, dayAhead, token, userId, type Json } from "./clerk-fixtures.ts";
+import { configurePlanning, localStart } from "./planning.ts";
 
 let api: Awaited<ReturnType<typeof createAuthenticatedApi>>;
 const ME = "/api/v1/me";
@@ -74,8 +75,8 @@ async function book(name: string | null, extra: Json = {}) {
       coveredGarage: null,
       vehicle: { category: "compact" },
       services: ["interior"],
-      // A new date each time: an identical request within minutes is refused as a duplicate.
-      preference: { date: dayAhead(14 + bookings), alternativeDate: null, period: "morning" },
+      // A new day each time: no duplicate, no slot conflict.
+      slot: { startAt: localStart(dayAhead(14 + bookings), "09:00") },
       customer: {
         firstName: "Lien",
         lastName: "Peeters",
@@ -97,6 +98,8 @@ async function book(name: string | null, extra: Json = {}) {
 
 before(async () => {
   api = await createAuthenticatedApi();
+  // F4.16 test fixture: bookings carry a chosen start time, which needs configured planning.
+  await configurePlanning(api.t.pool);
   for (const name of ["lien", "bedrijf", "half", "dubbel", "wissel", "rest", "boeker", "zaak"])
     api.identity.add(name, `${name}@example.be`);
   api.identity.add("onbevestigd", "onbevestigd@example.be", { primaryEmailVerified: false });
@@ -521,14 +524,12 @@ describe("roles", () => {
   });
 
   test("F4.14: GET /me/access names the staff role without side effects and grants nothing", async () => {
-    await api.t.db
-      .insert(staffMembers)
-      .values({
-        clerkUserId: userId("oudstaff"),
-        displayName: "Oud",
-        role: "owner",
-        active: false,
-      });
+    await api.t.db.insert(staffMembers).values({
+      clerkUserId: userId("oudstaff"),
+      displayName: "Oud",
+      role: "owner",
+      active: false,
+    });
     // Guests and bad tokens: 401 as everywhere under /me.
     expectError(await call("GET", `${ME}/access`, null), 401, "UNAUTHENTICATED");
     // Active staff: their role; the admin session agrees.

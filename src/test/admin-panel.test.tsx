@@ -595,6 +595,56 @@ describe("prices", () => {
   });
 });
 
+describe("agenda (F4.16)", () => {
+  it("shows a reservation with start, end, duration, location, treatments and that it is not confirmed", async () => {
+    handler = ({ method, path, query }) => {
+      if (method === "GET" && path === "/schedule") {
+        expect(query.get("from")).toBe("2027-03-15");
+        return json(200, {
+          data: {
+            detailingWorkHours: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+              weekday,
+              status: "open",
+              opensAt: "09:00",
+              closesAt: "17:00",
+            })),
+            appointments: [
+              {
+                id: "b9",
+                reference: "AW-2027-0009",
+                status: "requested",
+                location: "on_site",
+                contactFirstName: "Sam",
+                contactLastName: "Peeters",
+                vehicleCategoryName: "SUV",
+                travelZoneName: "Zone 1",
+                scheduledStartAt: "2027-03-15T09:00:00.000Z",
+                scheduledEndAt: "2027-03-15T11:00:00.000Z",
+                totalDurationMinutes: 120,
+                services: ["Interieurreiniging", "Exterieur"],
+                version: 1,
+                kind: "reservation",
+                blocksCapacity: true,
+              },
+            ],
+            requests: [],
+            blockedPeriods: [],
+          },
+        });
+      }
+      return undefined;
+    };
+    await renderAdmin("/admin?tab=agenda&view=day&date=2027-03-15");
+    const day = await screen.findByRole("region", { name: /15/ });
+    expect(day).toHaveTextContent("10:00–12:00");
+    expect(day).toHaveTextContent("Gereserveerd · nog niet bevestigd");
+    expect(day).toHaveTextContent("Interieurreiniging, Exterieur");
+    expect(day).toHaveTextContent("AW-2027-0009");
+    expect(day).toHaveTextContent(/2 u|120/);
+    expect(day).not.toHaveTextContent("Ingepland (bevestigd)");
+  });
+});
+
 describe("hours, promotions and staff", () => {
   it("lists the appointments a work-hours change would break and changes nothing", async () => {
     const week = {

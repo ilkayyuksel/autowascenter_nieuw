@@ -23,7 +23,7 @@ const textFields = [
   ["vatNumber", "Btw-nummer", "text"],
 ] as const;
 type TextField = (typeof textFields)[number][0];
-type Form = Record<TextField, string> & { minimum: string; maxDays: string };
+type Form = Record<TextField, string> & { minimum: string; maxDays: string; interval: string };
 
 const toForm = (s: BusinessSettings): Form => ({
   phone: s.phone,
@@ -35,6 +35,7 @@ const toForm = (s: BusinessSettings): Form => ({
   vatNumber: s.vatNumber,
   minimum: centsToInput(s.onSiteMinimumCents),
   maxDays: String(s.maxPreferenceDaysAhead),
+  interval: s.slotIntervalMinutes === null ? "" : String(s.slotIntervalMinutes),
 });
 
 export function BusinessSettingsPanel() {
@@ -55,13 +56,23 @@ function SettingsForm({ settings }: { settings: BusinessSettings }) {
   const minimum = parseEuroInput(form.minimum);
   const maxDays = /^\d{1,3}$/.test(form.maxDays) ? Number(form.maxDays) : null;
   const changed = (Object.keys(form) as (keyof Form)[]).filter((k) => form[k] !== original[k]);
-  const invalid = minimum === null || maxDays === null || maxDays < 1 || maxDays > 730;
+  // F4.16: empty = not configured (no online start times); otherwise 5–240 in steps of 5.
+  const interval = form.interval.trim() === "" ? null : Number(form.interval.trim());
+  const intervalInvalid =
+    interval !== null &&
+    (!/^\d{1,3}$/.test(form.interval.trim()) ||
+      interval < 5 ||
+      interval > 240 ||
+      interval % 5 !== 0);
+  const daysInvalid = maxDays === null || maxDays < 1 || maxDays > 730;
+  const invalid = minimum === null || daysInvalid || intervalInvalid;
 
   const body = () => {
     const patch: Record<string, unknown> = { expectedVersion: settings.version };
     for (const key of changed) {
       if (key === "minimum") patch["onSiteMinimumCents"] = minimum;
       else if (key === "maxDays") patch["maxPreferenceDaysAhead"] = maxDays;
+      else if (key === "interval") patch["slotIntervalMinutes"] = interval;
       else patch[key] = form[key].trim();
     }
     return patch;
@@ -107,9 +118,9 @@ function SettingsForm({ settings }: { settings: BusinessSettings }) {
             />
           </Field>
           <Field
-            label="Voorkeursdatum maximaal (dagen vooruit)"
+            label="Afspraken boekbaar tot (dagen vooruit)"
             error={
-              invalid && minimum !== null
+              daysInvalid
                 ? "Een geheel getal van 1 tot 730."
                 : fieldError(action.error, "maxPreferenceDaysAhead")
             }
@@ -118,6 +129,22 @@ function SettingsForm({ settings }: { settings: BusinessSettings }) {
               inputMode="numeric"
               value={form.maxDays}
               onChange={(e) => setForm((f) => ({ ...f, maxDays: e.target.value }))}
+            />
+          </Field>
+          <Field
+            label="Startinterval afspraken (minuten)"
+            hint="Afstand tussen de startmomenten die klanten online zien, gerekend vanaf het begin van de werkuren. Leeg = niet ingesteld: dan zijn er geen online starturen."
+            error={
+              intervalInvalid
+                ? "Een veelvoud van 5, van 5 tot 240 minuten, of leeg."
+                : fieldError(action.error, "slotIntervalMinutes")
+            }
+          >
+            <input
+              inputMode="numeric"
+              value={form.interval}
+              placeholder="Niet ingesteld"
+              onChange={(e) => setForm((f) => ({ ...f, interval: e.target.value }))}
             />
           </Field>
           <Field label="Tijdzone" hint="Vast ingesteld; niet te wijzigen.">

@@ -5,6 +5,7 @@ import type { RateLimits } from "../plugins/rate-limit.ts";
 import type { AbuseConfig } from "../config/env.ts";
 import { checkFormToken, clientSubject, issueFormToken, type FormName } from "../http/abuse.ts";
 import {
+  availabilityQuery,
   bookingRequestInput,
   formTokenInput,
   postcodeQuery,
@@ -27,6 +28,7 @@ import {
   publicOpeningHours,
 } from "../services/catalog.service.ts";
 import { calculateQuote } from "../services/quote.service.ts";
+import { publicAvailability } from "../services/availability.service.ts";
 import { submitBookingRequest } from "../services/booking-requests.service.ts";
 import { submitEnquiry, type EnquiryKind } from "../services/enquiries.service.ts";
 import { publicGallery, publicMediaFile } from "../services/media.service.ts";
@@ -171,6 +173,19 @@ export const publicRoutes =
       const input = postcodeAware(() => parseInput(quoteInput, request.body));
       return { data: await calculateQuote(app.db, input) };
     });
+
+    // ---- Availability (F4.16) ----------------------------------------------------------------
+    // Free start times of the one detailing team for a selection. Never cached: a slot can be
+    // taken at any moment. Only dates and times leave the server, never anything about bookings.
+    app.get(
+      "/availability",
+      { config: { rateLimit: limits.availability } },
+      async (request, reply) => {
+        const query = postcodeAware(() => parseInput(availabilityQuery, request.query));
+        reply.header("cache-control", "no-store");
+        return { data: await publicAvailability(app.db, query) };
+      },
+    );
 
     // ---- Form start tokens (minimum fill time) ----------------------------------------------
     app.post("/form-tokens", { config: { rateLimit: limits.quotes } }, async (request) => {

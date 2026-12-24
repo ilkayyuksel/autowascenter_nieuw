@@ -29,6 +29,7 @@ import { claimDueJobs, retryDelaySeconds } from "../src/email/outbox.ts";
 import { escapeHtml, headerText } from "../src/email/templates.ts";
 import { processBatch, type WorkerLogger } from "../src/email/worker.ts";
 import { adminUrl, createTestDatabase, tomorrow, withDatabase } from "./helpers.ts";
+import { configurePlanning, slotSequence } from "./planning.ts";
 
 const SECRET_PASSWORD = "Sup3r-Secret-Mailbox-Pass!";
 const config: EmailConfig = {
@@ -115,13 +116,14 @@ const giftCard = () => ({
   phone: "0470 11 22 33",
   message: "Proficiat!",
 });
+const nextSlot = slotSequence(2);
 const booking = (overrides: Json = {}) => ({
   location: "on_site",
   address: { postcode: "9000", street: "Voorbeeldstraat 1", city: "Gent" },
   coveredGarage: null,
   vehicle: { category: "suv", makeModel: "Voorbeeldmerk X3" },
   services: ["interior", "exterior", "seats"],
-  preference: { date: tomorrow(), alternativeDate: null, period: "morning" },
+  slot: { startAt: nextSlot() },
   customer: {
     firstName: "Alex",
     lastName: "Voorbeeld",
@@ -157,6 +159,8 @@ const settleOutbox = () =>
 
 before(async () => {
   t = await createTestDatabase();
+  // F4.16 test fixture: bookings carry a chosen start time, which needs configured planning.
+  await configurePlanning(t.pool);
   role = `aw_test_mail_${randomBytes(4).toString("hex")}`;
   const password = randomBytes(18).toString("hex");
   const admin = new pg.Client({ connectionString: adminUrl() });
@@ -399,14 +403,23 @@ describe("the worker sends from the outbox", () => {
       assert.ok(
         mail.text.includes("Dit is een boekingsaanvraag, geen definitief bevestigde afspraak."),
       );
-      for (const value of [bRef, "Interieur", "Op locatie", "9000", "397,00", "Voormiddag"]) {
+      // F4.16: the chosen start time, reserved but explicitly not confirmed.
+      for (const value of [
+        bRef,
+        "Interieur",
+        "Op locatie",
+        "9000",
+        "397,00",
+        "Gekozen tijdstip (gereserveerd, nog niet bevestigd)",
+        "09:00–10:30",
+      ]) {
         assert.ok(mail.text.toLowerCase().includes(value.toLowerCase()), value);
       }
       assert.doesNotMatch(mail.subject, /bevestigd|gereserveerd/i);
     }
     assert.ok(
       by(bRef, false).text.includes(
-        "Wij hebben je boekingsaanvraag ontvangen. Je afspraak is nog niet definitief bevestigd. We nemen contact met je op",
+        "Wij hebben je boekingsaanvraag ontvangen en het gekozen tijdstip voor je gereserveerd. Je afspraak is nog niet definitief bevestigd",
       ),
     );
     assert.equal(by(bRef, true).replyTo?.startsWith("alex+"), true);

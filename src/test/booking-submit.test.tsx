@@ -10,16 +10,20 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { Booking } from "@/components/autowas/booking";
 import { storedNotice } from "@/lib/public-api";
 import { WithSite } from "./site-fixtures";
+import {
+  availabilityData,
+  availabilityResponse,
+  isAvailabilityUrl,
+  pickSlot,
+  SLOT_0900,
+  SLOT_1330,
+  SLOT_DAY,
+} from "./availability-fixtures";
+import type { Availability } from "@/lib/availability";
 
 /** F4.5: sending the detailing wizard to POST /api/v1/booking-requests. */
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const next = () => click(/^Verder/);
-
-function futureDate(days: number) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 async function completeRequest() {
   const rootRoute = createRootRoute({
@@ -43,7 +47,7 @@ async function completeRequest() {
   next();
   click(/Diep clean interieur/);
   next();
-  fireEvent.change(screen.getByLabelText("Voorkeursdatum"), { target: { value: futureDate(6) } });
+  await pickSlot("09:00");
   next();
   fireEvent.change(screen.getByLabelText("Voornaam"), { target: { value: "Alex" } });
   fireEvent.change(screen.getByLabelText("Familienaam"), { target: { value: "Voorbeeld" } });
@@ -57,6 +61,9 @@ async function completeRequest() {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 let answers: (() => Promise<Response>)[];
+/** What GET /availability answers now (tests change it to simulate a slot taken meanwhile). */
+let currentAvailability: Availability;
+const availability = () => availabilityResponse(currentAvailability);
 let fetchMock: ReturnType<typeof vi.fn>;
 const bookingCalls = () =>
   fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/booking-requests")) as [
@@ -75,7 +82,9 @@ beforeAll(() => {
 beforeEach(() => {
   sessionStorage.clear();
   answers = [];
+  currentAvailability = availabilityData();
   fetchMock = vi.fn(async (url: string) => {
+    if (isAvailabilityUrl(url)) return availability();
     if (String(url).endsWith("/form-tokens")) return json(201, { data: { formToken: "tok" } });
     const answer = answers.shift();
     return answer ? answer() : json(201, { data: { reference: "AF-2027-00001" } });
@@ -171,16 +180,177 @@ describe("booking wizard → API", { timeout: 20_000 }, () => {
     answers.push(async () =>
       json(400, {
         error: {
-          code: "DATE_CLOSED",
-          message: "Op deze dag werken we niet.",
-          fields: { "preference.date": "Kies een andere datum." },
+          code: "VALIDATION_ERROR",
+          message: "Controleer de ingevulde gegevens.",
+          fields: { "customer.phone": "Kies een ander nummer." },
         },
       }),
     );
     await completeRequest();
     await act(async () => click(/Aanvraag versturen/));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Kies een andere datum.");
+    expect(alert).toHaveTextContent("Kies een ander nummer.");
     expect(screen.queryByTestId("booking-sent")).toBeNull();
+  });
+});
+
+// F4.16: real start times only, from the API.
+describe("booking wizard: date and start time", { timeout: 20_000 }, () => {
+  async function toMoment() {
+    const rootRoute = createRootRoute({
+      component: () => (
+        <WithSite>
+          <Booking />
+        </WithSite>
+      ),
+    });
+    const router = createRouter({
+      routeTree: rootRoute,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await act(async () => {
+      render(<RouterProvider router={router} />);
+    });
+    await screen.findByRole("heading", { name: "Waar mogen we je wagen verzorgen?" });
+    click(/In ons detailcenter/);
+    next();
+    click(/SUV \/ crossover/);
+    next();
+    click(/Diep clean interieur/);
+    next();
+    await screen.findByRole("heading", { name: "Kies een datum en startuur." });
+  }
+  const availabilityCalls = () =>
+    fetchMock.mock.calls.map(([url]) => String(url)).filter(isAvailabilityUrl);
+
+  it("loads the dates and shows the start times of the chosen date", async () => {
+    await toMoment();
+    const picker = await screen.findByTestId("slot-picker");
+    expect(picker).toHaveTextContent("Behandelingsduur: 120 minuten");
+    expect(availabilityCalls()[0]).toContain("services=interior");
+    expect(availabilityCalls()[0]).toContain("vehicle=suv");
+    expect(availabilityCalls()[0]).toContain("location=detailcenter");
+    expect(screen.queryByTestId("slot-times")).toBeNull();
+    expect(picker.querySelector(".aw-bk-date")).toHaveTextContent("2 starturen");
+    await pickSlot("13:30");
+    const times = screen.getByTestId("slot-times");
+    expect(
+      within(times)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["09:00 tot 11:00", "13:30 tot 15:30"]);
+    expect(within(times).getByRole("button", { name: /^13:30/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("no free start time: says so, offers nothing to pick, and cannot continue", async () => {
+    currentAvailability = availabilityData({ dates: [] });
+    await toMoment();
+    expect(await screen.findByTestId("no-slots")).toHaveTextContent("geen enkel startuur vrij");
+    expect(screen.queryByTestId("slot-times")).toBeNull();
+    next();
+    expect(
+      await screen.findByText("Kies een datum en een beschikbaar startuur."),
+    ).toBeInTheDocument();
+  });
+
+  it("a missing treatment duration: a clear status instead of hours", async () => {
+    currentAvailability = availabilityData({
+      status: "duration_not_configured",
+      message: "Voor deze behandeling is de behandelingsduur nog niet ingesteld.",
+      durationMinutes: null,
+      dates: [],
+      missingServices: ["interior"],
+    });
+    await toMoment();
+    const status = await screen.findByTestId("planning-unavailable");
+    expect(status).toHaveTextContent("nog niet mogelijk");
+    expect(status).toHaveTextContent("behandelingsduur nog niet ingesteld");
+    expect(screen.queryByRole("button", { name: /^\d{2}:\d{2}/ })).toBeNull();
+  });
+
+  it("the API is unreachable: an error, no invented hours, and a retry", async () => {
+    let down = true;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (isAvailabilityUrl(url)) {
+        if (down) throw new TypeError("offline");
+        return availability();
+      }
+      return json(201, { data: { formToken: "tok" } });
+    });
+    await toMoment();
+    const error = await screen.findByTestId("availability-error");
+    expect(error).toHaveTextContent("konden niet geladen worden");
+    expect(error).toHaveTextContent("blijven bewaard");
+    expect(screen.queryByRole("button", { name: /^\d{2}:\d{2}/ })).toBeNull();
+    down = false;
+    await act(async () => click(/Opnieuw proberen/));
+    expect(await screen.findByTestId("slot-picker")).toBeInTheDocument();
+  });
+
+  it("a changed treatment drops the chosen start time and asks the API again", async () => {
+    await toMoment();
+    await pickSlot("09:00");
+    click(/^Terug/);
+    click(/Diep clean exterieur/);
+    next();
+    await screen.findByTestId("slot-picker");
+    expect(screen.queryByTestId("slot-times")).toBeNull();
+    expect(availabilityCalls().at(-1)).toContain("services=exterior%2Cinterior");
+    next();
+    expect(
+      await screen.findByText("Kies een datum en een beschikbaar startuur."),
+    ).toBeInTheDocument();
+  });
+
+  it("a start time the API no longer offers is dropped with a notice", async () => {
+    await toMoment();
+    await pickSlot("09:00");
+    next();
+    // Meanwhile 09:00 was taken; coming back to the step loads the current answer.
+    currentAvailability = availabilityData({
+      dates: [{ date: SLOT_DAY, slots: [{ startAt: SLOT_1330, time: "13:30" }] }],
+    });
+    click(/^Terug/);
+    expect(await screen.findByTestId("slot-notice")).toHaveTextContent("niet meer beschikbaar");
+    const times = await screen.findByTestId("slot-times");
+    expect(within(times).queryByRole("button", { name: /^09:00/ })).toBeNull();
+  });
+
+  it("409 SLOT_UNAVAILABLE: nothing stored, new start times loaded, data kept, a new choice sends", async () => {
+    answers.push(async () =>
+      json(409, {
+        error: {
+          code: "SLOT_UNAVAILABLE",
+          message:
+            "Dit tijdstip is net niet meer beschikbaar. Kies een ander startuur; je gegevens blijven bewaard.",
+        },
+      }),
+    );
+    await completeRequest();
+    currentAvailability = availabilityData({
+      dates: [{ date: SLOT_DAY, slots: [{ startAt: SLOT_1330, time: "13:30" }] }],
+    });
+    const before = availabilityCalls().length;
+    await act(async () => click(/Aanvraag versturen/));
+    expect(
+      await screen.findByRole("heading", { name: "Kies een datum en startuur." }),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("slot-notice")).toHaveTextContent("niet meer beschikbaar");
+    expect(screen.queryByTestId("booking-sent")).toBeNull();
+    expect(availabilityCalls().length).toBeGreaterThan(before);
+    expect(sentBody(0).slot).toEqual({ startAt: SLOT_0900 });
+
+    await pickSlot("13:30");
+    next();
+    expect(screen.getByLabelText("Voornaam")).toHaveValue("Alex");
+    expect(screen.getByLabelText("Telefoonnummer")).toHaveValue("0470 00 00 00");
+    next();
+    await act(async () => click(/Aanvraag versturen/));
+    expect(await screen.findByTestId("booking-sent")).toBeInTheDocument();
+    expect(bookingCalls()).toHaveLength(2);
+    expect(sentBody(1).slot).toEqual({ startAt: SLOT_1330 });
   });
 });

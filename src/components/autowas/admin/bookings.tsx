@@ -418,6 +418,9 @@ function BookingDetailPanel({ booking }: { booking: BookingDetail }) {
           <p className="adm-note">
             Dit is (nog) geen bevestigde afspraak. Alleen de status “Ingepland (bevestigd)” betekent
             dat datum en uur vastliggen.
+            {booking.scheduledStartAt && booking.status !== "cancelled"
+              ? " Het door de klant gekozen tijdstip is wel gereserveerd: het houdt de capaciteit vast tot de aanvraag wordt geannuleerd."
+              : ""}
           </p>
         )}
         <div className="adm-detail-grid">
@@ -482,10 +485,20 @@ function BookingDetailPanel({ booking }: { booking: BookingDetail }) {
             <dd>{formatDay(booking.alternativeDate)}</dd>
             <dt>Periode</dt>
             <dd>{periodLabel[booking.preferredPeriod]}</dd>
-            <dt>Gepland</dt>
+            <dt>
+              {booking.status === "confirmed" || booking.status === "completed"
+                ? "Gepland"
+                : "Gekozen tijdstip"}
+            </dt>
             <dd>
               {booking.scheduledStartAt
-                ? `${formatDateTime(booking.scheduledStartAt)} – ${formatDateTime(booking.scheduledEndAt)}`
+                ? `${formatDateTime(booking.scheduledStartAt)} – ${formatDateTime(booking.scheduledEndAt)}${
+                    booking.status === "confirmed" || booking.status === "completed"
+                      ? ""
+                      : booking.status === "cancelled"
+                        ? " (vrijgegeven)"
+                        : " (gereserveerd, nog niet bevestigd)"
+                  }`
                 : "Nog niet ingepland"}
             </dd>
           </dl>

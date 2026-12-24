@@ -1,7 +1,8 @@
 /**
- * Public booking requests. The server validates, resolves the zone, calculates the price and
- * stores request + item snapshots + first status event in one transaction (repository).
- * A request is never an appointment: no time slot is given or reserved.
+ * Public booking requests. The server validates, resolves the zone, calculates the price, checks
+ * the chosen start time again and stores request + reserved slot + item snapshots + first status
+ * event in one transaction (repository). F4.16: the chosen start time is reserved for this request
+ * while it is active, but it is not a confirmed appointment: staff still confirm price and time.
  */
 import type { Database } from "../db/client.ts";
 import { ApiError, DomainError } from "../http/errors.ts";
@@ -91,11 +92,7 @@ export async function submitBookingRequest(
         coveredGarage: input.coveredGarage,
         vehicle: input.vehicle.category,
         ...(input.vehicle.makeModel ? { vehicleMakeModel: input.vehicle.makeModel } : {}),
-        preferredDate: input.preference.date,
-        ...(input.preference.alternativeDate
-          ? { alternativeDate: input.preference.alternativeDate }
-          : {}),
-        preferredPeriod: input.preference.period,
+        slotStartAt: input.slot.startAt,
         services: input.services,
         idempotencyKey: context.idempotencyKey,
         source: "web",
@@ -169,8 +166,24 @@ export async function presentBookingRequest(db: Database, id: string) {
       alternativeDate: request.alternativeDate,
       period: request.preferredPeriod,
     },
-    scheduled: null,
-    message:
-      "Je aanvraag is ontvangen. Dit is nog geen afspraak: we nemen contact met je op om de prijs, de datum en het uur samen vast te leggen.",
+    /** F4.16: the start time reserved for this request; not a confirmed appointment. */
+    reservedSlot:
+      request.scheduledStartAt && request.scheduledEndAt && request.status !== "cancelled"
+        ? {
+            startAt: request.scheduledStartAt.toISOString(),
+            endAt: request.scheduledEndAt.toISOString(),
+            durationMinutes: request.totalDurationMinutes,
+          }
+        : null,
+    scheduled:
+      request.status === "confirmed" && request.scheduledStartAt && request.scheduledEndAt
+        ? {
+            startAt: request.scheduledStartAt.toISOString(),
+            endAt: request.scheduledEndAt.toISOString(),
+          }
+        : null,
+    message: request.scheduledStartAt
+      ? "Je aanvraag is ontvangen en het gekozen tijdstip is voor je gereserveerd. Dit is nog geen definitief bevestigde afspraak: we bevestigen de prijs en het tijdstip persoonlijk."
+      : "Je aanvraag is ontvangen. Dit is nog geen afspraak: we nemen contact met je op om de prijs, de datum en het uur samen vast te leggen.",
   };
 }

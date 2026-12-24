@@ -80,6 +80,9 @@ export async function buildJobMessage(
       preferredDate: r.preferredDate,
       alternativeDate: r.alternativeDate,
       preferredPeriod: r.preferredPeriod,
+      // A slot that was released (cancelled request) is never presented as reserved.
+      reservedStartAt: r.status === "cancelled" ? null : r.scheduledStartAt,
+      reservedEndAt: r.status === "cancelled" ? null : r.scheduledEndAt,
     };
     rendered = renderBooking(job.template as "booking_internal" | "booking_confirmation", data);
   } else {

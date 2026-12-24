@@ -39,6 +39,8 @@ combinatieregels uit `packages/domain` (dezelfde functies als de website). Tests
 | 409 | `DUPLICATE_REQUEST` | dezelfde aanvraag (zelfde e-mail, locatie, postcode, voertuig, diensten, data en periode) binnen 10 minuten met een andere key; met `reference` van de eerste |
 | 401 | `UNAUTHENTICATED` | geen of ongeldig Clerk-token op `/me` of `/admin`, of een ongeldig token op eender welke route; met `WWW-Authenticate: Bearer` (§9) |
 | 403 | `FORBIDDEN` · `EMAIL_NOT_VERIFIED` · `ACCOUNT_DISABLED` | onvoldoende rechten; e-mailadres niet bevestigd; Clerk-account geblokkeerd (§9) |
+| 409 | `SLOT_UNAVAILABLE` | **F4.16.** Het gekozen startuur is intussen niet meer vrij; niets opgeslagen, geen details over andere boekingen (§14) |
+| 422 | `PLANNING_UNAVAILABLE` | **F4.16.** Duur, startinterval of werkuren niet ingesteld; met `status` (§14) |
 | 409 | `VERSION_CONFLICT` · `INVALID_TRANSITION` · `SCHEDULE_CONFLICT` · `RESOURCE_IN_USE` · `BLOCK_CONFLICT` · `WORK_HOURS_CONFLICT` | admin-API (§10.4). Alle levenscycluscodes staan in §8 |
 | 413 | `PAYLOAD_TOO_LARGE` | body > 32 kB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | geen `application/json` |
@@ -85,7 +87,9 @@ Volgorde bij meerdere schendingen in een aanvraag: de hoofd-`code` is de ernstig
 | GET | `/travel-zones/lookup` | `postcode` (`^\d{4}$`) | `{postcode, zone:{slug,name,feeCents}\|null, inServiceArea, locations:{detailcenter:{available:true,travelFeeCents:0}, onSite:{available,travelFeeCents\|null}}}`. Gebruikt de actieve `postcode_zone_rules` (hoogste prioriteit wint) van actieve `travel_zones` via `resolveZone` uit het domein. Onbekende postcode: `zone: null`, `200`. Ongeldig formaat: `400 INVALID_POSTCODE`. Limiet 60/min |
 | GET | `/opening-hours` | — | `{timezone, weekly:[{weekday,day,closed,opensAt,closesAt}], detailingWorkHours:[…], closedDays:[{startsOn,endsOn}]}`. `closedDays` bevat alleen toekomstige blokkades over volledige dagen, **zonder** interne reden; uurblokkades worden niet getoond. Geen beschikbaarheid of tijdsloten |
 
-Er bestaat **geen** endpoint voor carwashreservaties, beschikbare tijdsloten of een agenda.
+| GET | `/availability` | `services` (csv-slugs), `vehicle`, `location`, `postcode` (verplicht bij `on_site`), `coveredGarage?` (`true`/`false`), `from`, `to` (ISO-data, max. 62 dagen) | **F4.16.** Vrije starturen van het detailingteam, zie §14. Limiet 60/min, `Cache-Control: no-store` |
+
+Er bestaat **geen** endpoint voor carwashreservaties (de carwash blijft walk-in) of een publieke agenda.
 
 ### 2.3 Berekenen en indienen
 
@@ -299,7 +303,7 @@ Idempotency-Key: 3f6c1f0e-2a51-4f7e-9b3a-0c8a4f2d9e11
   "coveredGarage": null,
   "vehicle": { "category": "suv", "makeModel": "Voorbeeldmerk X3" },
   "services": ["interior", "exterior", "seats"],
-  "preference": { "date": "2027-03-16", "alternativeDate": "2027-03-18", "period": "morning" },
+  "slot": { "startAt": "2027-03-16T08:00:00.000Z" },
   "customer": {
     "firstName": "Alex",
     "lastName": "Voorbeeld",
@@ -415,9 +419,10 @@ Varianten:
       "totalCents": 39700,
       "vatIncluded": true
     },
-    "preference": { "date": "2026-12-14", "alternativeDate": null, "period": "morning" },
+    "preference": { "date": "2027-03-16", "alternativeDate": null, "period": "no_preference" },
+    "reservedSlot": { "startAt": "2027-03-16T08:00:00.000Z", "endAt": "2027-03-16T11:00:00.000Z", "durationMinutes": 180 },
     "scheduled": null,
-    "message": "Je aanvraag is ontvangen. Dit is nog geen afspraak: we nemen contact met je op om de prijs, de datum en het uur samen vast te leggen."
+    "message": "Je aanvraag is ontvangen en het gekozen tijdstip is voor je gereserveerd. Dit is nog geen definitief bevestigde afspraak: we bevestigen de prijs en het tijdstip persoonlijk."
   }
 }
 ```
@@ -655,11 +660,7 @@ export const bookingRequestInput = z.object({
   coveredGarage: z.boolean().nullable().default(null),
   vehicle: z.object({ category: slug, makeModel: z.string().trim().max(100).optional() }).strict(),
   services: z.array(slug).min(1).max(20),
-  preference: z.object({
-    date: isoDate,
-    alternativeDate: isoDate.nullable().optional(),
-    period: z.enum(["morning", "afternoon", "no_preference"]),
-  }).strict(),
+  slot: z.object({ startAt: z.iso.datetime({ offset: true }) }).strict(),   // F4.16; vervangt `preference`
   customer: z.object({ firstName: z.string(), lastName: z.string(), email: z.string(), phone: z.string() }).strict(),
   notes: z.string().max(1000).optional(),
   expectedTotalCents: z.number().int().nonnegative().nullable(),   // verplicht
@@ -701,7 +702,7 @@ F2.4 bouwt de statusovergangen, eindprijs, akkoord, inplanning en annulering als
 | 409 | `NOT_STARTED` | afwerken vóór de starttijd |
 | 409 | `FINAL_PRICE_CHANGED` | klant gaat akkoord met een bedrag dat niet (meer) de eindprijs is; met `finalPriceCents` |
 | 409 | `PRICE_REVIEW_REQUIRED` | de catalogusprijs is gewijzigd sinds de eindprijs werd vastgelegd; met `currentBasis` |
-| 409 | `SCHEDULE_CONFLICT` | overlap met een andere bevestigde afspraak; met `reference` |
+| 409 | `SCHEDULE_CONFLICT` | overlap met een andere bevestigde afspraak of een gereserveerde aanvraag (F4.16); met `reference` |
 | 422 | `FINAL_PRICE_MISSING` | akkoord zonder eindprijs |
 | 422 | `SELECTION_INVALID` | een behandeling wordt niet meer aangeboden of de combinatie is niet meer geldig |
 | 422 | `DURATION_NOT_CONFIGURED` | minstens één behandeling zonder duur |
@@ -994,3 +995,76 @@ formuliertoken en de daglimiet blijven ongewijzigd.
 - Bedrijven zien hun bedrijfs- en facturatiegegevens uit het account. Ontbrekende velden vullen
   ze aan in Mijn account (`?tab=profiel&terug=boeken`); een aanvraag wijzigt het profiel nooit.
 
+
+## 14. Beschikbaarheid en tijdslotreservatie (F4.16)
+
+De rekenregels staan in `docs/BOOKING_DOMAIN_RULES.md` §16.
+
+### 14.1 `GET /api/v1/availability`
+
+Voorbeeld:
+`GET /api/v1/availability?services=interior,exterior&vehicle=suv&location=on_site&postcode=9000&from=2027-03-15&to=2027-03-28`
+
+Validatie gebeurt aan de serverkant (strict, onbekende parameters geven `400`):
+- dezelfde selectieregels als bij het boeken (`SELECTION_INVALID`, `INVALID_SERVICE_COMBINATION`,
+  `INVALID_POSTCODE`, enzovoort);
+- `from > to` of meer dan 62 dagen geeft `400 VALIDATION_ERROR`;
+- het bereik wordt begrensd tot vandaag … `latestDate`.
+
+Antwoord `200`:
+
+```json
+{
+  "data": {
+    "status": "available",
+    "message": null,
+    "timezone": "Europe/Brussels",
+    "durationMinutes": 180,
+    "slotIntervalMinutes": 30,
+    "missingServices": [],
+    "from": "2027-03-15",
+    "to": "2027-03-28",
+    "latestDate": "2028-03-15",
+    "dates": [
+      { "date": "2027-03-16", "slots": [ { "startAt": "2027-03-16T08:00:00.000Z", "time": "09:00" } ] }
+    ]
+  }
+}
+```
+
+- `dates` bevat alleen dagen met minstens één vrij startuur.
+- `status` is een van:
+  - `available`;
+  - `duration_not_configured` (met `missingServices`);
+  - `slot_interval_not_configured`;
+  - `work_hours_not_configured`.
+- Bij elke status behalve `available` zijn `dates` leeg en bevat `message` een Nederlandse uitleg.
+- Het antwoord bevat nooit een naam, referentie, adres of andere eigenschap van een andere boeking
+  of blokkade.
+
+### 14.2 Reserveren met `POST /api/v1/booking-requests`
+
+- **Verzoek.** De body verlangt `slot: {startAt}` (ISO met offset). Het oude veld `preference` wordt
+  geweigerd (`400`). Validatie, prijscontrole, honeypot, idempotency, dagquotum en het profiel
+  (F4.12) blijven ongewijzigd.
+- **Opslag.** De server berekent de duur zelf en controleert het startuur opnieuw onder een lock.
+  Hij bewaart `scheduled_start_at` en `scheduled_end_at` in dezelfde transactie.
+- **Antwoord.** Het antwoord heeft `reservedSlot: {startAt, endAt, durationMinutes}`. `scheduled`
+  blijft `null` tot de aanvraag `confirmed` is.
+- **Fouten.**
+
+| HTTP | code | Wanneer |
+|---|---|---|
+| 409 | `SLOT_UNAVAILABLE` | het startuur is niet (meer) vrij: bezet, geblokkeerd, buiten de werkuren, buiten het raster, in het verleden of na de horizon |
+| 422 | `PLANNING_UNAVAILABLE` | duur, interval of werkuren ontbreken; met `status` zoals in §14.1 |
+
+### 14.3 Klant en admin
+
+- `/me/booking-requests` toont het gekozen tijdstip als "gereserveerd, nog niet bevestigd" (de
+  velden `scheduledStartAt` en `scheduledEndAt` bij een niet-bevestigde status).
+- `GET /admin/schedule` geeft in `appointments` ook reservaties terug:
+  - `kind: "reservation"` met `services[]` en `blocksCapacity: true`;
+  - geannuleerde rijen als `cancelled_appointment` met `blocksCapacity: false`.
+  `requests` bevat alleen nog aanvragen zonder tijdstip.
+- `PATCH /admin/settings` accepteert `slotIntervalMinutes`: een veelvoud van 5, van 5 tot 240, of
+  `null` voor niet ingesteld.

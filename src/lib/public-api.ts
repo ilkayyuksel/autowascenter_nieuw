@@ -10,7 +10,7 @@
  * - the empty honeypot field `website`.
  */
 import { toLocationType, type BookingQuote } from "./booking";
-import type { BookingDraft, PreferredPeriod } from "./booking-request";
+import type { BookingDraft } from "./booking-request";
 
 export type FormName = "booking-request" | "contact" | "business-quote" | "gift-card";
 
@@ -33,6 +33,8 @@ export type SubmitResult =
   | { kind: "stored"; reference: string | null; replayed: boolean; data: Record<string, unknown> }
   | { kind: "invalid"; message: string; fields: Record<string, string> }
   | { kind: "price-changed"; message: string; quote: ServerQuote }
+  /** F4.16: the chosen start time was taken meanwhile; nothing was stored. */
+  | { kind: "slot-unavailable"; message: string }
   | { kind: "duplicate"; message: string; reference: string | null }
   | { kind: "form-check"; message: string }
   | { kind: "key-conflict"; message: string }
@@ -140,6 +142,14 @@ export async function submitPublicForm(
   if (response.status === 409 && code === "PRICE_CHANGED" && error["quote"]) {
     return { kind: "price-changed", message, quote: error["quote"] as ServerQuote };
   }
+  if (response.status === 409 && code === "SLOT_UNAVAILABLE") {
+    return {
+      kind: "slot-unavailable",
+      message:
+        message ||
+        "Dit tijdstip is net niet meer beschikbaar. Kies een ander startuur; je gegevens blijven bewaard.",
+    };
+  }
   if (response.status === 409 && code === "PROFILE_INCOMPLETE") {
     return {
       kind: "profile-incomplete",
@@ -183,12 +193,6 @@ export async function submitPublicForm(
   return { kind: "unavailable", message: unavailableMessage };
 }
 
-const periods: Record<PreferredPeriod, "morning" | "afternoon" | "no_preference"> = {
-  voormiddag: "morning",
-  namiddag: "afternoon",
-  "geen-voorkeur": "no_preference",
-};
-
 /** The total the customer saw, in cents; null when the indication has no total. */
 export function expectedTotalCents(quote: BookingQuote | null): number | null {
   if (!quote || quote.total === null || quote.total === undefined) return null;
@@ -202,7 +206,7 @@ export function bookingPayload(
   draft: BookingDraft,
   expectedTotal: number | null,
 ): Record<string, unknown> {
-  if (!draft.location || !draft.vehicle) throw new Error("Incomplete draft");
+  if (!draft.location || !draft.vehicle || !draft.slotStart) throw new Error("Incomplete draft");
   const onSite = draft.location === "Op locatie";
   const notes = draft.customer.notes.trim();
   return {
@@ -222,11 +226,8 @@ export function bookingPayload(
       ...(draft.vehicleModel.trim() ? { makeModel: draft.vehicleModel.trim() } : {}),
     },
     services: draft.serviceIds,
-    preference: {
-      date: draft.date,
-      alternativeDate: draft.alternativeDate || null,
-      period: periods[draft.period],
-    },
+    // F4.16: exactly the start time the API offered; the server checks and reserves it again.
+    slot: { startAt: draft.slotStart },
     customer: {
       firstName: draft.customer.firstName.trim(),
       lastName: draft.customer.lastName.trim(),

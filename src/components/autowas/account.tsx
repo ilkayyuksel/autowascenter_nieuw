@@ -138,6 +138,16 @@ function definitiveSlot(b: OwnBooking) {
   return `${formatMoment(b.scheduledStartAt)}${b.scheduledEndAt ? ` – ${formatTime(b.scheduledEndAt)}` : ""}`;
 }
 
+/**
+ * F4.16: the start time the customer chose, reserved for an active request but not confirmed.
+ * Never for a cancelled request (its time was released) or a confirmed one (see definitiveSlot).
+ */
+function reservedSlot(b: OwnBooking) {
+  if (!b.scheduledStartAt || !["requested", "under_review", "accepted"].includes(b.status))
+    return null;
+  return `${formatMoment(b.scheduledStartAt)}${b.scheduledEndAt ? ` – ${formatTime(b.scheduledEndAt)}` : ""}`;
+}
+
 function PriceText({ booking }: { booking: OwnBooking }) {
   const price = ownPrice(booking);
   return (
@@ -591,7 +601,9 @@ function BookingCards({ rows }: { rows: OwnBooking[] }) {
               <strong>
                 {slot
                   ? `Afspraak: ${slot}`
-                  : `Voorkeur: ${formatPreferredDate(b.preferredDate)} · ${periodLabel[b.preferredPeriod] ?? b.preferredPeriod}`}
+                  : reservedSlot(b)
+                    ? `Gekozen tijdstip: ${reservedSlot(b)} (nog niet bevestigd)`
+                    : `Voorkeur: ${formatPreferredDate(b.preferredDate)} · ${periodLabel[b.preferredPeriod] ?? b.preferredPeriod}`}
               </strong>
               <span>
                 {[...(b.services ?? []), ...(b.extras ?? []).map((e) => `+ ${e}`)].join(" ")}
@@ -698,22 +710,39 @@ function BookingDetail({ reference }: { reference: string }) {
         <p className="account-status-text">{ownStatusText[b.status]}</p>
 
         <section className={`account-slot${slot ? " account-slot--confirmed" : ""}`}>
-          <h3>{slot ? "Definitieve afspraak" : "Je voorkeur (nog geen afspraak)"}</h3>
+          <h3>
+            {slot
+              ? "Definitieve afspraak"
+              : reservedSlot(b)
+                ? "Gekozen tijdstip (gereserveerd, nog niet bevestigd)"
+                : "Je voorkeur (nog geen afspraak)"}
+          </h3>
           {slot ? (
             <p data-testid="account-slot">{slot}</p>
+          ) : reservedSlot(b) ? (
+            <>
+              <p data-testid="account-reserved-slot">{reservedSlot(b)}</p>
+              <p>
+                Dit tijdstip houden we voor je vrij zolang je aanvraag loopt. Het is pas een
+                definitieve afspraak nadat we prijs en tijdstip met je bevestigd hebben. Annuleer je
+                de aanvraag, dan komt het tijdstip weer vrij.
+              </p>
+            </>
           ) : (
             <p>
               Je voorkeursdatum is geen gereserveerd tijdstip. We bevestigen een definitief tijdstip
               pas nadat we je aanvraag bekeken hebben.
             </p>
           )}
-          <dl>
-            <Row label="Voorkeursdatum">{formatPreferredDate(b.preferredDate)}</Row>
-            <Row label="Alternatieve datum">{formatPreferredDate(b.alternativeDate)}</Row>
-            <Row label="Voorkeursperiode">
-              {periodLabel[b.preferredPeriod] ?? b.preferredPeriod}
-            </Row>
-          </dl>
+          {!slot && !reservedSlot(b) && (
+            <dl>
+              <Row label="Voorkeursdatum">{formatPreferredDate(b.preferredDate)}</Row>
+              <Row label="Alternatieve datum">{formatPreferredDate(b.alternativeDate)}</Row>
+              <Row label="Voorkeursperiode">
+                {periodLabel[b.preferredPeriod] ?? b.preferredPeriod}
+              </Row>
+            </dl>
+          )}
         </section>
 
         <div className="account-detail__grid">

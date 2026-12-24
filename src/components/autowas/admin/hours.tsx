@@ -46,7 +46,7 @@ function WorkHoursConflict({ error }: { error: AdminApiError | null }) {
   if (!Array.isArray(list) || !list.length) return null;
   return (
     <div className="adm-warning" role="note">
-      <strong>Deze bevestigde afspraken vallen buiten de nieuwe werkuren:</strong>
+      <strong>Deze afspraken of gereserveerde aanvragen vallen buiten de nieuwe werkuren:</strong>
       <ul>
         {(list as { reference?: string; scheduledStartAt?: string }[]).map((a) => (
           <li key={a.reference}>
@@ -204,7 +204,7 @@ function HoursPanel({ kind }: { kind: Kind }) {
           description={changed.map((d) => `${weekdayLabel[d.weekday]}: ${describe(d)}`).join(" · ")}
           warning={
             detailing
-              ? "De server controleert of alle bevestigde toekomstige afspraken binnen de nieuwe werkuren blijven. Is dat niet zo, dan wordt niets gewijzigd."
+              ? "De server controleert of alle toekomstige afspraken en gereserveerde aanvragen binnen de nieuwe werkuren blijven. Is dat niet zo, dan wordt niets gewijzigd."
               : "De nieuwe openingsuren verschijnen binnen enkele minuten op de website."
           }
           confirmLabel="Opslaan"

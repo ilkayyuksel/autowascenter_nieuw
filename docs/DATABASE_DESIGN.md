@@ -1046,3 +1046,32 @@ F4.12 voegt geen tabel, kolom of trigger toe. Alles bestaat al sinds F4.10 (migr
 | Historiek | De trigger `booking_requests_snapshot_immutable` (0008) verbiedt latere wijzigingen van contact, serviceadres en profielsnapshot. Een profielwijziging raakt bestaande aanvragen dus niet (getest) |
 | Provisioning | Een nieuw klantrecord voor een aangemelde boeker ontstaat via `linkOrCreateCustomer` (advisory locks op Clerk-user-id en e-mailadres). Het blijft bestaan als de registratie nog ontbreekt (`409 PROFILE_INCOMPLETE`); `staff_members` wordt nooit geschreven |
 
+
+## 18. Implementatie F4.16: beschikbaarheid en tijdslotreservatie (migratie `0010`)
+
+`backend/drizzle/0010_f416_availability.sql` is additief en verandert geen bestaande rij. Het
+gegenereerde deel komt van drizzle-kit; het deel over de exclusieconstraint is met de hand
+toegevoegd en draagt rollbackcommentaar.
+
+| Wijziging | Waarom |
+|---|---|
+| `business_settings.slot_interval_minutes integer NULL` met de check `business_settings_slot_interval` (NULL, of een veelvoud van 5 van 5 tot 240) | Het startinterval is expliciet ingesteld door de eigenaar. NULL = niet ingesteld = geen online uren. Er is geen standaardwaarde en geen seed |
+| Check `booking_requests_schedule_only_when_planned` verwijderd | Een aanvraag in `requested`, `under_review` of `accepted` mag nu een gereserveerd tijdstip dragen. Bestaande kolommen worden hergebruikt: `scheduled_start_at` en `scheduled_end_at` (UTC). De check `booking_requests_schedule_pair` (begin en einde samen, einde na begin) blijft |
+| Exclusieconstraint `booking_requests_no_overlap` opnieuw aangemaakt, nu `WHERE (status <> 'cancelled' AND scheduled_start_at IS NOT NULL)` (voorheen alleen `confirmed` en `completed`) | Eén team: elke actieve rij met een tijdstip, in het Detailcenter of op locatie, sluit overlap uit. PostgreSQL weigert de tweede van twee gelijktijdige transacties (23P01). Een geannuleerde rij geeft haar tijd vrij en houdt haar tijdstip als historiek |
+
+Er is geen nieuwe tabel en geen nieuwe status. De snapshots (prijs, duur, profiel) en hun
+triggers blijven ongewijzigd. `total_duration_minutes` krijgt bij een slotaanvraag meteen de
+serverduur.
+
+Blokkades staan niet in de exclusieconstraint, omdat ze in een andere tabel staan. Ze worden
+geserialiseerd met de advisory lock `hashtext('app.booking_schedule')`, die reservatie,
+bevestiging, blokkades en werkurenwijzigingen allemaal nemen.
+
+**Rollback.** Annuleer de open aanvragen met een tijdstip of wis hun tijdstip. Maak dan de
+constraint opnieuw aan met `WHERE (status IN ('confirmed', 'completed'))`, zet de check terug en
+verwijder de kolom. Dit staat ook als commentaar in de migratie.
+
+Tests:
+- `backend/test/availability.test.ts` (echte PostgreSQL): parallelle POST's, de constraint alleen
+  met twee rauwe transacties, vrijgave door annulering;
+- `backend/test/database.test.ts`: 11 migraties.

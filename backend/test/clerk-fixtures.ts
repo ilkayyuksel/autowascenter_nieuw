@@ -91,6 +91,7 @@ const generous = {
   enquiries: { max: 100_000, timeWindow: "1 minute" },
   mediaUploads: { max: 100_000, timeWindow: "1 minute" },
   mediaFiles: { max: 100_000, timeWindow: "1 minute" },
+  availability: { max: 100_000, timeWindow: "1 minute" },
 };
 
 // Response bodies are arbitrary JSON; every assertion checks concrete values.

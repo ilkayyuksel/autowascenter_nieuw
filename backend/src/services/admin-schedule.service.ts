@@ -1,15 +1,16 @@
 /**
- * Agenda, blocked periods and hours (F3.2).
+ * Agenda, blocked periods and hours (F3.2, F4.16).
  *
- * One detailing team works in the Detailcenter and on site, so every confirmed appointment uses
- * the same capacity. Only confirmed (and completed) appointments occupy it; requests are
- * preferences and never block. The agenda shows what exists: it never generates free slots.
+ * One detailing team works in the Detailcenter and on site, so every slot uses the same capacity.
+ * F4.16: a slot is occupied by a confirmed or completed appointment and by an active request
+ * (requested, under review, accepted) that was submitted with a chosen start time; a request
+ * without a slot is a preference and never blocks. Cancelling a request frees its slot. The agenda
+ * shows what exists; free start times are only calculated by the availability engine.
  *
- * Changes that could invalidate a confirmed appointment take the scheduling lock of
- * repositories/booking-requests.ts (`app.booking_schedule`), so they serialise with
- * scheduleAndConfirm:
- * - a blocked period may not overlap a confirmed appointment (cancel or reschedule it first);
- * - new detailing work hours must still contain every future confirmed appointment.
+ * Changes that could invalidate an occupied slot take the scheduling lock (`app.booking_schedule`),
+ * so they serialise with scheduleAndConfirm and with new reservations:
+ * - a blocked period may not overlap an appointment or reserved request (cancel or move it first);
+ * - new detailing work hours must still contain every future appointment and reservation.
  * The exclusion constraint on booking_requests stays the last line of defence against overlap.
  */
 import { createHash } from "node:crypto";
@@ -48,10 +49,11 @@ const nextDay = (date: string) =>
 
 /**
  * Everything in a period of at most 62 days, in the business time zone:
- * - `appointments`: requests with a planned slot (confirmed, completed, or cancelled after
- *   confirmation, for history); `blocksCapacity` is true only for confirmed and completed;
- * - `requests`: open requests (requested, under review, accepted) whose preferred or alternative
- *   date falls in the period, shown as preferences, never as reservations;
+ * - `appointments`: every row with a slot: confirmed and completed appointments (`appointment`),
+ *   active requests holding a chosen start time (`reservation`, not confirmed) and cancelled ones
+ *   for history (`cancelled_appointment`); `blocksCapacity` is true for all but cancelled rows;
+ * - `requests`: open requests without a slot whose preferred or alternative date falls in the
+ *   period, shown as preferences;
  * - `blockedPeriods` overlapping the period, and the configured detailing work hours.
  */
 export async function scheduleView(
@@ -77,12 +79,14 @@ export async function scheduleView(
       scheduledStartAt: r.scheduledStartAt,
       scheduledEndAt: r.scheduledEndAt,
       totalDurationMinutes: r.totalDurationMinutes,
+      services: sql<string[]>`ARRAY(
+        SELECT i.service_name FROM app.booking_request_items i
+        WHERE i.booking_request_id = "booking_requests"."id" ORDER BY i.sort_order)`,
       version: r.version,
     })
     .from(r)
     .where(
       and(
-        inArray(r.status, ["confirmed", "completed", "cancelled"]),
         sql`${r.scheduledStartAt} IS NOT NULL`,
         sql`tstzrange(${r.scheduledStartAt}, ${r.scheduledEndAt}, '[)') && tstzrange(${start}, ${end}, '[)')`,
       ),
@@ -105,6 +109,7 @@ export async function scheduleView(
     .where(
       and(
         inArray(r.status, ["requested", "under_review", "accepted"]),
+        sql`${r.scheduledStartAt} IS NULL`,
         or(
           and(gte(r.preferredDate, period.from), lte(r.preferredDate, period.to)),
           and(gte(r.alternativeDate, period.from), lte(r.alternativeDate, period.to)),
@@ -124,8 +129,13 @@ export async function scheduleView(
     detailingWorkHours: (await hours(db, "detailing")).days,
     appointments: appointments.map((a) => ({
       ...a,
-      kind: a.status === "cancelled" ? "cancelled_appointment" : "appointment",
-      blocksCapacity: a.status === "confirmed" || a.status === "completed",
+      kind:
+        a.status === "cancelled"
+          ? "cancelled_appointment"
+          : a.status === "confirmed" || a.status === "completed"
+            ? "appointment"
+            : "reservation",
+      blocksCapacity: a.status !== "cancelled",
     })),
     requests: requests.map((q) => ({ ...q, kind: "request", blocksCapacity: false })),
     blockedPeriods: blocks.map(presentBlock),
@@ -198,7 +208,7 @@ function validBlock(block: BlockInput) {
   }
 }
 
-/** Confirmed appointments that a block would cover; such a block is refused. */
+/** Appointments and reserved requests that a block would cover; such a block is refused. */
 async function appointmentsUnderBlock(tx: Executor, block: BlockInput, timeZone: string) {
   const result = await tx.execute<{ reference: string; scheduled_start_at: Date }>(sql`
     WITH b AS (
@@ -206,7 +216,8 @@ async function appointmentsUnderBlock(tx: Executor, block: BlockInput, timeZone:
              ${block.startTime}::time AS start_time, ${block.endTime}::time AS end_time
     )
     SELECT r.reference, r.scheduled_start_at FROM app.booking_requests r, b
-    WHERE r.status = 'confirmed'
+    WHERE r.status IN ('requested', 'under_review', 'accepted', 'confirmed')
+      AND r.scheduled_start_at IS NOT NULL
       AND tstzrange(r.scheduled_start_at, r.scheduled_end_at, '[)') && ${blockedRange(timeZone)}
     ORDER BY r.scheduled_start_at`);
   return result.rows.map((row) => ({
@@ -219,7 +230,7 @@ async function refuseOverAppointments(tx: Executor, block: BlockInput) {
   const { timezone } = await settings(tx);
   const covered = await appointmentsUnderBlock(tx, block, timezone);
   if (covered.length > 0) {
-    throw new DomainError("BLOCK_CONFLICT", "The period covers confirmed appointments", {
+    throw new DomainError("BLOCK_CONFLICT", "The period covers appointments or reservations", {
       appointments: covered,
     });
   }
@@ -466,7 +477,8 @@ export async function putHours(
         .from(bookingRequests)
         .where(
           and(
-            eq(bookingRequests.status, "confirmed"),
+            inArray(bookingRequests.status, ["requested", "under_review", "accepted", "confirmed"]),
+            sql`${bookingRequests.scheduledStartAt} IS NOT NULL`,
             sql`${bookingRequests.scheduledEndAt} > ${(input.now ?? new Date()).toISOString()}::timestamptz`,
           ),
         );
@@ -481,7 +493,7 @@ export async function putHours(
           ) !== null,
       );
       if (conflicts.length > 0) {
-        throw new DomainError("WORK_HOURS_CONFLICT", "Confirmed appointments fall outside", {
+        throw new DomainError("WORK_HOURS_CONFLICT", "Appointments or reservations fall outside", {
           appointments: conflicts.map((a) => ({
             reference: a.reference,
             scheduledStartAt: a.scheduledStartAt,

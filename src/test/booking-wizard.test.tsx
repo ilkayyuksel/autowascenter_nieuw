@@ -10,6 +10,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { Booking } from "@/components/autowas/booking";
 import { WithSite } from "./site-fixtures";
 import type { BookingCustomer } from "@/lib/demo-validation";
+import {
+  availabilityResponse,
+  isAvailabilityUrl,
+  pickSlot,
+  SLOT_0900,
+  SLOT_DAY,
+} from "./availability-fixtures";
 
 async function renderWizard(customer?: Partial<BookingCustomer>) {
   const rootRoute = createRootRoute({
@@ -33,12 +40,6 @@ const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 const next = () => click(/^Verder/);
 const total = () => screen.getByTestId("booking-total");
 
-function futureDate(days: number) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -52,14 +53,16 @@ const bookingCalls = () =>
 beforeEach(() => {
   sessionStorage.clear();
   fetchMock = vi.fn(async (url: string) =>
-    String(url).endsWith("/form-tokens")
-      ? new Response(JSON.stringify({ data: { formToken: "signed-token" } }), { status: 201 })
-      : new Response(
-          JSON.stringify({ data: { reference: "AF-2027-00042", status: "requested" } }),
-          {
-            status: 201,
-          },
-        ),
+    isAvailabilityUrl(url)
+      ? availabilityResponse()
+      : String(url).endsWith("/form-tokens")
+        ? new Response(JSON.stringify({ data: { formToken: "signed-token" } }), { status: 201 })
+        : new Response(
+            JSON.stringify({ data: { reference: "AF-2027-00042", status: "requested" } }),
+            {
+              status: 201,
+            },
+          ),
   );
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -89,10 +92,13 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
     expect(within(total()).getByText("Vanaf € 478")).toBeInTheDocument();
     next();
 
-    expect(screen.getByText(/geen vast tijdslot/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^\d{2}:\d{2}$/ })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Voorkeursdatum"), { target: { value: futureDate(5) } });
-    click(/Namiddag/);
+    // F4.16: only the start times the API answered; nothing is chosen until the customer does.
+    expect(screen.getByText(/pas een/)).toHaveTextContent("bevestigde afspraak");
+    next();
+    expect(
+      await screen.findByText("Kies een datum en een beschikbaar startuur."),
+    ).toBeInTheDocument();
+    await pickSlot("09:00");
     next();
 
     fireEvent.change(screen.getByLabelText("Voornaam"), { target: { value: "Alex" } });
@@ -107,13 +113,14 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
 
     expect(screen.getByRole("heading", { name: "Controleer je aanvraag." })).toBeInTheDocument();
     expect(screen.getByText(/Detailcenter · Raapstraat 34/)).toBeInTheDocument();
-    expect(screen.getByText("Namiddag")).toBeInTheDocument();
+    expect(screen.getByText(/09:00–11:00 \(nog niet bevestigd\)/)).toBeInTheDocument();
     expect(screen.getByText(/ligt pas\s+vast na onze bevestiging/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /e-mail|WhatsApp/ })).toBeNull();
     click(/Aanvraag versturen/);
 
     const sent = await screen.findByTestId("booking-sent");
-    expect(sent).toHaveTextContent("Je afspraak is nog niet definitief bevestigd.");
+    expect(sent).toHaveTextContent("Je afspraak is nog niet definitief bevestigd");
+    expect(sent).toHaveTextContent("gekozen tijdstip voor je gereserveerd");
     expect(sent).toHaveTextContent("AF-2027-00042");
     const calls = bookingCalls();
     expect(calls).toHaveLength(1);
@@ -126,7 +133,7 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
       location: "detailcenter",
       coveredGarage: null,
       vehicle: { category: "suv" },
-      preference: { date: futureDate(5), alternativeDate: null, period: "afternoon" },
+      slot: { startAt: SLOT_0900 },
       customer: {
         firstName: "Alex",
         lastName: "Voorbeeld",
@@ -139,7 +146,8 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
     });
     expect(body.services).toEqual(["interior", "polish-1"]);
     expect(body).not.toHaveProperty("address");
-    expect(document.body.textContent).not.toMatch(/afspraak is bevestigd|geboekt|gereserveerd/i);
+    expect(body).not.toHaveProperty("preference");
+    expect(document.body.textContent).not.toMatch(/afspraak is bevestigd|geboekt/i);
     expect(sessionStorage.getItem("autowas-booking-request") ?? "").not.toContain(
       "alex@example.be",
     );
@@ -166,7 +174,16 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
     click(/Velgen coating/);
     expect(within(total()).getByText("€ 394")).toBeInTheDocument();
     next();
-    expect(screen.getByRole("heading", { name: "Wanneer past het jou?" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Kies een datum en startuur." }),
+    ).toBeInTheDocument();
+    // On location the postcode and garage answer go to the availability API as well.
+    await screen.findByTestId("slot-picker");
+    const asked = fetchMock.mock.calls.map(([url]) => String(url)).find(isAvailabilityUrl)!;
+    expect(asked).toContain("location=on_site");
+    expect(asked).toContain("postcode=2000");
+    expect(asked).toContain("coveredGarage=true");
+    expect(asked).toContain(`vehicle=compact`);
   });
 
   it("prefills contact details from a signed-in profile", async () => {
@@ -177,7 +194,7 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
     next();
     click(/Diep clean interieur/);
     next();
-    fireEvent.change(screen.getByLabelText("Voorkeursdatum"), { target: { value: futureDate(3) } });
+    await pickSlot("13:30");
     next();
     expect(screen.getByLabelText("Voornaam")).toHaveValue("Robin");
     expect(screen.getByLabelText("E-mailadres")).toHaveValue("robin@example.be");

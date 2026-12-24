@@ -1,19 +1,14 @@
 import {
   euros,
   linePrice,
-  totalDuration,
   type BookingLocation,
   type BookingModel,
   type BookingQuote,
   type VehicleId,
   type ZoneId,
 } from "./booking";
-import {
-  bookingCustomerSchema,
-  dateSchema,
-  fieldErrors,
-  type BookingCustomer,
-} from "./demo-validation";
+import { bookingCustomerSchema, fieldErrors, type BookingCustomer } from "./demo-validation";
+import { slotLabel } from "./availability";
 import type { OwnProfile } from "./account-api";
 import { regionDirectory } from "./regions";
 import type { MessageField } from "./site";
@@ -27,16 +22,10 @@ export type CenterAddress = { street: string; postcode: string; city: string };
  */
 
 /**
- * A detailing request as the customer composes it. Date and period are preferences only:
- * there is no availability check yet, so nothing in this draft is a reserved slot.
+ * A detailing request as the customer composes it. F4.16: the date and start time are chosen from
+ * the start times the API calculated (GET /availability); the server checks them again and
+ * reserves the slot when the request is sent. That is still not a confirmed appointment.
  */
-export type PreferredPeriod = "voormiddag" | "namiddag" | "geen-voorkeur";
-
-export const preferredPeriods: { id: PreferredPeriod; label: string; hint: string }[] = [
-  { id: "voormiddag", label: "Voormiddag", hint: "Liefst voor de middag" },
-  { id: "namiddag", label: "Namiddag", hint: "Liefst na de middag" },
-  { id: "geen-voorkeur", label: "Geen voorkeur", hint: "Elk moment van de dag" },
-];
 
 export type BookingDraft = {
   location: BookingLocation | "";
@@ -48,9 +37,12 @@ export type BookingDraft = {
   serviceIds: string[];
   /** Covered, dust-free garage on location: null = not answered yet. */
   garage: boolean | null;
+  /** Calendar date (YYYY-MM-DD) whose start times are shown. */
   date: string;
-  alternativeDate: string;
-  period: PreferredPeriod;
+  /** ISO start moment exactly as the API offered it; "" = no start time chosen. */
+  slotStart: string;
+  /** Total duration the API calculated for the chosen selection, for the summary only. */
+  slotDuration: number | null;
   customer: BookingCustomer;
 };
 
@@ -72,28 +64,33 @@ export const emptyDraft: BookingDraft = {
   serviceIds: [],
   garage: null,
   date: "",
-  alternativeDate: "",
-  period: "geen-voorkeur",
+  slotStart: "",
+  slotDuration: null,
   customer: emptyCustomer,
 };
+
+/** Fields that decide which start times exist; changing one makes a chosen time invalid. */
+export const planningFields = ["location", "postcode", "vehicle", "serviceIds", "garage"] as const;
+
+/** Applies a change; a different selection clears the chosen date and start time (F4.16). */
+export function withChange(previous: BookingDraft, patch: Partial<BookingDraft>): BookingDraft {
+  const next = { ...previous, ...patch };
+  const replanned = planningFields.some(
+    (field) => JSON.stringify(previous[field]) !== JSON.stringify(next[field]),
+  );
+  return replanned ? { ...next, date: "", slotStart: "", slotDuration: null } : next;
+}
 
 export const bookingSteps = [
   { id: "locatie", label: "Locatie", title: "Waar mogen we je wagen verzorgen?" },
   { id: "voertuig", label: "Voertuig", title: "Welke wagen mogen we behandelen?" },
   { id: "behandeling", label: "Behandeling", title: "Kies je behandeling." },
-  { id: "moment", label: "Moment", title: "Wanneer past het jou?" },
+  { id: "moment", label: "Moment", title: "Kies een datum en startuur." },
   { id: "gegevens", label: "Gegevens", title: "Hoe bereiken we je?" },
   { id: "overzicht", label: "Overzicht", title: "Controleer je aanvraag." },
 ] as const;
 
 export const LAST_STEP = bookingSteps.length - 1;
-
-/** Furthest preferred date the form accepts: one year ahead. */
-export function latestPreferredDate(today: string) {
-  const d = new Date(`${today}T12:00:00`);
-  d.setFullYear(d.getFullYear() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 export const zoneFor = (model: BookingModel, draft: BookingDraft): ZoneId | "" =>
   draft.location === "Op locatie" ? model.suggestZone(draft.postcode) : "";
@@ -116,25 +113,22 @@ export type StepField =
   | "vehicleModel"
   | "garage"
   | "services"
-  | "date"
-  | "alternativeDate"
-  | "period"
+  | "slot"
   | keyof BookingCustomer;
 export type StepErrors = Partial<Record<StepField, string>>;
 
-function dateError(value: string, today: string, label: string) {
-  if (!dateSchema.safeParse(value).success) return `Kies een geldige ${label}.`;
-  if (value < today) return `Een ${label} kan niet in het verleden liggen.`;
-  if (value > latestPreferredDate(today)) return `Kies een ${label} binnen het komende jaar.`;
-  return "";
-}
-
-/** Field errors for one step; an empty object means the step is complete. */
+/**
+ * Field errors for one step; an empty object means the step is complete. `offered` tells step 3
+ * whether the chosen start time is among the API's current answer (undefined = not loaded yet;
+ * the server checks again when the request is sent).
+ */
 export function stepErrors(
   model: BookingModel,
   draft: BookingDraft,
   step: number,
-  today: string,
+  // Kept for callers that pass the local date; start times come from the API (F4.16).
+  _today: string,
+  offered?: (startAt: string) => boolean,
 ): StepErrors {
   const errors: StepErrors = {};
   if (step === 0) {
@@ -177,16 +171,9 @@ export function stepErrors(
     if (problems.length) errors.services = problems.join(" ");
   }
   if (step === 3) {
-    const main = dateError(draft.date, today, "voorkeursdatum");
-    if (main) errors.date = main;
-    if (draft.alternativeDate) {
-      const alt = dateError(draft.alternativeDate, today, "alternatieve datum");
-      if (alt) errors.alternativeDate = alt;
-      else if (draft.alternativeDate === draft.date)
-        errors.alternativeDate = "Kies een andere datum dan je eerste voorkeur.";
-    }
-    if (!preferredPeriods.some((p) => p.id === draft.period))
-      errors.period = "Kies een voorkeursperiode.";
+    if (!draft.slotStart) errors.slot = "Kies een datum en een beschikbaar startuur.";
+    else if (offered && !offered(draft.slotStart))
+      errors.slot = "Dit startuur is niet meer beschikbaar. Kies een ander tijdstip.";
   }
   if (step === 4)
     Object.assign(errors, fieldErrors(bookingCustomerSchema.safeParse(draft.customer)));
@@ -238,11 +225,18 @@ export function restoreDraft(raw: string | null, vehicleIds?: readonly string[])
       ? data.serviceIds.filter((id): id is string => typeof id === "string").slice(0, 20)
       : [],
     garage: typeof data.garage === "boolean" ? data.garage : null,
-    date: text(data.date, 10),
-    alternativeDate: text(data.alternativeDate, 10),
-    period: preferredPeriods.some((p) => p.id === data.period)
-      ? (data.period as PreferredPeriod)
-      : "geen-voorkeur",
+    date: /^\d{4}-\d{2}-\d{2}$/.test(text(data.date, 10)) ? text(data.date, 10) : "",
+    // Only a well-formed moment survives; the wizard checks it against the API before using it.
+    slotStart:
+      typeof data.slotStart === "string" && !Number.isNaN(Date.parse(data.slotStart))
+        ? data.slotStart.slice(0, 40)
+        : "",
+    slotDuration:
+      typeof data.slotDuration === "number" &&
+      Number.isInteger(data.slotDuration) &&
+      data.slotDuration > 0
+        ? data.slotDuration
+        : null,
     customer: {
       firstName: text(customer.firstName, 60),
       lastName: text(customer.lastName, 80),
@@ -305,7 +299,7 @@ export function travelLabel(model: BookingModel, draft: BookingDraft, quote: Boo
     : `${zone.name} · + ${euros(quote?.travelFee ?? zone.fee)}`;
 }
 
-/** Readable "label: value" summary of a completed request (preferences, never a confirmed slot). */
+/** Readable "label: value" summary of a completed request (a chosen start time, never a confirmed one). */
 export function requestFields(
   model: BookingModel,
   draft: BookingDraft,
@@ -313,11 +307,6 @@ export function requestFields(
 ): MessageField[] {
   const quote = quoteForDraft(model, draft);
   const vehicle = model.vehicles.find((v) => v.id === draft.vehicle)?.name ?? "";
-  const period = preferredPeriods.find((p) => p.id === draft.period)?.label ?? "";
-  const duration =
-    draft.vehicle && draft.location
-      ? totalDuration(draft.serviceIds, draft.vehicle, undefined, draft.location)
-      : null;
   return [
     ["Locatie", locationLabel(draft, center)],
     ["Voertuig", [vehicle, draft.vehicleModel.trim()].filter(Boolean).join(" · ")],
@@ -331,13 +320,11 @@ export function requestFields(
     ],
     ["Verplaatsing", travelLabel(model, draft, quote)],
     ["Prijsindicatie (incl. btw)", totalLabel(quote)],
-    ["Voorkeursdatum", formatDate(draft.date)],
-    ["Alternatieve datum", formatDate(draft.alternativeDate)],
-    ["Voorkeursperiode", period],
     [
-      "Behandelingsduur",
-      duration === null ? "Nog te bepalen door Autowascenter" : `${duration} minuten`,
+      "Gekozen startuur (nog niet bevestigd)",
+      draft.slotStart ? slotLabel(draft.slotStart, draft.slotDuration) : "",
     ],
+    ["Behandelingsduur", draft.slotDuration === null ? "" : `${draft.slotDuration} minuten`],
     ["Naam", `${draft.customer.firstName.trim()} ${draft.customer.lastName.trim()}`.trim()],
     ["E-mail", draft.customer.email],
     ["Telefoon", draft.customer.phone],

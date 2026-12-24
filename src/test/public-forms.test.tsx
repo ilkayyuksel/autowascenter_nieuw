@@ -238,8 +238,8 @@ describe("public API client", () => {
       serviceIds: ["interior", "exterior", "seats"],
       garage: false,
       date: "2027-03-01",
-      alternativeDate: "2027-03-02",
-      period: "voormiddag" as const,
+      slotStart: "2027-03-01T08:00:00.000Z",
+      slotDuration: 120,
       customer: { firstName: "A", lastName: "B", email: "a@b.be", phone: "0470000000", notes: " " },
     };
     const quote = bookingQuote(draft.serviceIds, "suv", "Op locatie", "cities");
@@ -250,10 +250,16 @@ describe("public API client", () => {
       coveredGarage: false,
       vehicle: { category: "suv" },
       services: ["interior", "exterior", "seats"],
-      preference: { date: "2027-03-01", alternativeDate: "2027-03-02", period: "morning" },
+      slot: { startAt: "2027-03-01T08:00:00.000Z" },
       customer: { firstName: "A", lastName: "B", email: "a@b.be", phone: "0470000000" },
       expectedTotalCents: 39700,
     });
+  });
+
+  it("never builds a request without a chosen start time", () => {
+    expect(() =>
+      bookingPayload({ ...emptyDraft, location: "Detailcenter", vehicle: "suv" }, null),
+    ).toThrow();
   });
 
   it("only a 200/201 with data counts as stored; internal errors never reach the visitor", async () => {

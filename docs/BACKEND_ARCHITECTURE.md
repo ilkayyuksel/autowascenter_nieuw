@@ -775,3 +775,25 @@ Schema en migraties: `DATABASE_DESIGN.md` §15. API: `API_SPECIFICATION.md` §11
 
 Opslag, limieten, retentie en back-up: `MEDIA_STORAGE.md`. API: `API_SPECIFICATION.md` §12.
 Databank: `DATABASE_DESIGN.md` §16.
+
+## 22. Beschikbaarheid en tijdslotreservatie (F4.16)
+
+| Laag | Bestand |
+|---|---|
+| Rekenregels (puur, gedeeld) | `packages/domain/src/availability.ts`: `dayAvailability`, `isAvailableStart`, `zonedTimeToUtc` (zomer- en wintertijd), `isValidSlotInterval` |
+| Gegevens en controle | `backend/src/repositories/availability.ts`: `loadPlanningConfig`, `resolveSelection`, `busyPeriods`, `computeAvailability`, `verifySlot`, `blockedRange` |
+| Publiek antwoord | `backend/src/services/availability.service.ts` (`publicAvailability`, Nederlandse statusteksten) |
+| Route | `GET /api/v1/availability` in `routes/public.ts`, schema `availabilityQuery` in `schemas/public.ts`, rate limit `availability` (60/min) |
+| Reservatie | `createBookingRequest` in `repositories/booking-requests.ts`: advisory lock, `verifySlot` en insert met `scheduled_start_at`/`scheduled_end_at` in één transactie; 23P01 wordt `SLOT_UNAVAILABLE` |
+| Admin | `admin-schedule.service.ts`: reservaties in de agenda, conflicten bij blokkades en werkuren; `PATCH /admin/settings` met `slotIntervalMinutes` |
+| Website | `src/lib/availability.ts` (client, nooit een throw, `no-store`), `src/components/autowas/slot-picker.tsx` (`useAvailability`, `SlotPicker`), stap 3 van `booking.tsx`, draft in `booking-request.ts` (`withChange` wist het slot bij een wijziging) |
+
+- Er is één berekening. De publieke lijst en de controle bij het reserveren gebruiken dezelfde
+  functie. Wat de klant ziet, is dus wat de server aanvaardt, behalve wanneer iemand anders het
+  uur intussen nam: dan volgt `409`.
+- De API geeft alleen data, starturen, duur, tijdzone en status terug. Bezette periodes worden
+  intern als begin en einde geladen en verlaten de server nooit.
+- Niet ingevuld (zie `BOOKING_DOMAIN_RULES.md` §16.2): reistijd, buffers, minimale
+  voorbereidingstijd en meerdere teams.
+
+API: `API_SPECIFICATION.md` §14. Databank: `DATABASE_DESIGN.md` §18.

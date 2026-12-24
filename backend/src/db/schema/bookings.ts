@@ -29,9 +29,12 @@ import { customers, customerVehicles, staffMembers } from "./people.ts";
 import { services, travelZones, vehicleCategories } from "./catalog.ts";
 
 /**
- * A booking request with a snapshot of what the customer saw. A request is a preference; it becomes
- * an appointment only when staff confirm it with a schedule, a final price and customer agreement.
- * Overlap of confirmed appointments is prevented by an exclusion constraint (migration 0001).
+ * A booking request with a snapshot of what the customer saw. It becomes a definitive appointment
+ * only when staff confirm it with a final price and customer agreement. F4.16: a request submitted
+ * with a chosen start time already holds that slot (scheduled_start_at/scheduled_end_at) while it
+ * is active; the exclusion constraint of migration 0010 keeps every active slot (requested, under
+ * review, accepted, confirmed, completed) free of overlap. Cancelled rows keep their times as
+ * history and no longer occupy capacity.
  */
 export const bookingRequests = app.table(
   "booking_requests",
@@ -145,10 +148,6 @@ export const bookingRequests = app.table(
     check(
       "booking_requests_schedule_pair",
       sql`(${t.scheduledStartAt} IS NULL) = (${t.scheduledEndAt} IS NULL) AND (${t.scheduledEndAt} IS NULL OR ${t.scheduledEndAt} > ${t.scheduledStartAt})`,
-    ),
-    check(
-      "booking_requests_schedule_only_when_planned",
-      sql`${t.scheduledStartAt} IS NULL OR ${t.status} IN ('confirmed', 'completed', 'cancelled')`,
     ),
     check(
       "booking_requests_confirmed_complete",

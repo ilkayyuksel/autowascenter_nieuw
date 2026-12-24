@@ -193,6 +193,24 @@ export function fromDomainError(error: DomainError): ApiError {
           },
         },
       );
+    // F4.16: never anything about the other booking (who, which reference): only that it is gone.
+    case "SLOT_UNAVAILABLE":
+      return new ApiError(
+        409,
+        "SLOT_UNAVAILABLE",
+        "Dit tijdstip is net niet meer beschikbaar. Kies een ander startuur; je gegevens blijven bewaard.",
+      );
+    case "PLANNING_UNAVAILABLE":
+      return new ApiError(
+        422,
+        "PLANNING_UNAVAILABLE",
+        "Voor deze keuze kan je online nog geen tijdstip kiezen. Neem contact met ons op.",
+        { extra: { status: details["status"] } },
+      );
+    case "AVAILABILITY_RANGE":
+      return new ApiError(400, "VALIDATION_ERROR", "Controleer de ingevulde gegevens.", {
+        fields: { to: "Kies een periode van hoogstens 62 dagen, met het einde na het begin." },
+      });
     case "DURATION_NOT_CONFIGURED":
       return new ApiError(
         422,
@@ -238,7 +256,7 @@ export function fromDomainError(error: DomainError): ApiError {
       return new ApiError(
         409,
         "SCHEDULE_CONFLICT",
-        "Dit tijdvak overlapt met een andere afspraak.",
+        "Dit tijdvak overlapt met een andere afspraak of gereserveerde aanvraag.",
         {
           extra: details["reference"] ? { reference: details["reference"] } : {},
         },
@@ -299,14 +317,14 @@ export function fromDomainError(error: DomainError): ApiError {
       return new ApiError(
         409,
         "BLOCK_CONFLICT",
-        "Deze periode overlapt bevestigde afspraken. Herplan of annuleer die eerst.",
+        "Deze periode overlapt afspraken of gereserveerde aanvragen. Herplan of annuleer die eerst.",
         { extra: { appointments: details["appointments"] } },
       );
     case "WORK_HOURS_CONFLICT":
       return new ApiError(
         409,
         "WORK_HOURS_CONFLICT",
-        "Bevestigde afspraken vallen buiten deze werkuren. Herplan die eerst.",
+        "Afspraken of gereserveerde aanvragen vallen buiten deze werkuren. Herplan of annuleer die eerst.",
         { extra: { appointments: details["appointments"] } },
       );
     case "DURATION_EXCEEDS_WORK_DAY":
@@ -452,7 +470,7 @@ export function fromDatabaseError(error: unknown): ApiError | null {
       return new ApiError(
         409,
         "SCHEDULE_CONFLICT",
-        "Dit tijdvak overlapt met een andere afspraak.",
+        "Dit tijdvak overlapt met een andere afspraak of gereserveerde aanvraag.",
       );
     case "23505":
       return new ApiError(409, "CONFLICT", "Deze gegevens bestaan al.");

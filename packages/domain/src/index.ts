@@ -12,3 +12,4 @@ export * from "./rules.ts";
 export * from "./durations.ts";
 export * from "./booking-status.ts";
 export * from "./schedule.ts";
+export * from "./availability.ts";

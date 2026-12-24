@@ -51,8 +51,10 @@ const blockLabel = (b: BlockedPeriod) =>
   }`;
 
 /**
- * Day, week and list views of what the API has planned. Only confirmed appointments occupy time;
- * open requests are shown as the customer's preference, never as a slot. No free slots are shown.
+ * Day, week and list views of what the API has planned. Confirmed appointments and reservations
+ * (an open request with the start time the customer chose, F4.16) occupy the one team's time;
+ * requests without a chosen time are shown as the customer's preference. Free start times are
+ * only calculated by the API for the booking wizard; this view shows what exists.
  */
 export function Agenda() {
   const [search, setSearch] = useAdminSearch();
@@ -120,8 +122,9 @@ export function Agenda() {
         </strong>
       </div>
       <p className="adm-note">
-        Alleen “Ingepland (bevestigd)” neemt tijd in. Open aanvragen tonen de voorkeur van de klant;
-        er worden geen vrije tijdsloten berekend of voorgesteld.
+        Bevestigde afspraken en gereserveerde aanvragen (door de klant gekozen startuur, nog niet
+        bevestigd) nemen tijd in van het ene detailingteam, in het Detailcenter en op locatie.
+        Annuleren geeft het tijdstip vrij. Aanvragen zonder gekozen tijdstip tonen de voorkeur.
       </p>
       <Loaded query={schedule}>
         {(data) => (
@@ -169,6 +172,9 @@ export function Agenda() {
                         {zonedParts(a.scheduledEndAt, BUSINESS_TZ).time}
                       </strong>{" "}
                       <StatusBadge status={a.status} />
+                      {a.kind === "reservation" && (
+                        <Badge tone="request">Gereserveerd · nog niet bevestigd</Badge>
+                      )}
                       <span>
                         <Link
                           to="/admin"
@@ -183,6 +189,7 @@ export function Agenda() {
                         {locationLabel[a.location]}
                         {a.travelZoneName ? ` (${a.travelZoneName})` : ""} · duur{" "}
                         {formatMinutes(a.totalDurationMinutes)}
+                        {a.services?.length ? ` · ${a.services.join(", ")}` : ""}
                       </small>
                     </div>
                   ))}
@@ -235,7 +242,7 @@ function ConflictList({ error }: { error: AdminApiError | null }) {
   if (!Array.isArray(list) || !list.length) return null;
   return (
     <div className="adm-warning" role="note">
-      <strong>Deze bevestigde afspraken vallen in de blokkade:</strong>
+      <strong>Deze afspraken of gereserveerde aanvragen vallen in de blokkade:</strong>
       <ul>
         {(list as { reference?: string; scheduledStartAt?: string }[]).map((a) => (
           <li key={`${a.reference}`}>

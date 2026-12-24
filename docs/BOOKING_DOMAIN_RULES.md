@@ -591,3 +591,107 @@ planningsontwerp.
 - Een gastdraft blijft bewaard wanneer de gast zich aanmeldt (de aanmeldredirect mag de aanvraag
   niet verliezen). Het profiel vult dan alleen de lege velden aan.
 
+
+## 16. F4.16: echte beschikbaarheid en tijdslotreservatie
+
+Sinds F4.16 kiest de klant een echte datum en een echt startuur. De voorkeursdatum plus periode
+verdwijnt uit de publieke wizard. Er is één beschikbaarheidsmotor, aan de serverkant:
+`packages/domain/src/availability.ts` (pure rekenregels) en `backend/src/repositories/availability.ts`
+(gegevens uit PostgreSQL). Website, publieke API en reservatie gebruiken dezelfde berekening.
+
+### 16.1 Wat bepaalt een vrij startuur
+
+1. **Totale duur.** Per gekozen behandeling (hoofdbehandeling en extra's) wordt de duur opgezocht
+   met dezelfde resolutie als bij het boeken (§7): voertuig plus locatie, dan voertuig, dan
+   locatie, dan de standaardduur van de behandeling. De duren worden opgeteld.
+   - Ontbreekt er één, dan is de status `duration_not_configured` en worden er geen uren getoond.
+   - `missingServices` noemt dan de behandelingen zonder duur, zodat de eigenaar ze kan instellen
+     in het bestaande adminscherm Behandelingsduur.
+2. **Werkuren.** Alleen `detailing_work_hours` telt. De openingsuren van de carwash worden nooit
+   gebruikt (de carwash blijft walk-in). Ontbreken ze, dan is de status `work_hours_not_configured`.
+3. **Startinterval.** `business_settings.slot_interval_minutes` bepaalt de afstand tussen de
+   startmomenten.
+   - Het is een veelvoud van 5, van 5 tot 240 minuten, en wordt ingesteld in Admin → Instellingen.
+   - Het raster begint bij het openingsuur van de dag.
+   - `NULL` betekent niet ingesteld: de status is dan `slot_interval_not_configured` en er zijn geen
+     uren. Er is geen verborgen standaardwaarde.
+4. **Binnen één dag.** Een start telt alleen als de hele duur eindigt vóór of op het sluituur van
+   diezelfde dag. Er zijn geen afspraken over meerdere dagen.
+5. **Bezet.** Een start valt af als `[start, start + duur)` overlapt met:
+   - een niet-geannuleerde aanvraag met een gereserveerd tijdstip (`requested`, `under_review`,
+     `accepted`, `confirmed` of `completed`);
+   - een blokkade (`blocked_periods`).
+   Intervallen zijn halfopen: eindigen precies op het begin van een andere afspraak mag.
+6. **Eén team.** Er is één detailingteam. Detailcenter en op locatie delen dezelfde capaciteit: een
+   afspraak op locatie blokkeert het detailcenter en omgekeerd.
+7. **Tijd.**
+   - Alles wordt gerekend in Europe/Brussels en opgeslagen in UTC.
+   - Een uur dat door de zomertijd niet bestaat, wordt overgeslagen.
+   - Een uur dat in de herfst twee keer voorkomt, krijgt de eerste keer.
+   - De duur is altijd echte verstreken tijd.
+   - Een startuur in het verleden of op dit moment wordt nooit getoond.
+8. **Horizon.** Van vandaag tot `max_preference_days_ahead` (in de admin: "Afspraken boekbaar tot").
+   Eén aanvraag van de wizard vraagt 28 dagen op; de API staat maximaal 62 dagen per verzoek toe.
+
+### 16.2 Niet ingesteld en dus niet verzonnen
+
+Deze punten zijn bewust niet ingevuld. Ze zijn open configuratiepunten voor de eigenaar:
+
+- **Reistijd** naar een adres op locatie. Er wordt geen reistijd en geen buffer opgeteld; een afspraak
+  op locatie neemt alleen de behandelingsduur in.
+- **Pauze tussen afspraken.** Er is geen buffer.
+- **Minimale voorbereidingstijd** (bijvoorbeeld "niet vandaag" of "minstens 24 uur vooraf"). Elk
+  startuur na het huidige moment kan gekozen worden.
+- **Meerdere teams of parallelle capaciteit.** De capaciteit is altijd één.
+
+Wil de eigenaar een van deze punten, dan komt er een expliciete instelling bij. Er komt geen
+hardgecodeerde waarde.
+
+### 16.3 Reserveren
+
+- `POST /api/v1/booking-requests` verlangt `slot.startAt`. In één transactie gebeurt het volgende:
+  1. De selectie, prijs, zone en duur worden gecontroleerd zoals voorheen.
+  2. Een advisory lock (`app.booking_schedule`) wordt genomen. Dezelfde lock gebruiken
+     `scheduleAndConfirm`, blokkades en werkurenwijzigingen.
+  3. De beschikbaarheid wordt opnieuw berekend met de duur zoals de server die nu kent.
+  4. De aanvraag wordt aangemaakt met `scheduled_start_at` en `scheduled_end_at`.
+- Is het tijdstip intussen bezet, dan antwoordt de API `409 SLOT_UNAVAILABLE` zonder details over
+  de andere boeking. De wizard haalt dan de uren opnieuw op; de klantgegevens blijven staan.
+- PostgreSQL bewaakt hetzelfde. De exclusieconstraint `booking_requests_no_overlap` geldt voor
+  elke niet-geannuleerde rij met een tijdstip. Twee gelijktijdige transacties kunnen dus nooit
+  overlappen, ook niet buiten de applicatie om (fout 23P01, die als `SLOT_UNAVAILABLE` wordt
+  teruggegeven).
+- Een slotaanvraag bewaart ook `preferred_date` (de lokale datum van het slot) met
+  `preferred_period = no_preference`. Zo blijven het dagquotum, de snapshots en de bestaande
+  rapportage werken.
+
+### 16.4 Levenscyclus
+
+- **Gereserveerd is niet bevestigd.** De statussen blijven ongewijzigd. Een aanvraag met een
+  gekozen tijdstip is `requested` tot medewerkers ze behandelen. Alleen `confirmed` is een
+  definitieve afspraak, met dezelfde regels als voorheen: aanvaarde eindprijs, ingestelde duur en
+  geen conflict.
+- **Bevestigen** gebeurt met `POST /admin/booking-requests/:id/schedule`. Het voorgestelde tijdstip
+  is het gereserveerde. Een ander tijdstip mag, als het niet overlapt met andere afspraken of
+  reservaties. De eigen reservatie telt daarbij niet mee.
+- **Capaciteit.** Een actieve aanvraag houdt haar tijdstip vast tot ze geannuleerd wordt: door de
+  klant (`requested`, `under_review` of `accepted`, zoals in F4.9) of door een medewerker. Weigeren
+  is annuleren met een reden. Er is geen automatische vervaltermijn.
+- **Annuleren geeft het tijdstip meteen vrij.** De exclusieconstraint sluit `cancelled` uit; de rij
+  behoudt haar tijdstip als historiek.
+- **Verplaatsen** (`confirmed` → `accepted`) wist het tijdstip zoals voorheen. Het team kiest daarna
+  een nieuw tijdstip met `schedule`.
+- **Blokkades en werkuren.** Een blokkade of werkurenwijziging die een afspraak of een
+  gereserveerde aanvraag zou raken, wordt geweigerd (`BLOCK_CONFLICT` of `WORK_HOURS_CONFLICT`).
+
+### 16.5 Wizard
+
+- **Volgorde.** Locatie → voertuig → behandelingen (zoals voorheen; de behandelingen hangen af van
+  locatie en voertuig) → datum en startuur → gegevens → overzicht.
+- **Wijzigen.** Wie locatie, postcode, voertuig, behandelingen of overdekte ruimte wijzigt, verliest
+  de gekozen datum en het gekozen uur, en de uren worden opnieuw opgehaald.
+- **Verouderde uren.** Uren worden nooit gecachet (`staleTime 0`, `no-store`). Een gekozen uur dat
+  niet meer wordt aangeboden, wordt gewist met een melding.
+- **Storing.** Is de API onbereikbaar, dan toont de wizard een foutmelding met "Opnieuw proberen".
+  Er worden geen uren verzonnen en de ingevulde gegevens blijven staan.
+- **Profiel.** De profielvulling (F4.12) blijft ongewijzigd.

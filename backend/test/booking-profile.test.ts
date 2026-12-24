@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { bookingRequests, customers, staffMembers } from "../src/db/schema/index.ts";
 import { createAuthenticatedApi, dayAhead, token, userId, type Json } from "./clerk-fixtures.ts";
+import { configurePlanning, localStart } from "./planning.ts";
 
 let api: Awaited<ReturnType<typeof createAuthenticatedApi>>;
 const ME = "/api/v1/me";
@@ -64,7 +65,7 @@ async function body(place: Place = detailcenter, extra: Json = {}) {
     coveredGarage: null,
     vehicle: { category: vehicle },
     services,
-    preference: { date: dayAhead(day), alternativeDate: null, period: "morning" },
+    slot: { startAt: localStart(dayAhead(day), "09:00") },
     customer: { ...person, email: "getypt@example.be" },
     expectedTotalCents: await quoteFor(place, services, vehicle),
     ...extra,
@@ -120,6 +121,8 @@ async function staffRows() {
 
 before(async () => {
   api = await createAuthenticatedApi();
+  // F4.16 test fixture: bookings carry a chosen start time, which needs configured planning.
+  await configurePlanning(api.t.pool);
   for (const name of [
     "particulier",
     "zaak",

@@ -44,11 +44,13 @@ export const bookingRequestInput = z
       })
       .strict(),
     services: z.array(slug).min(1, "Kies minstens één behandeling.").max(20),
-    preference: z
+    /**
+     * F4.16: the start time chosen from GET /availability. The server checks it again, recalculates
+     * the duration and reserves the slot atomically; a taken slot gives 409 SLOT_UNAVAILABLE.
+     */
+    slot: z
       .object({
-        date: isoDate,
-        alternativeDate: isoDate.nullable().optional(),
-        period: z.enum(["morning", "afternoon", "no_preference"], "Kies een voorkeursperiode."),
+        startAt: z.iso.datetime({ offset: true, message: "Kies een beschikbaar startuur." }),
       })
       .strict(),
     /** Shape only; the content is validated with bookingCustomerSchema from the website. */
@@ -74,6 +76,33 @@ export const bookingRequestInput = z
     }
   });
 export type BookingRequestInput = z.infer<typeof bookingRequestInput>;
+
+const csvSlugs = z
+  .string()
+  .max(1000)
+  .transform((value) => value.split(",").filter(Boolean))
+  .pipe(z.array(slug).min(1, "Kies minstens één behandeling.").max(20));
+
+/**
+ * GET /availability (F4.16): the same selection as a booking request, as query parameters
+ * (`services` comma-separated), plus a range of calendar dates in the business time zone.
+ */
+export const availabilityQuery = z
+  .object({
+    services: csvSlugs,
+    vehicle: slug,
+    location,
+    postcode: postcode.optional(),
+    coveredGarage: z.enum(["true", "false"]).optional(),
+    from: isoDate,
+    to: isoDate,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.location === "on_site" && !value.postcode)
+      ctx.addIssue({ code: "custom", path: ["postcode"], message: "Vul je postcode in." });
+  });
+export type AvailabilityQuery = z.infer<typeof availabilityQuery>;
 
 export const pricesQuery = z
   .object({ vehicle: slug.optional(), location: location.optional() })

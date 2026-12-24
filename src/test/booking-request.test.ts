@@ -5,7 +5,6 @@ import {
   bookingSteps,
   emptyDraft,
   firstIncompleteStep,
-  latestPreferredDate,
   locationLabel,
   prefillCustomer,
   quoteForDraft,
@@ -14,6 +13,7 @@ import {
   stepErrors,
   totalLabel,
   travelLabel,
+  withChange,
   type BookingDraft,
 } from "@/lib/booking-request";
 import { bookingCustomerSchema } from "@/lib/demo-validation";
@@ -53,7 +53,9 @@ const complete: BookingDraft = {
   vehicle: "suv",
   serviceIds: ["interior", "exterior"],
   date: "2026-12-20",
-  period: "voormiddag",
+  // 09:00 in Brussels (winter time), exactly as the availability API offers it.
+  slotStart: "2026-12-20T08:00:00.000Z",
+  slotDuration: 120,
   customer: {
     firstName: "Alex",
     lastName: "Voorbeeld",
@@ -322,9 +324,13 @@ describe("booking wizard: durations are never invented", () => {
     ).toBeNull();
   });
 
-  it("says in the request that the duration is still to be set", () => {
+  it("states the duration only as the API calculated it, never a local guess", () => {
     const fields = Object.fromEntries(requestFields(model, complete, center));
-    expect(fields["Behandelingsduur"]).toBe("Nog te bepalen door Autowascenter");
+    expect(fields["Behandelingsduur"]).toBe("120 minuten");
+    const none = Object.fromEntries(
+      requestFields(model, { ...complete, slotStart: "", slotDuration: null }, center),
+    );
+    expect(none["Behandelingsduur"]).toBe("");
   });
 
   it("supports per-vehicle and per-location durations once configured", () => {
@@ -334,25 +340,39 @@ describe("booking wizard: durations are never invented", () => {
   });
 });
 
-describe("booking wizard: preferred moment", () => {
-  it("accepts a future preference and an optional different alternative", () => {
+describe("booking wizard: date and start time (F4.16)", () => {
+  it("needs a start time chosen from the API's answer", () => {
     expect(stepErrors(model, complete, 3, TODAY)).toEqual({});
-    expect(stepErrors(model, { ...complete, alternativeDate: "2026-12-22" }, 3, TODAY)).toEqual({});
+    expect(stepErrors(model, { ...complete, slotStart: "" }, 3, TODAY).slot).toMatch(
+      /beschikbaar startuur/,
+    );
   });
 
-  it("rejects missing, past, invalid, far-future and duplicate dates", () => {
-    expect(stepErrors(model, { ...complete, date: "" }, 3, TODAY).date).toBeTruthy();
-    expect(stepErrors(model, { ...complete, date: "2026-12-12" }, 3, TODAY).date).toContain(
-      "verleden",
+  it("refuses a chosen time the current answer no longer offers", () => {
+    expect(stepErrors(model, complete, 3, TODAY, () => true)).toEqual({});
+    expect(stepErrors(model, complete, 3, TODAY, () => false).slot).toMatch(
+      /niet meer beschikbaar/,
     );
-    expect(stepErrors(model, { ...complete, date: "2026-02-30" }, 3, TODAY).date).toBeTruthy();
-    expect(stepErrors(model, { ...complete, date: "2028-01-01" }, 3, TODAY).date).toContain(
-      "komende jaar",
-    );
-    expect(
-      stepErrors(model, { ...complete, alternativeDate: complete.date }, 3, TODAY).alternativeDate,
-    ).toContain("andere datum");
-    expect(latestPreferredDate(TODAY)).toBe("2027-12-13");
+  });
+
+  it("a changed treatment, vehicle or place drops the chosen date and time; contact data stays", () => {
+    for (const patch of [
+      { serviceIds: ["interior"] },
+      { vehicle: "compact" as const },
+      { location: "Detailcenter" as const },
+      { postcode: "9100" },
+      { garage: true },
+    ]) {
+      const next = withChange(complete, patch);
+      expect(next.slotStart, JSON.stringify(patch)).toBe("");
+      expect(next.date).toBe("");
+      expect(next.slotDuration).toBeNull();
+      expect(next.customer).toEqual(complete.customer);
+    }
+    const notes = withChange(complete, {
+      customer: { ...complete.customer, notes: "Hondenharen" },
+    });
+    expect(notes.slotStart).toBe(complete.slotStart);
   });
 });
 
@@ -397,7 +417,7 @@ describe("booking wizard: customer details", () => {
 describe("booking wizard: incomplete requests and stored drafts", () => {
   it("points to the first incomplete step", () => {
     expect(firstIncompleteStep(model, emptyDraft, TODAY)).toBe(0);
-    expect(firstIncompleteStep(model, { ...complete, date: "" }, TODAY)).toBe(3);
+    expect(firstIncompleteStep(model, { ...complete, slotStart: "" }, TODAY)).toBe(3);
     expect(
       firstIncompleteStep(
         model,
@@ -418,7 +438,8 @@ describe("booking wizard: incomplete requests and stored drafts", () => {
         location: "Maan",
         vehicle: "tank",
         postcode: "90a00",
-        period: "nacht",
+        slotStart: "nooit",
+        slotDuration: -5,
         garage: "ja",
       }),
       vehicleIds,
@@ -427,7 +448,8 @@ describe("booking wizard: incomplete requests and stored drafts", () => {
       location: "",
       vehicle: "",
       postcode: "9000",
-      period: "geen-voorkeur",
+      slotStart: "",
+      slotDuration: null,
       garage: null,
     });
     // Without the live list only well-formed slugs survive; step 1 then checks the catalogue.
@@ -439,10 +461,8 @@ describe("booking wizard: incomplete requests and stored drafts", () => {
 });
 
 describe("booking wizard: request summary", () => {
-  it("summarises every part of the request, marked as preferences", () => {
-    const fields = Object.fromEntries(
-      requestFields(model, { ...complete, alternativeDate: "2026-12-22" }, center),
-    );
+  it("summarises every part of the request, the start time marked as not confirmed", () => {
+    const fields = Object.fromEntries(requestFields(model, complete, center));
     expect(fields["Locatie"]).toBe("Op locatie · Voorbeeldstraat 1, 9000 Gent");
     expect(fields["Voertuig"]).toBe("SUV / crossover");
     expect(plain(fields["Behandelingen"])).toBe(
@@ -450,9 +470,9 @@ describe("booking wizard: request summary", () => {
     );
     expect(plain(fields["Verplaatsing"])).toContain("+ € 30");
     expect(plain(fields["Prijsindicatie (incl. btw)"])).toBe("€ 318");
-    expect(fields["Voorkeursdatum"]).toContain("20 december 2026");
-    expect(fields["Alternatieve datum"]).toContain("22 december 2026");
-    expect(fields["Voorkeursperiode"]).toBe("Voormiddag");
+    expect(fields["Gekozen startuur (nog niet bevestigd)"]).toBe(
+      "zondag 20 december 2026, 09:00–11:00",
+    );
     expect(fields["Naam"]).toBe("Alex Voorbeeld");
   });
 

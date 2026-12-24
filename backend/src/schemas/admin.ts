@@ -343,6 +343,15 @@ export const settingsPatch = z
   .object({
     onSiteMinimumCents: cents.optional(),
     maxPreferenceDaysAhead: z.number().int().min(1).max(730).optional(),
+    /** F4.16: minutes between bookable start times; null = not configured (no online slots). */
+    slotIntervalMinutes: z
+      .number()
+      .int("Gebruik een geheel aantal minuten.")
+      .min(5, "Minstens 5 minuten.")
+      .max(240, "Hoogstens 240 minuten.")
+      .multipleOf(5, "Gebruik een veelvoud van 5 minuten.")
+      .nullable()
+      .optional(),
     phone: name(30).optional(),
     whatsapp: name(30).optional(),
     email: z.email("Ongeldig e-mailadres.").max(254).optional(),

@@ -14,18 +14,18 @@ import { SiteAuthProvider, type SiteAuth } from "@/components/autowas/admin-acce
 import { serializeDraft, emptyDraft, type BookingDraft } from "@/lib/booking-request";
 import type { OwnProfile } from "@/lib/account-api";
 import { WithSite } from "./site-fixtures";
+import {
+  availabilityResponse,
+  isAvailabilityUrl,
+  SLOT_0900,
+  SLOT_DAY,
+} from "./availability-fixtures";
 
 /** F4.12: the booking wizard with a signed-in Clerk user and their profile from GET /api/v1/me. */
 const API = "http://api.test";
 const DRAFT_KEY = "autowas-booking-request";
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const next = () => click(/^Verder/);
-
-function futureDate(days: number) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 const billing = {
   street: "Facturatiestraat",
@@ -84,7 +84,10 @@ const readyForDetails = (patch: Partial<BookingDraft> = {}): BookingDraft => ({
   location: "Detailcenter",
   vehicle: "suv",
   serviceIds: ["interior"],
-  date: futureDate(6),
+  // F4.16: a start time chosen from the availability stand-in below.
+  date: SLOT_DAY,
+  slotStart: SLOT_0900,
+  slotDuration: 120,
   ...patch,
 });
 
@@ -159,6 +162,7 @@ beforeEach(() => {
   tokens = [];
   fetchMock = vi.fn(async (url: string, init: RequestInit) => {
     const target = String(url);
+    if (isAvailabilityUrl(target)) return availabilityResponse();
     if (target.endsWith("/form-tokens")) return json(201, { data: { formToken: "tok" } });
     if (target === `${API}/api/v1/me`) {
       const auth = header(init, "authorization") ?? "";

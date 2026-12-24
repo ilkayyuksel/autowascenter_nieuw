@@ -16,23 +16,15 @@ import {
   Truck,
   UserRound,
 } from "lucide-react";
-import {
-  euros,
-  linePrice,
-  totalDuration,
-  type BookingModel,
-  type BookingQuote,
-} from "@/lib/booking";
+import { euros, linePrice, type BookingModel, type BookingQuote } from "@/lib/booking";
 import {
   bookingSteps,
   emptyDraft,
   firstIncompleteStep,
   formatDate,
   LAST_STEP,
-  latestPreferredDate,
   locationLabel,
   municipalityFor,
-  preferredPeriods,
   applyProfile,
   overwriteWithProfile,
   prefillCustomer,
@@ -45,6 +37,7 @@ import {
   usesServiceAddress,
   totalLabel,
   travelLabel,
+  withChange,
   zoneFor,
   type BookingDraft,
   type BookingProfile,
@@ -66,6 +59,8 @@ import { ACCOUNT_DATA, accountErrorMessage, useBookingProfile } from "./account-
 import { accountTypeLabel, formatAddress, formatVat, missingLabel } from "@/lib/account-api";
 import { detailSectionsFor } from "./detail-prices";
 import { CatalogUnavailable, useBookingModel, useSiteInfo } from "./site-data";
+import { offersSlot, slotLabel, type AvailabilitySelection } from "@/lib/availability";
+import { AVAILABILITY_DATA, SlotPicker, useAvailability } from "./slot-picker";
 
 /**
  * Kept in sessionStorage only (this tab), so a sign-in or profile step does not lose the request.
@@ -379,7 +374,63 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
   }, [result, queryClient]);
 
   const quote = quoteForDraft(model, draft);
-  const errors = stepErrors(model, draft, step, today);
+
+  // ---- F4.16: real start times from the API; the website never calculates them itself ----
+  /** First date of the window of start times shown (step "Moment"). */
+  const [windowStart, setWindowStart] = useState("");
+  /** Why a previously chosen start time was dropped (taken meanwhile, no longer offered). */
+  const [slotNotice, setSlotNotice] = useState<string | null>(null);
+  const selectionReady =
+    !!draft.location &&
+    !!draft.vehicle &&
+    draft.serviceIds.length > 0 &&
+    Object.keys(stepErrors(model, draft, 0, today)).length === 0 &&
+    Object.keys(stepErrors(model, draft, 2, today)).length === 0;
+  const selection: AvailabilitySelection | null =
+    selectionReady && draft.location && draft.vehicle
+      ? {
+          services: draft.serviceIds,
+          vehicle: draft.vehicle,
+          location: draft.location,
+          postcode: draft.postcode,
+          garage: draft.garage,
+        }
+      : null;
+  const availabilityFrom = windowStart || today;
+  const availability = useAvailability(
+    auth.apiOrigin,
+    selection,
+    availabilityFrom,
+    restored && (step === 3 || step === LAST_STEP),
+  );
+  const available = availability.data?.kind === "ok" ? availability.data.data : null;
+  /** The loaded answer covers the chosen date, so it can say whether the slot is still free. */
+  const coversChosenDate =
+    !!available && !!draft.date && available.from <= draft.date && draft.date <= available.to;
+  const offered = coversChosenDate
+    ? (startAt: string) => offersSlot(available, startAt)
+    : undefined;
+
+  // Show the window that holds the chosen date (e.g. after a restored draft).
+  useEffect(() => {
+    if (!draft.date || !today) return;
+    const from = windowStart || today;
+    const to = new Date(Date.parse(`${from}T00:00:00Z`) + 27 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    if (draft.date < from || draft.date > to)
+      setWindowStart(draft.date < today ? today : draft.date);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.date, today]);
+
+  // A chosen start time the current answer no longer offers is dropped: never a stale time.
+  useEffect(() => {
+    if (!draft.slotStart || !coversChosenDate || offersSlot(available, draft.slotStart)) return;
+    setDraft((previous) => ({ ...previous, slotStart: "", slotDuration: null }));
+    setSlotNotice("Je eerder gekozen startuur is niet meer beschikbaar. Kies een ander tijdstip.");
+  }, [available, coversChosenDate, draft.slotStart]);
+
+  const errors = stepErrors(model, draft, step, today, offered);
   const sections = detailSectionsFor({ ...model, services: model.bookableServices });
   const visibleErrors = showErrors ? errors : {};
   const current = bookingSteps[step] ?? bookingSteps[0];
@@ -392,7 +443,8 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
       const next = { ...previous, ...patch };
       if (next.location)
         next.serviceIds = model.allowedSelection(next.serviceIds, next.location, next.garage);
-      return next;
+      // F4.16: another treatment, vehicle or place means other start times: drop the chosen one.
+      return withChange(previous, next);
     });
   }
 
@@ -433,6 +485,15 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
     // Never resent automatically with a new price: only a total the customer agreed to.
     const expected = acceptedTotal !== undefined ? acceptedTotal : expectedTotalCents(quote);
     const response = await submit(bookingPayload(draft, expected));
+    if (response?.kind === "slot-unavailable") {
+      // Taken meanwhile: nothing was stored. Fetch the current start times and let the customer
+      // choose again; every other field stays as it was.
+      setDraft((previous) => ({ ...previous, slotStart: "", slotDuration: null }));
+      setSlotNotice(response.message);
+      await queryClient.invalidateQueries({ queryKey: [AVAILABILITY_DATA] });
+      go(3);
+      return;
+    }
     if (response?.kind === "stored") {
       setSent({ reference: response.reference });
       setAcceptedTotal(undefined);
@@ -470,10 +531,6 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
         model.priceFor(service, vehicle, "Op locatie") === null,
     );
   const municipality = municipalityFor(draft.postcode);
-  const duration =
-    draft.vehicle && draft.location
-      ? totalDuration(draft.serviceIds, draft.vehicle, undefined, draft.location)
-      : null;
 
   return (
     <section
@@ -490,8 +547,8 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
               Stel je behandeling samen.
             </h2>
             <p>
-              In zes korte stappen naar een volledige aanvraag met prijsindicatie. Wij bevestigen
-              datum en uur persoonlijk.
+              In zes korte stappen naar een volledige aanvraag met prijsindicatie. Je kiest zelf een
+              vrij startuur; wij bevestigen prijs en afspraak persoonlijk.
             </p>
           </div>
           <p className="aw-bk-head__aside">
@@ -824,61 +881,32 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                 <p className="aw-bk-note aw-bk-note--strong">
                   <CalendarDays size={18} aria-hidden="true" />
                   <span>
-                    Je kiest een <strong>voorkeur</strong>, geen vast tijdslot. We controleren onze
-                    planning en bevestigen datum en uur persoonlijk.
+                    Je ziet alleen tijdstippen die volgens onze planning echt vrij zijn. Bij het
+                    versturen <strong>reserveren</strong> we het gekozen startuur voor je; het is
+                    pas een <strong>bevestigde afspraak</strong> nadat wij prijs en tijdstip met je
+                    bevestigd hebben.
                   </span>
                 </p>
-                <div className="aw-form__row">
-                  <label className="aw-field" htmlFor="bk-date">
-                    Voorkeursdatum
-                    <input
-                      id="bk-date"
-                      type="date"
-                      min={today || undefined}
-                      max={today ? latestPreferredDate(today) : undefined}
-                      value={draft.date}
-                      onChange={(e) => update({ date: e.target.value })}
-                      {...errorProps(visibleErrors, "date")}
-                    />
-                    <FieldError errors={visibleErrors} field="date" />
-                  </label>
-                  <label className="aw-field" htmlFor="bk-alternativeDate">
-                    <span>
-                      Alternatieve datum <em>optioneel</em>
-                    </span>
-                    <input
-                      id="bk-alternativeDate"
-                      type="date"
-                      min={today || undefined}
-                      max={today ? latestPreferredDate(today) : undefined}
-                      value={draft.alternativeDate}
-                      onChange={(e) => update({ alternativeDate: e.target.value })}
-                      {...errorProps(visibleErrors, "alternativeDate")}
-                    />
-                    <FieldError errors={visibleErrors} field="alternativeDate" />
-                  </label>
-                </div>
-                <fieldset className="aw-fieldset">
-                  <legend>Voorkeursperiode</legend>
-                  <div className="aw-bk-grid aw-bk-grid--3">
-                    {preferredPeriods.map((period, index) => (
-                      <Choice
-                        key={period.id}
-                        id={index === 0 ? "bk-period" : undefined}
-                        selected={draft.period === period.id}
-                        onSelect={() => update({ period: period.id })}
-                        title={period.label}
-                      >
-                        {period.hint}
-                      </Choice>
-                    ))}
-                  </div>
-                </fieldset>
-                <p className="aw-bk-note">
-                  {duration === null
-                    ? "De behandelingsduur stemmen we persoonlijk met je af wanneer we je aanvraag bevestigen."
-                    : `Geschatte behandelingsduur: ${duration} minuten.`}
-                </p>
+                <SlotPicker
+                  result={availability.data}
+                  loading={availability.isFetching}
+                  windowStart={availabilityFrom}
+                  today={today}
+                  onWindow={setWindowStart}
+                  date={draft.date}
+                  slotStart={draft.slotStart}
+                  onDate={(date) => {
+                    setSlotNotice(null);
+                    update({ date, slotStart: "", slotDuration: null });
+                  }}
+                  onSlot={(slotStart, slotDuration) => {
+                    setSlotNotice(null);
+                    update({ slotStart, slotDuration });
+                  }}
+                  onRetry={() => void availability.refetch()}
+                  error={visibleErrors.slot}
+                  notice={slotNotice}
+                />
               </div>
             )}
 
@@ -985,9 +1013,9 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
               <div className="aw-handoff aw-handoff--ok" role="status" data-testid="booking-sent">
                 <strong>Je boekingsaanvraag is ontvangen.</strong>
                 <p>
-                  Wij hebben je boekingsaanvraag ontvangen. Je afspraak is nog niet definitief
-                  bevestigd. We nemen contact met je op om de prijs, de datum en het uur samen vast
-                  te leggen.
+                  Wij hebben je boekingsaanvraag ontvangen en het gekozen tijdstip voor je
+                  gereserveerd. Je afspraak is nog niet definitief bevestigd: we nemen contact met
+                  je op om de prijs en het tijdstip samen te bevestigen.
                 </p>
                 {sent.reference && (
                   <p data-testid="stored-reference">
@@ -1031,18 +1059,10 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                       to: 2,
                     },
                     {
-                      label: "Voorkeursdatum",
-                      value: [
-                        formatDate(draft.date),
-                        draft.alternativeDate ? `of ${formatDate(draft.alternativeDate)}` : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" "),
-                      to: 3,
-                    },
-                    {
-                      label: "Voorkeursperiode",
-                      value: preferredPeriods.find((p) => p.id === draft.period)?.label ?? "",
+                      label: "Datum en startuur",
+                      value: draft.slotStart
+                        ? `${slotLabel(draft.slotStart, draft.slotDuration)} (nog niet bevestigd)`
+                        : "",
                       to: 3,
                     },
                     {
@@ -1069,17 +1089,16 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
                 )}
                 <ul className="aw-bk-facts">
                   <li>
-                    <Check size={16} aria-hidden="true" /> Dit is een aanvraag. Je afspraak ligt pas
-                    vast na onze bevestiging van datum en uur.
+                    <Check size={16} aria-hidden="true" /> Bij het versturen reserveren we dit
+                    startuur voor je. Je afspraak ligt pas vast na onze bevestiging van prijs en
+                    tijdstip.
                   </li>
                   <li>
                     <Check size={16} aria-hidden="true" /> Geen online betaling en geen voorschot.
                   </li>
                   <li>
                     <Check size={16} aria-hidden="true" /> Behandelingsduur:{" "}
-                    {duration === null
-                      ? "stemmen we persoonlijk met je af."
-                      : `${duration} minuten.`}
+                    {draft.slotDuration === null ? "—" : `${draft.slotDuration} minuten.`}
                   </li>
                 </ul>
 

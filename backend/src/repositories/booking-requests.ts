@@ -1,6 +1,8 @@
 /**
- * Booking requests in real PostgreSQL transactions. A request is a preference with a snapshot of
- * services, prices, zone and resolved durations; it becomes an appointment only through
+ * Booking requests in real PostgreSQL transactions. A request carries a snapshot of services,
+ * prices, zone and resolved durations. F4.16: a request submitted with a chosen start time holds
+ * that slot while it is active (verified by the availability engine under the scheduling lock and
+ * guarded by the exclusion constraint); it becomes a definitive appointment only through
  * scheduleAndConfirm, which needs every duration, a concrete final price and customer agreement.
  * All business rules come from packages/domain; the database enforces the invariants again.
  */
@@ -44,33 +46,56 @@ import {
 import { loadCatalog, loadDurationEntries } from "./catalog.ts";
 import { bookingProfileSnapshot } from "./customer-profile.ts";
 import { DomainError, EXCLUSION_VIOLATION, sqlState } from "./errors.ts";
+import { blockedRange, verifySlot } from "./availability.ts";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD");
 
-export const createBookingRequestInput = z.object({
-  /** Verified customer from the session token; null for a guest. Never taken from the request body. */
-  customerId: z.uuid().nullable().default(null),
-  contact: z.object({
-    firstName: z.string(),
-    lastName: z.string(),
-    email: z.string(),
-    phone: z.string(),
-    notes: z.string().default(""),
-  }),
-  location: z.enum(locationTypes),
-  postcode: z.string().trim().optional(),
-  street: z.string().trim().max(120).optional(),
-  city: z.string().trim().max(80).optional(),
-  coveredGarage: z.boolean().nullable().default(null),
-  vehicle: z.string().min(1),
-  vehicleMakeModel: z.string().trim().max(100).optional(),
-  preferredDate: isoDate,
-  alternativeDate: isoDate.optional(),
-  preferredPeriod: z.enum(["morning", "afternoon", "no_preference"]),
-  services: z.array(z.string().min(1)).min(1).max(20),
-  idempotencyKey: z.uuid().optional(),
-  source: z.string().trim().min(1).max(30).default("web"),
-});
+export const createBookingRequestInput = z
+  .object({
+    /** Verified customer from the session token; null for a guest. Never taken from the request body. */
+    customerId: z.uuid().nullable().default(null),
+    contact: z.object({
+      firstName: z.string(),
+      lastName: z.string(),
+      email: z.string(),
+      phone: z.string(),
+      notes: z.string().default(""),
+    }),
+    location: z.enum(locationTypes),
+    postcode: z.string().trim().optional(),
+    street: z.string().trim().max(120).optional(),
+    city: z.string().trim().max(80).optional(),
+    coveredGarage: z.boolean().nullable().default(null),
+    vehicle: z.string().min(1),
+    vehicleMakeModel: z.string().trim().max(100).optional(),
+    /** Preference only (requests without a chosen time, as before F4.16). */
+    preferredDate: isoDate.optional(),
+    alternativeDate: isoDate.optional(),
+    preferredPeriod: z.enum(["morning", "afternoon", "no_preference"]).optional(),
+    /**
+     * F4.16: the start time the customer chose from GET /availability. Verified again in the
+     * transaction and stored as the request's slot; the preference fields are then derived from it.
+     */
+    slotStartAt: z.iso.datetime({ offset: true }).optional(),
+    services: z.array(z.string().min(1)).min(1).max(20),
+    idempotencyKey: z.uuid().optional(),
+    source: z.string().trim().min(1).max(30).default("web"),
+  })
+  .superRefine((value, ctx) => {
+    const preference = value.preferredDate !== undefined && value.preferredPeriod !== undefined;
+    if (value.slotStartAt === undefined && !preference)
+      ctx.addIssue({
+        code: "custom",
+        path: ["slotStartAt"],
+        message: "slot or preference required",
+      });
+    if (value.slotStartAt !== undefined && (value.preferredDate || value.alternativeDate))
+      ctx.addIssue({
+        code: "custom",
+        path: ["preferredDate"],
+        message: "slot and preference both given",
+      });
+  });
 export type CreateBookingRequestInput = z.input<typeof createBookingRequestInput>;
 
 export interface CreatedBookingRequest {
@@ -133,6 +158,7 @@ export async function createBookingRequest(
     throw new DomainError("VALIDATION_FAILED", "Invalid contact details", contact.error.issues);
 
   const services = [...new Set(input.services)].sort();
+  const slotStart = input.slotStartAt ? new Date(input.slotStartAt) : null;
   const fingerprint = createHash("sha256")
     .update(
       JSON.stringify([
@@ -142,9 +168,11 @@ export async function createBookingRequest(
         input.postcode ?? null,
         input.vehicle,
         services,
-        input.preferredDate,
+        input.preferredDate ?? null,
         input.alternativeDate ?? null,
-        input.preferredPeriod,
+        input.preferredPeriod ?? null,
+        // Same as before F4.16 for a request without a slot; one moment, however it was written.
+        ...(slotStart ? [slotStart.toISOString()] : []),
       ]),
     )
     .digest("hex");
@@ -241,12 +269,22 @@ export async function createBookingRequest(
         );
       }
 
-      await assertPreferredDates(tx, input.preferredDate, input.alternativeDate, settings, now);
+      if (!slotStart)
+        await assertPreferredDates(tx, input.preferredDate!, input.alternativeDate, settings, now);
 
       const entries = await loadDurationEntries(tx);
       const duration = totalDuration(entries, services, vehicle.slug, input.location);
 
       if (options.dailyQuota) await countDailyQuota(tx, options.dailyQuota, now, settings.timezone);
+
+      // F4.16: the chosen start time is checked again with the current duration, work hours,
+      // blocked periods and every active slot, serialised with all other scheduling changes
+      // (staff confirmations, blocks, work hours). The exclusion constraint is the last guard.
+      let slot: Awaited<ReturnType<typeof verifySlot>> | null = null;
+      if (slotStart) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('app.booking_schedule'))`);
+        slot = await verifySlot(tx, { startAt: slotStart, duration, now });
+      }
 
       const reference = await nextReference(tx, now, settings.timezone);
       const [request] = await tx
@@ -264,15 +302,18 @@ export async function createBookingRequest(
           travelZoneName: zone?.name ?? null,
           vehicleCategoryId: await vehicleId(tx, vehicle.slug),
           vehicleCategoryName: vehicle.name,
-          preferredDate: input.preferredDate,
-          alternativeDate: input.alternativeDate ?? null,
-          preferredPeriod: input.preferredPeriod,
+          // With a slot the preference is its date; no period is guessed from the time of day.
+          preferredDate: slot ? slot.date : input.preferredDate!,
+          alternativeDate: slot ? null : (input.alternativeDate ?? null),
+          preferredPeriod: slot ? "no_preference" : input.preferredPeriod!,
+          scheduledStartAt: slot?.startAt ?? null,
+          scheduledEndAt: slot?.endAt ?? null,
           servicesSubtotalCents: priced.servicesSubtotalCents,
           travelFeeCents: priced.travelFeeCents ?? 0,
           onSiteMinimumCents: onSite ? catalog.onSiteMinimumCents : null,
           priceKind: priced.priceKind,
           totalCents: priced.totalCents,
-          totalDurationMinutes: duration.minutes,
+          totalDurationMinutes: slot ? slot.durationMinutes : duration.minutes,
           idempotencyKey: input.idempotencyKey ?? null,
           requestFingerprint: fingerprint,
           source: input.source,
@@ -316,6 +357,9 @@ export async function createBookingRequest(
       const replay = await findByIdempotencyKey(db, input.idempotencyKey, fingerprint, snapshot);
       if (replay) return replay;
     }
+    // Another transaction took an overlapping slot first: the database refused this one.
+    if (sqlState(error) === EXCLUSION_VIOLATION)
+      throw new DomainError("SLOT_UNAVAILABLE", "The chosen start time is not available");
     throw error;
   }
 }
@@ -857,17 +901,8 @@ export async function recordCustomerAgreement(
   });
 }
 
-/**
- * The moments a blocked period (alias `b`) covers, as a half-open range in the business time zone:
- * whole days from the start of `starts_on` to the end of `ends_on`, or from `starts_on start_time`
- * to `ends_on end_time`. Used by scheduling and by the admin API (blocks vs. appointments).
- */
-export const blockedRange = (timeZone: string) => sql`tstzrange(
-  (b.starts_on + coalesce(b.start_time, time '00:00')) AT TIME ZONE ${timeZone},
-  CASE WHEN b.end_time IS NULL
-       THEN (b.ends_on + 1)::timestamp AT TIME ZONE ${timeZone}
-       ELSE (b.ends_on + b.end_time) AT TIME ZONE ${timeZone} END,
-  '[)')`;
+/** Re-exported for the admin API; defined once with the availability engine. */
+export { blockedRange };
 
 /** Wall-clock date and time of a moment in a time zone. */
 export function localMoment(moment: Date, timeZone: string) {
@@ -1008,17 +1043,18 @@ export async function scheduleAndConfirm(
       if (blocked.rows.length > 0)
         throw new DomainError("SCHEDULE_BLOCKED", "The slot overlaps a blocked period");
 
-      // Explicit check for a clear error; the exclusion constraint enforces it again.
+      // Explicit check for a clear error; the exclusion constraint enforces it again. F4.16: every
+      // active slot counts, also a request's reserved start time (never this request's own).
       const overlapping = await tx.execute<{ reference: string }>(sql`
         SELECT reference FROM app.booking_requests
-        WHERE status IN ('confirmed', 'completed') AND id <> ${row.id}
+        WHERE status <> 'cancelled' AND scheduled_start_at IS NOT NULL AND id <> ${row.id}
           AND tstzrange(scheduled_start_at, scheduled_end_at, '[)')
               && tstzrange(${input.startAt.toISOString()}::timestamptz, ${endAt.toISOString()}::timestamptz, '[)')
         LIMIT 1`);
       if (overlapping.rows.length > 0) {
         throw new DomainError(
           "SCHEDULE_CONFLICT",
-          "The slot overlaps another confirmed appointment",
+          "The slot overlaps another appointment or reserved request",
           { reference: overlapping.rows[0]?.reference },
         );
       }

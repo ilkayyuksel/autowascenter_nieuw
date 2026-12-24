@@ -147,7 +147,7 @@ describe("migrations", () => {
     const { rows } = await t.pool.query(
       `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`,
     );
-    assert.equal(rows[0].n, 10);
+    assert.equal(rows[0].n, 11);
   });
 });
 
