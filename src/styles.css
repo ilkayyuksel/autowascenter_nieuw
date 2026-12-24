@@ -966,6 +966,9 @@ nav.aw-quickbar { display: none; }
 .aw-bk-account-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; font-size: 14px; color: var(--aw-text); line-height: 1.55; }
 .aw-bk-account-note svg { color: var(--aw-blue); flex-shrink: 0; margin-top: 2px; }
 .aw-bk-account-note a { color: var(--aw-blue); font-weight: 700; }
+/* A button that opens a dialog (sign-in modal) but reads as an inline link. */
+.aw-link-button { appearance: none; background: none; border: 0; padding: 0; font: inherit; color: var(--aw-blue); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.aw-link-button:focus-visible { outline: 2px solid var(--aw-blue); outline-offset: 2px; border-radius: 2px; }
 .aw-bk-use-address { display: inline-flex; align-items: center; gap: 6px; justify-self: start; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 14px; font-weight: 700; color: var(--aw-blue); cursor: pointer; text-align: left; }
 .aw-field input[readonly] { background: var(--aw-sky); color: var(--aw-text); }
 .aw-field__hint { font-size: 13px; font-weight: 400; color: var(--aw-text); }

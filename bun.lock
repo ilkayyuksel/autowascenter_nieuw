@@ -5,6 +5,7 @@
     "": {
       "name": "tanstack_start_ts",
       "dependencies": {
+        "@clerk/localizations": "4.29.6",
         "@clerk/tanstack-react-start": "1.7.33",
         "@hookform/resolvers": "^5.2.2",
         "@radix-ui/react-accordion": "^1.2.12",
@@ -133,6 +134,8 @@
     "@babel/types": ["@babel/types@7.29.8", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg=="],
 
     "@clerk/backend": ["@clerk/backend@3.39.1", "", { "dependencies": { "@clerk/shared": "^4.54.0", "standardwebhooks": "^1.0.0" } }, "sha512-r9VJ2Ku6O71zCWfQUQR5gGKUd6/6/3mwi4mroeWP2Gy2T8GyoWTbwTu+h//dISAXpPkJbg4LH8tMzIg+kGM1WA=="],
+
+    "@clerk/localizations": ["@clerk/localizations@4.29.6", "", { "dependencies": { "@clerk/shared": "^4.54.0" } }, "sha512-Wj75EJNpbWsO5IWfbbeZl3IZXNYbBCnpTk/MHrwsYoZ5goC7gwV+DiRdVif+ZigzVRQpGzrjC5wz2+74a/uLhQ=="],
 
     "@clerk/mosaic": ["@clerk/mosaic@0.22.0", "", { "dependencies": { "@clerk/shared": "^4.54.0", "@floating-ui/react": "0.27.20" }, "peerDependencies": { "react": "^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0", "react-dom": "^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0" } }, "sha512-KrBxWk6oFQQA44JvrXFekC2+x1l88bs/d1Qcksmy9wLcSFhowGjL+bjYZmqJd5Z1d39u5/sFCUJEi6e9EBSkrQ=="],
 

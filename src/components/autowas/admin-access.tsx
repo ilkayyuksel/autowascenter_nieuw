@@ -1,8 +1,10 @@
 import { useAuth, useClerk } from "@clerk/tanstack-react-start";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 
+import { AuthModalButton } from "@/components/autowas/auth-modal";
+import { useAuthModal } from "@/components/autowas/use-auth-modal";
 import {
   fetchAdminAccess,
   safeReturnPath,
@@ -180,27 +182,22 @@ export function AdminSignOutButton({
  */
 export function AdminGuard({ children }: { children: ReactNode }) {
   const state = useAdminAccess();
-  const navigate = useNavigate();
   const location = useLocation();
   const returnPath = safeReturnPath(location.href) ?? "/admin";
+  const openAuth = useAuthModal();
 
-  // Once per signed-out phase: while the navigation runs, the location already shows /sign-in.
-  const redirected = useRef(false);
+  // Once per signed-out phase: the sign-in modal opens over this page and brings the visitor back
+  // here. Closing it leaves the gate below (no redirect, no reopening loop).
+  const prompted = useRef(false);
   useEffect(() => {
     if (state.phase !== "signed-out") {
-      redirected.current = false;
+      prompted.current = false;
       return;
     }
-    if (redirected.current) return;
-    redirected.current = true;
-    // replace: "back" from the sign-in page must not bounce through /admin again.
-    void navigate({
-      to: "/sign-in/$",
-      params: { _splat: "" },
-      search: { redirect: returnPath },
-      replace: true,
-    });
-  }, [state.phase, navigate, returnPath]);
+    if (prompted.current) return;
+    prompted.current = true;
+    openAuth({ returnPath });
+  }, [state.phase, openAuth, returnPath]);
 
   if (state.phase === "disabled") {
     return (
@@ -228,19 +225,17 @@ export function AdminGuard({ children }: { children: ReactNode }) {
   if (state.phase === "signed-out") {
     return (
       <AdminGate
-        busy
         label="Beheer"
         title="Aanmelden vereist."
-        text="Je wordt doorgestuurd naar de aanmeldpagina…"
+        text="Meld je aan om de beheeromgeving te openen."
       >
-        <Link
-          to="/sign-in/$"
-          params={{ _splat: "" }}
-          search={{ redirect: returnPath }}
+        <AuthModalButton
+          returnPath={returnPath}
           className="aw-btn aw-btn--primary"
+          testId="admin-sign-in"
         >
-          Naar aanmelden
-        </Link>
+          Inloggen
+        </AuthModalButton>
       </AdminGate>
     );
   }
@@ -273,10 +268,7 @@ export function AdminGuard({ children }: { children: ReactNode }) {
         title="Meld je opnieuw aan."
         text="Je sessie is verlopen of kon niet bevestigd worden. Meld je af en opnieuw aan om verder te gaan."
       >
-        <AdminSignOutButton
-          className="aw-btn aw-btn--primary"
-          redirectUrl={`/sign-in?redirect=${encodeURIComponent(returnPath)}`}
-        >
+        <AdminSignOutButton className="aw-btn aw-btn--primary" redirectUrl={returnPath}>
           Opnieuw aanmelden
         </AdminSignOutButton>
       </AdminGate>

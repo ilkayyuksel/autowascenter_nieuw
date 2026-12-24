@@ -27,6 +27,8 @@ import {
   type AdminClient,
 } from "@/lib/admin-api";
 import { safeReturnPath } from "@/lib/admin-access";
+import { AuthModalButton } from "@/components/autowas/auth-modal";
+import { useAuthModal } from "@/components/autowas/use-auth-modal";
 import {
   ACCOUNT_API_PREFIX,
   confirmedCancelMessage,
@@ -214,29 +216,25 @@ function AccountSignOutButton({
 }
 
 /**
- * Every account page needs a Clerk session. A guest is sent once to /sign-in with this page as
- * the (allowlisted) return path. Which data belongs to whom is decided by the API alone.
+ * Every account page needs a Clerk session. For a guest the sign-in modal opens once over this page
+ * and brings them back here (allowlisted return path); closing it leaves the gate, no redirect.
+ * Which data belongs to whom is decided by the API alone.
  */
 export function AccountGuard({ children }: { children: ReactNode }) {
   const state = useAdminAccess();
-  const navigate = useNavigate();
   const location = useLocation();
   const returnPath = safeReturnPath(location.href) ?? "/account";
-  const redirected = useRef(false);
+  const openAuth = useAuthModal();
+  const prompted = useRef(false);
   useEffect(() => {
     if (state.phase !== "signed-out") {
-      redirected.current = false;
+      prompted.current = false;
       return;
     }
-    if (redirected.current) return;
-    redirected.current = true;
-    void navigate({
-      to: "/sign-in/$",
-      params: { _splat: "" },
-      search: { redirect: returnPath },
-      replace: true,
-    });
-  }, [state.phase, navigate, returnPath]);
+    if (prompted.current) return;
+    prompted.current = true;
+    openAuth({ returnPath });
+  }, [state.phase, openAuth, returnPath]);
 
   if (state.phase === "disabled")
     return (
@@ -259,15 +257,14 @@ export function AccountGuard({ children }: { children: ReactNode }) {
     );
   if (state.phase === "signed-out")
     return (
-      <Gate busy title="Aanmelden vereist." text="Je wordt doorgestuurd naar de aanmeldpagina…">
-        <Link
-          to="/sign-in/$"
-          params={{ _splat: "" }}
-          search={{ redirect: returnPath }}
+      <Gate title="Aanmelden vereist." text="Meld je aan om je account te bekijken.">
+        <AuthModalButton
+          returnPath={returnPath}
           className="aw-btn aw-btn--primary"
+          testId="account-sign-in"
         >
-          Naar aanmelden
-        </Link>
+          Inloggen
+        </AuthModalButton>
       </Gate>
     );
   if (state.access.status === "unauthenticated")
@@ -276,10 +273,7 @@ export function AccountGuard({ children }: { children: ReactNode }) {
         title="Meld je opnieuw aan."
         text="Je sessie is verlopen of kon niet bevestigd worden. Meld je af en opnieuw aan om verder te gaan."
       >
-        <AccountSignOutButton
-          className="aw-btn aw-btn--primary"
-          redirectUrl={`/sign-in?redirect=${encodeURIComponent(returnPath)}`}
-        >
+        <AccountSignOutButton className="aw-btn aw-btn--primary" redirectUrl={returnPath}>
           Opnieuw aanmelden
         </AccountSignOutButton>
       </Gate>

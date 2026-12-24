@@ -48,6 +48,7 @@ const clerk = vi.hoisted(() => {
       return () => listeners.delete(listener);
     },
     signOut: (() => {}) as unknown as import("vitest").Mock,
+    openSignIn: (() => {}) as unknown as import("vitest").Mock,
   };
 });
 
@@ -58,7 +59,7 @@ vi.mock("@clerk/tanstack-react-start", async () => {
   return {
     useAuth: () => ({ ...useState(), getToken: async () => "session-token" }),
     useUser: () => ({ isLoaded: true, user: null }),
-    useClerk: () => ({ signOut: clerk.signOut }),
+    useClerk: () => ({ signOut: clerk.signOut, openSignIn: clerk.openSignIn }),
     ClerkProvider: pass,
     ClerkLoaded: pass,
     ClerkLoading: () => null,
@@ -234,6 +235,7 @@ beforeEach(() => {
   calls = [];
   clerk.set({ isLoaded: true, isSignedIn: true, userId: "user_c", sessionId: "sess_c" });
   clerk.signOut = vi.fn(async () => {});
+  clerk.openSignIn = vi.fn();
   queryClient = new QueryClient();
   adminSession = () => json(403, { error: { code: "FORBIDDEN", message: "Geen toegang." } });
   handler = ({ method, path }) => {
@@ -266,13 +268,22 @@ afterEach(() => {
 });
 
 describe("account guard", () => {
-  it("sends a guest to the sign-in page with the account page as return path, without asking the API", async () => {
+  it("opens the sign-in modal for a guest, with the account page as return path, without asking the API", async () => {
     clerk.set({ isSignedIn: false, userId: null, sessionId: null });
     const router = await renderAccount("/account?tab=afspraken");
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/sign-in\/?$/));
-    expect(router.state.location.search).toEqual({ redirect: "/account?tab=afspraken" });
+    await waitFor(() =>
+      expect(clerk.openSignIn).toHaveBeenCalledWith({
+        withSignUp: true,
+        forceRedirectUrl: "/account?tab=afspraken",
+        signUpForceRedirectUrl: "/account?tab=afspraken",
+      }),
+    );
+    expect(router.state.location.pathname).toBe("/account");
+    expect(screen.getByRole("heading", { name: "Aanmelden vereist." })).toBeInTheDocument();
     expect(calls).toEqual([]);
-    expect(screen.queryByText("Mijn account")).toBeNull();
+    // Only the gate: none of the portal itself.
+    expect(screen.queryByTestId("account-stats")).toBeNull();
+    expect(screen.queryByText(/Welkom/)).toBeNull();
   });
 
   it("asks to sign in again when the session is no longer accepted", async () => {

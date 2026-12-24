@@ -40,6 +40,8 @@ const clerk = vi.hoisted(() => {
     },
     getToken: (() => {}) as unknown as import("vitest").Mock,
     signOut: (() => {}) as unknown as import("vitest").Mock,
+    openSignIn: (() => {}) as unknown as import("vitest").Mock,
+    openSignUp: (() => {}) as unknown as import("vitest").Mock,
   };
 });
 
@@ -61,7 +63,11 @@ vi.mock("@clerk/tanstack-react-start", async () => {
           : null,
       };
     },
-    useClerk: () => ({ signOut: clerk.signOut }),
+    useClerk: () => ({
+      signOut: clerk.signOut,
+      openSignIn: clerk.openSignIn,
+      openSignUp: clerk.openSignUp,
+    }),
     ClerkProvider: pass,
     ClerkLoaded: pass,
     ClerkLoading: () => null,
@@ -174,6 +180,9 @@ beforeEach(() => {
   clerk.signOut = vi.fn(async () => {
     clerk.set({ isSignedIn: false, userId: null, sessionId: null });
   });
+  // Clerk's modal itself is Clerk's UI; the tests check that it is opened, with which redirect.
+  clerk.openSignIn = vi.fn();
+  clerk.openSignUp = vi.fn();
   fetchMock = vi.fn(async () => forbidden());
   dataFetchMock = vi.fn(async () => json(503, { error: { code: "SERVICE_UNAVAILABLE" } }));
   // The access check (GET /admin/session) and the panel's data calls are answered separately, so
@@ -195,24 +204,46 @@ afterEach(() => {
 });
 
 describe("guest", () => {
-  it("is sent from /admin to the sign-in page with a safe return path, and sees no admin content", async () => {
+  it("gets the sign-in modal on /admin, stays on /admin and sees no admin content", async () => {
     const router = await renderAt("/admin");
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/sign-in\/?$/));
-    expect(router.state.location.search).toEqual({ redirect: "/admin" });
+    await waitFor(() => expect(clerk.openSignIn).toHaveBeenCalledTimes(1));
+    // Sign-in and sign-up in one modal; after either the visitor comes back to /admin.
+    expect(clerk.openSignIn).toHaveBeenCalledWith({
+      withSignUp: true,
+      forceRedirectUrl: "/admin",
+      signUpForceRedirectUrl: "/admin",
+    });
+    expect(router.state.location.pathname).toBe("/admin");
+    expect(screen.getByRole("heading", { name: "Aanmelden vereist." })).toBeInTheDocument();
     expect(adminNav()).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId("clerk-sign-in")).toHaveAttribute(
-      "data-force-redirect",
-      "/sign-in?redirect=%2Fadmin",
-    );
   });
 
   it("is blocked on a deep link to an admin section and comes back to it after sign-in", async () => {
     const router = await renderAt("/admin?tab=prijzen");
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/sign-in\/?$/));
-    expect(router.state.location.search).toEqual({ redirect: "/admin?tab=prijzen" });
+    await waitFor(() =>
+      expect(clerk.openSignIn).toHaveBeenCalledWith(
+        expect.objectContaining({ forceRedirectUrl: "/admin?tab=prijzen" }),
+      ),
+    );
+    expect(router.state.location.pathname).toBe("/admin");
     expect(adminNav()).toBeNull();
     expect(screen.queryByText(/Prijsmatrix/)).toBeNull();
+  });
+
+  it("closing the modal leaves the gate: no redirect, no reopening loop, a button to try again", async () => {
+    const router = await renderAt("/admin");
+    await waitFor(() => expect(clerk.openSignIn).toHaveBeenCalledTimes(1));
+    // Closing Clerk's modal changes nothing in the app; a re-render must not open it again.
+    clerk.set({ isLoaded: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(clerk.openSignIn).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/admin");
+    fireEvent.click(screen.getByTestId("admin-sign-in"));
+    expect(clerk.openSignIn).toHaveBeenCalledTimes(2);
+    expect(clerk.openSignIn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ forceRedirectUrl: "/admin" }),
+    );
   });
 
   it("sees only the loading gate while Clerk is still loading (also what the server renders)", async () => {
@@ -227,7 +258,19 @@ describe("guest", () => {
   it("does not see the admin link in the header", async () => {
     await renderAt("/", { header: true });
     expect(screen.queryByTestId("admin-link")).toBeNull();
-    expect(screen.getAllByRole("link", { name: /Inloggen/ }).length).toBeGreaterThan(0);
+    // "Inloggen" opens the modal over the current page; it is no link to a sign-in page.
+    expect(screen.queryByRole("link", { name: /Inloggen/ })).toBeNull();
+    fireEvent.click(screen.getByTestId("sign-in-button"));
+    expect(clerk.openSignIn).toHaveBeenCalledWith({
+      withSignUp: true,
+      forceRedirectUrl: "/",
+      signUpForceRedirectUrl: "/",
+    });
+    fireEvent.click(screen.getByTestId("mobile-sign-up-button"));
+    expect(clerk.openSignUp).toHaveBeenCalledWith({
+      forceRedirectUrl: "/",
+      signInForceRedirectUrl: "/",
+    });
   });
 });
 
@@ -371,13 +414,13 @@ describe("active owner", () => {
     expect(adminNav()).toBeNull();
     const cached = queryClient.getQueryCache().findAll({ queryKey: ADMIN_ACCESS_KEY });
     expect(cached.filter((q) => q.state.data !== undefined)).toHaveLength(0);
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/sign-in\/?$/));
-
-    // Back in the browser history: /admin is checked again and still needs a sign-in.
-    await act(async () => {
-      router.history.push("/admin");
-    });
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/sign-in\/?$/));
+    // Signed out on /admin: the gate and the sign-in modal, never the panel.
+    await waitFor(() =>
+      expect(clerk.openSignIn).toHaveBeenCalledWith(
+        expect.objectContaining({ forceRedirectUrl: "/admin" }),
+      ),
+    );
+    expect(router.state.location.pathname).toBe("/admin");
     expect(adminNav()).toBeNull();
   });
 
@@ -459,7 +502,8 @@ describe("expired or refused session", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Opnieuw aanmelden" }));
     });
-    expect(clerk.signOut).toHaveBeenCalledWith({ redirectUrl: "/sign-in?redirect=%2Fadmin" });
+    // Signed out, back on /admin, where the guard opens the sign-in modal.
+    expect(clerk.signOut).toHaveBeenCalledWith({ redirectUrl: "/admin" });
   });
 
   it("stays on the sign-in page with a message when the API refuses the token (no loop)", async () => {

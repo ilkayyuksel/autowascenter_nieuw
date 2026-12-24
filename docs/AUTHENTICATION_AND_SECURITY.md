@@ -706,11 +706,13 @@ API de sessie bevestigd heeft.
 - **Secties.** Een sectie verschijnt alleen als de sessie alle rechten heeft die de API ervoor
   vraagt (`adminTabPermissions`); staff ziet dashboard, agenda, reservaties, blokkades en
   aanvragen. Een owner-sectie via URL geeft staff een weigering in plaats van de inhoud.
-- **Gast.** `/admin` stuurt (met `replace`) naar `/sign-in?redirect=/admin…`. De server rendert voor
-  `/admin` alleen de laadstatus: Clerk-status bestaat enkel in de browser, dus de HTML bevat geen
+- **Gast.** Op `/admin` opent de aanmeldmodal over de pagina, met `/admin…` als terugkeeradres
+  (§20). Sluit de gast de modal, dan blijft de melding "Aanmelden vereist." met een knop
+  "Inloggen": geen doorverwijzing, geen nieuwe modal vanzelf. De server rendert voor `/admin`
+  alleen de laadstatus: Clerk-status bestaat enkel in de browser, dus de HTML bevat geen
   admingegevens.
-- **Na login.** `SignIn` en `SignUp` keren via `forceRedirectUrl` terug naar `/sign-in`, waar de
-  API gevraagd wordt: owner/staff → return-URL of `/admin`; anderen → `/account` (of een veilige
+- **Na login via de reservepagina** (`/sign-in`, §20). `SignIn` en `SignUp` keren via
+  `forceRedirectUrl` terug naar `/sign-in`, waar de API gevraagd wordt: owner/staff → return-URL of `/admin`; anderen → `/account` (of een veilige
   niet-admin return-URL), nooit `/admin`. Bij 401 of een onbereikbare API blijft de gebruiker op
   `/sign-in` met een melding: geen lus.
 - **Return-URL.** Alleen `/`, `/account` en `/admin` (met query) zijn toegestaan; absolute,
@@ -761,3 +763,49 @@ API de sessie bevestigd heeft.
 - Btw-nummers worden alleen op syntax gecontroleerd. Er gaan geen gegevens naar VIES of naar
   andere externe diensten.
 - Open privacybeslissingen: zie `DATABASE_DESIGN.md` §15.4.
+
+## 20. Aanmelden in een modal, Nederlandse teksten en wachtwoordbeleid
+
+### 20.1 Modal in plaats van een aanmeldpagina
+
+- "Inloggen" (header, mobiel menu, boekingswizard) opent Clerks eigen modal over de huidige pagina:
+  `openSignIn({ withSignUp: true })` via `useAuthModal` (`src/components/autowas/use-auth-modal.ts`)
+  en `AuthModalButton` (`auth-modal.tsx`). Registreren gebeurt in dezelfde modal
+  ("Geen account? Registreren"). "Registreren" in het mobiele menu opent `openSignUp`.
+- Clerk regelt focus, Escape, de sluitknop, de achtergrond (niet bedienbaar zolang de modal open
+  is) en het scrollen op kleine schermen. De achtergrond is donkerblauw (`appearance.elements`).
+- Na aanmelden of registreren stuurt Clerk terug naar het terugkeeradres: standaard de pagina waar
+  de bezoeker was, op `/admin` en `/account` die pagina zelf. Het adres gaat altijd door
+  `safeReturnPath` (alleen interne paden, geen open redirect). Sluiten verandert niets.
+- `/admin` en `/account` openen de modal één keer per afgemelde fase; daarna blijft de melding
+  met een knop "Inloggen". "Opnieuw aanmelden" na een geweigerd token meldt af en keert terug naar
+  dezelfde pagina, die de modal opent.
+- `/sign-in/*` en `/sign-up/*` blijven bestaan als technische reserve (rechtstreekse links,
+  tussenstappen van Clerk) en blijven `signInUrl`/`signUpUrl` van de `ClerkProvider`. Zo valt
+  Clerk nooit terug op zijn gehoste Account Portal, die niet vertaald is.
+- Waar de bezoeker na aanmelden belandt, is nooit autorisatie: `AdminGuard`, `AccountGuard` en de
+  API controleren opnieuw. Een klant blijft op `/admin` "Je hebt geen toegang tot deze pagina." zien.
+
+### 20.2 Nederlands (nl-BE)
+
+- `@clerk/localizations` 4.29.6 (dezelfde release als `@clerk/react` 6.22.2, `@clerk/shared`
+  ^4.54.0) levert `nlBE`. `src/lib/clerk-localization.ts` voegt daar toe: titels met
+  "Autowascenter" in plaats van de Clerk-applicatienaam, en Nederlandse teksten voor meldingen die
+  `nlBE` in het Engels laat (gelekt of niet-vertrouwd wachtwoord, te veel pogingen, verlopen link,
+  wachtwoord gelijk aan e-mailadres, gebruikersmenu openen/sluiten). Beveiligingsfouten blijven
+  zichtbaar; alleen de formulering verandert.
+- De lokalisatie hangt aan de `ClerkProvider` (`localization`), dus ook de reservepagina's en het
+  gebruikersmenu zijn Nederlands.
+
+### 20.3 Wachtwoordbeleid (Development Instance)
+
+- De verplichting van 15 tekens kwam uit Clerk zelf: `auth_password.min_length` stond op 15, de
+  standaardwaarde van een nieuwe Clerk-applicatie. De website valideert wachtwoorden niet zelf
+  (geen `minLength`, geen Zod-regel): Clerk is de enige autoriteit.
+- Via de Clerk-plugin gezet: `min_length` 15 → 8. Ongewijzigd: geen verplichte hoofdletters,
+  kleine letters, cijfers of speciale tekens; `min_zxcvbn_strength` 0; controle op gelekte
+  wachtwoorden (HIBP) bij registratie én aanmelding; lockout na 10 pogingen voor 60 minuten.
+- Bestaande wachtwoorden blijven geldig en niemand wordt afgemeld; de regel geldt voor nieuwe of
+  gewijzigde wachtwoorden.
+- Productie heeft nog geen Clerk-instance. Stel daar bij het aanmaken hetzelfde beleid in.
+

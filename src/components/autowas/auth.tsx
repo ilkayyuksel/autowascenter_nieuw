@@ -21,8 +21,10 @@ import {
   useAdminAccess,
   useSiteAuth,
 } from "@/components/autowas/admin-access";
+import { AuthModalButton } from "@/components/autowas/auth-modal";
 import { PageIntro } from "@/components/autowas/page-intro";
 import { roleLabel, signInDestination, signInHref } from "@/lib/admin-access";
+import { clerkLocalization } from "@/lib/clerk-localization";
 
 /**
  * Clerk in the website (F3.1): ClerkProvider only, without Clerk's global server middleware, so
@@ -38,6 +40,15 @@ const appearance = {
     colorForeground: "oklch(0.22 0.034 257)",
     fontFamily: "Manrope, sans-serif",
     borderRadius: "4px",
+  },
+  elements: {
+    // The sign-in modal: centred over the page, dark-blue backdrop; "safe center" keeps the top of
+    // a tall form reachable on small screens (the backdrop scrolls).
+    modalBackdrop: {
+      alignItems: "safe center",
+      backgroundColor: "rgba(11, 26, 51, 0.72)",
+    },
+    modalCloseButton: { color: "oklch(0.22 0.034 257)" },
   },
 };
 
@@ -63,6 +74,7 @@ export function AuthProvider({
       afterSignOutUrl="/"
       telemetry={{ disabled: true }}
       appearance={appearance}
+      localization={clerkLocalization}
     >
       <ClerkSiteAuth apiOrigin={apiOrigin}>
         <AdminAccessProvider apiOrigin={apiOrigin}>{children}</AdminAccessProvider>
@@ -99,15 +111,18 @@ function ClerkSiteAuth({ apiOrigin, children }: { apiOrigin: string; children: R
   return <SiteAuthProvider value={value}>{children}</SiteAuthProvider>;
 }
 
-/** Header: "Inloggen" when signed out, Clerk's user menu (profile, sign out) when signed in. */
+/**
+ * Header: "Inloggen" opens Clerk's sign-in modal over the current page (sign-up in the same modal);
+ * when signed in, Clerk's user menu (profile, sign out).
+ */
 export function AccountMenu() {
   if (!useAuthEnabled()) return null;
   return (
     <div className="aw-account">
       <Show when="signed-out">
-        <Link to="/sign-in/$" params={{ _splat: "" }} className="aw-btn aw-btn--outline aw-btn--sm">
+        <AuthModalButton className="aw-btn aw-btn--outline aw-btn--sm" testId="sign-in-button">
           <LogIn size={16} aria-hidden="true" /> Inloggen
-        </Link>
+        </AuthModalButton>
       </Show>
       <Show when="signed-in">
         <AdminLink compact />
@@ -142,12 +157,16 @@ export function MobileAccountMenu() {
   return (
     <div className="aw-account aw-account--mobile">
       <Show when="signed-out">
-        <Link to="/sign-in/$" params={{ _splat: "" }} className="aw-btn aw-btn--primary">
+        <AuthModalButton className="aw-btn aw-btn--primary" testId="mobile-sign-in-button">
           Inloggen
-        </Link>
-        <Link to="/sign-up/$" params={{ _splat: "" }} className="aw-btn aw-btn--outline">
-          Account aanmaken
-        </Link>
+        </AuthModalButton>
+        <AuthModalButton
+          mode="sign-up"
+          className="aw-btn aw-btn--outline"
+          testId="mobile-sign-up-button"
+        >
+          Registreren
+        </AuthModalButton>
       </Show>
       <Show when="signed-in">
         <SignedInStatus />
@@ -168,7 +187,10 @@ function SignedInStatus() {
   return <p className="aw-account__status">Aangemeld{email ? ` als ${email}` : ""}</p>;
 }
 
-/** /sign-in and /sign-up: Clerk's own forms inside the site layout. */
+/**
+ * /sign-in and /sign-up: technical fallback pages with Clerk's own forms (direct links, Clerk's
+ * redirect flows). The normal way in is the modal (auth-modal.tsx).
+ */
 export function AuthPage({
   mode,
   returnPath = null,

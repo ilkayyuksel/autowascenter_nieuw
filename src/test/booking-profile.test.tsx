@@ -9,6 +9,19 @@ import {
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** The sign-in modal is Clerk's UI; the wizard only has to open it (auth-modal.tsx). */
+const clerkModal = vi.hoisted(() => ({
+  openSignIn: (() => {}) as unknown as import("vitest").Mock,
+  openSignUp: (() => {}) as unknown as import("vitest").Mock,
+}));
+vi.mock("@clerk/tanstack-react-start", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@clerk/tanstack-react-start")>()),
+  useClerk: () => ({
+    openSignIn: (options: unknown) => clerkModal.openSignIn(options),
+    openSignUp: (options: unknown) => clerkModal.openSignUp(options),
+  }),
+}));
+
 import { Booking } from "@/components/autowas/booking";
 import { SiteAuthProvider, type SiteAuth } from "@/components/autowas/admin-access";
 import { serializeDraft, emptyDraft, type BookingDraft } from "@/lib/booking-request";
@@ -516,10 +529,15 @@ describe("drafts and users", { timeout: 20_000 }, () => {
     sessionStorage.setItem(DRAFT_KEY, serializeDraft(readyForDetails(), null));
     cleanup();
     await renderWizard(null);
+    clerkModal.openSignIn = vi.fn();
     const note = await screen.findByTestId("booking-guest-note");
-    expect(within(note).getByRole("link", { name: "Meld je aan" }).getAttribute("href")).toContain(
-      "redirect=%2Fexclusieve-detailing",
-    );
+    // The sign-in modal opens over the wizard and brings the visitor back to this same page.
+    fireEvent.click(within(note).getByRole("button", { name: "Meld je aan" }));
+    expect(clerkModal.openSignIn).toHaveBeenCalledTimes(1);
+    const options = clerkModal.openSignIn.mock.calls[0]![0] as Record<string, unknown>;
+    expect(options["withSignUp"]).toBe(true);
+    expect(options["forceRedirectUrl"]).toBe(options["signUpForceRedirectUrl"]);
+    expect(String(options["forceRedirectUrl"])).toMatch(/^\/(?!\/)/);
     expect(field("E-mailadres").readOnly).toBe(false);
     expect(meCalls()).toHaveLength(0);
   });

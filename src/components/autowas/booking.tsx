@@ -55,6 +55,7 @@ import {
 } from "@/lib/public-api";
 import { useFormSubmission } from "./form-submit";
 import { useSiteAuth } from "./admin-access";
+import { AuthModalButton } from "./auth-modal";
 import { ACCOUNT_DATA, accountErrorMessage, useBookingProfile } from "./account-data";
 import { accountTypeLabel, formatAddress, formatVat, missingLabel } from "@/lib/account-api";
 import { detailSectionsFor } from "./detail-prices";
@@ -1297,13 +1298,9 @@ function AccountDetails({
         <UserRound size={16} aria-hidden="true" />
         <span>
           Heb je een account?{" "}
-          <Link
-            to="/sign-in/$"
-            params={{ _splat: "" }}
-            search={{ redirect: "/exclusieve-detailing" }}
-          >
+          <AuthModalButton className="aw-link-button" testId="booking-sign-in">
             Meld je aan
-          </Link>{" "}
+          </AuthModalButton>{" "}
           en we vullen je gegevens in. Je keuzes blijven bewaard. Zonder account aanvragen kan ook.
         </span>
       </p>
