@@ -738,6 +738,7 @@ reden in de response; de reden (bv. `token-expired`) staat als korte code in de 
 | GET | `/me` | — | `200 {data:{firstName,lastName,email,emailVerified,phone,version,createdAt,staffRole,account:{outcome,claimedRequests}}}`. Eerste aanroep koppelt of maakt het klantrecord (§9.3) |
 | PATCH | `/me` | sinds F4.10 het volledige profiel, zie §11.3 (`phone` kan niet meer gewist worden) | `200` nieuw profiel · `400 VALIDATION_ERROR` (met `fields`; zelfde regels als de website) · `409 VERSION_CONFLICT`. E-mail wijzigt alleen in Clerk |
 | GET | `/me/booking-requests` | — | `200 [{reference,status,location,vehicleCategoryName,vehicleMakeModel,postcode,street,city,travelZoneName,preferredDate,alternativeDate,preferredPeriod,priceKind,servicesSubtotalCents,totalCents,travelFeeCents,finalPriceCents,customerAgreedAt,customerAgreedPriceCents,cancelledAt,scheduledStartAt,scheduledEndAt,version,createdAt,services[],extras[]}]` (F4.9: adres, merk/model, akkoordprijs, annulatiedatum en de namen van behandelingen en extra's), nieuwste eerst, max. 100 |
+| GET | `/me/appointments` | query strict: `group=upcoming\|past` (verplicht), `page` ≥ 1 (standaard 1), `pageSize` 1–50 (standaard 10); een `customerId` of ander veld geeft `400 VALIDATION_ERROR` | Accountvenster. `200 {data:[…zelfde velden als de lijst + totalDurationMinutes], page:{page,pageSize,total}}`. `upcoming` = `requested`, `under_review`, `accepted`, `confirmed`, oplopend; `past` = `completed`, `cancelled`, aflopend. Moment = `scheduledStartAt`, anders het begin van `preferredDate` in Europe/Brussels; bij gelijke stand `createdAt` en id, zodat pagina's niets overslaan of herhalen. Gefilterd, gesorteerd en geteld in PostgreSQL, alleen op het klant-ID uit de Clerk-sessie; geen limiet van 100 zoals de oude lijst · `401` gast |
 | GET | `/me/booking-requests/:reference` | — | `200` zelfde velden + `items[{service,name,priceKind,amountCents,role}]` + `history[{fromStatus,toStatus,actor,createdAt}]` (zonder notities of medewerkersnamen) · `404 NOT_FOUND` voor een onbekende **of andermans** referentie · `400` bij een ongeldige referentie |
 | POST | `/me/booking-requests/:reference/cancel` | `{expectedVersion, reason? ≤ 500}` strict (een `customerId`, status of ander veld geeft `400`) | F4.9. `200` de bijgewerkte eigen aanvraag (status `cancelled`) · `404` onbekende of andermans referentie · `409 CONFIRMED_NOT_CANCELLABLE` voor een bevestigde afspraak (“Deze afspraak is definitief bevestigd. Neem contact met ons op om een annulering te bespreken.”) · `409 INVALID_TRANSITION` voor afgewerkt of al geannuleerd · `409 VERSION_CONFLICT` bij een verouderde versie. Alleen `requested`, `under_review` en `accepted`; loopt via `booking-lifecycle.service.ts` (rij-lock, statusgebeurtenis, audit, één transactie). Ook eigenaar en medewerkers handelen hier als klant, nooit met beheerrechten |
 | GET | `/admin/session` | — | `200 {data:{role,permissions[],staffMemberId,displayName}}` voor actieve staff (F4.8: eigen `staff_members`-ID en weergavenaam, zodat het paneel de naam toont en een bericht “aan mij” kan toewijzen; geen Clerk-ID) · `401` gast · `403` andere gebruikers |
@@ -1141,3 +1142,23 @@ Voorbeeld `TRAVEL_BUFFER_SETTING_CONFLICT`:
     `missingMinutes`. Dat zijn opeenvolgende actieve afspraken in de periode die te dicht bij
     elkaar liggen.
   Adressen worden niet teruggegeven.
+
+## 16. Accountvenster (klantenportaal als popup)
+
+- De accountknop in de header opent het accountvenster boven de huidige pagina. Er is geen
+  navigatie naar `/account`; die route blijft als technische terugvaloptie bestaan.
+- Het venster gebruikt alleen bestaande `/api/v1/me`-endpoints plus `GET /me/appointments`
+  (§9-tabel):
+  - **Overzicht:** `GET /me` en de eerste pagina van `upcoming`.
+  - **Mijn afspraken:** `upcoming` en `past` per pagina van 10, met "Oudere afspraken laden".
+  - **Details:** `GET /me/booking-requests/:reference`.
+  - **Annuleren:** `POST /me/booking-requests/:reference/cancel`.
+  - **Mijn gegevens:** `GET /me` en `PATCH /me`, of `POST /me/onboarding` zolang de registratie
+    niet af is.
+- Er komen geen nieuwe statussen bij. "Tijdstip gereserveerd, nog niet bevestigd" is een tweede
+  label voor een open aanvraag (`requested`, `under_review` of `accepted`) met een gekozen
+  starttijd (F4.16). Een geweigerde aanvraag heeft status `cancelled` en in de historiek
+  "door Autowascenter".
+- Na een geslaagde annulering worden alle `/me`-gegevens én de beschikbaarheid
+  (`availability`-queries) opnieuw opgehaald. De server heeft de reservatie in dezelfde
+  transactie al vrijgegeven.

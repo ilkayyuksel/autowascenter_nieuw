@@ -97,7 +97,7 @@ export function OwnStatusBadge({ status }: { status: OwnStatus }) {
 // ---- Formatting ----------------------------------------------------------------------------------
 
 /** "2026-12-24" → "do 24 december 2026" (a calendar date, no time zone shift). */
-function formatPreferredDate(value: string | null) {
+export function formatPreferredDate(value: string | null) {
   if (!value) return "—";
   const [y, m, d] = value.split("-").map(Number);
   if (!y || !m || !d) return value;
@@ -110,7 +110,7 @@ function formatPreferredDate(value: string | null) {
   }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
-const formatMoment = (value: string) =>
+export const formatMoment = (value: string) =>
   new Intl.DateTimeFormat("nl-BE", {
     weekday: "short",
     day: "numeric",
@@ -121,12 +121,12 @@ const formatMoment = (value: string) =>
     timeZone: TZ,
   }).format(new Date(value));
 
-const formatTime = (value: string) =>
+export const formatTime = (value: string) =>
   new Intl.DateTimeFormat("nl-BE", { hour: "2-digit", minute: "2-digit", timeZone: TZ }).format(
     new Date(value),
   );
 
-const formatCreated = (value: string) =>
+export const formatCreated = (value: string) =>
   new Intl.DateTimeFormat("nl-BE", {
     day: "numeric",
     month: "short",
@@ -135,7 +135,7 @@ const formatCreated = (value: string) =>
   }).format(new Date(value));
 
 /** The definitive appointment, only when the server gave a confirmed slot. */
-function definitiveSlot(b: OwnBooking) {
+export function definitiveSlot(b: OwnBooking) {
   if (!b.scheduledStartAt || (b.status !== "confirmed" && b.status !== "completed")) return null;
   return `${formatMoment(b.scheduledStartAt)}${b.scheduledEndAt ? ` – ${formatTime(b.scheduledEndAt)}` : ""}`;
 }
@@ -144,13 +144,21 @@ function definitiveSlot(b: OwnBooking) {
  * F4.16: the start time the customer chose, reserved for an active request but not confirmed.
  * Never for a cancelled request (its time was released) or a confirmed one (see definitiveSlot).
  */
-function reservedSlot(b: OwnBooking) {
+export function reservedSlot(b: OwnBooking) {
   if (!b.scheduledStartAt || !["requested", "under_review", "accepted"].includes(b.status))
     return null;
   return `${formatMoment(b.scheduledStartAt)}${b.scheduledEndAt ? ` – ${formatTime(b.scheduledEndAt)}` : ""}`;
 }
 
-function PriceText({ booking }: { booking: OwnBooking }) {
+/** "3 u 20 min" from the duration snapshot; null when the owner had not configured it. */
+export function formatDuration(minutes: number | null | undefined) {
+  if (!minutes) return null;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h ? `${h} u` : "", m ? `${m} min` : ""].filter(Boolean).join(" ");
+}
+
+export function PriceText({ booking }: { booking: OwnBooking }) {
   const price = ownPrice(booking);
   return (
     <>
@@ -189,7 +197,7 @@ function Gate({
 }
 
 /** Signs out of Clerk after dropping every account and admin answer held in memory. */
-function AccountSignOutButton({
+export function AccountSignOutButton({
   className,
   redirectUrl = "/",
   children,
@@ -380,7 +388,7 @@ function Portal() {
   );
 }
 
-function AccountError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+export function AccountError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   if (error instanceof AdminApiError && error.code === "EMAIL_NOT_VERIFIED")
     return (
       <div className="adm-state adm-state--error" role="alert" data-testid="account-error">
@@ -638,7 +646,17 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function BookingDetail({ reference }: { reference: string }) {
+/**
+ * One own request with its cancellation. `back` replaces the link back to the list (the account
+ * popup passes a button that stays inside the popup).
+ */
+export function BookingDetail({
+  reference,
+  back: backSlot,
+}: {
+  reference: string;
+  back?: ReactNode;
+}) {
   const api = useAccountClient();
   const detail = useAccountData<OwnBookingDetail>(["booking", reference], (client) =>
     client.get<OwnBookingDetail>(`/booking-requests/${encodeURIComponent(reference)}`),
@@ -647,7 +665,7 @@ function BookingDetail({ reference }: { reference: string }) {
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
 
-  const back = (
+  const back = backSlot ?? (
     <Link to="/account" search={{ tab: "afspraken" }} className="text-link account-back">
       <ArrowLeft size={15} aria-hidden="true" /> Terug naar mijn afspraken
     </Link>
@@ -746,6 +764,9 @@ function BookingDetail({ reference }: { reference: string }) {
               <Row label="Voertuig">{b.vehicleCategoryName}</Row>
               <Row label="Merk en model">{b.vehicleMakeModel || "—"}</Row>
               <Row label="Locatie">{locationLabel[b.location]}</Row>
+              {formatDuration(b.totalDurationMinutes) && (
+                <Row label="Behandelingsduur">{formatDuration(b.totalDurationMinutes)}</Row>
+              )}
               {b.location === "on_site" && (
                 <>
                   <Row label="Adres">{address || "—"}</Row>

@@ -349,7 +349,7 @@ describe("mijn afspraken", () => {
     const filters = screen.getByRole("navigation", { name: "Filter op status" });
     for (const label of [
       "Alle",
-      "Ontvangen",
+      "Aanvraag ontvangen",
       "In behandeling",
       "Aanvaard",
       "Bevestigd",
@@ -397,7 +397,7 @@ describe("mijn afspraken", () => {
     expect(card).toHaveTextContent("Zetels shampooën");
     expect(card).toHaveTextContent("Verplaatsingskost");
     expect(card).toHaveTextContent("Prijsindicatie bij aanvraag");
-    expect(card).toHaveTextContent("Ontvangen door jou");
+    expect(card).toHaveTextContent("Aanvraag ontvangen door jou");
     expect(screen.queryByTestId("account-slot")).toBeNull();
   });
 

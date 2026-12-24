@@ -8,6 +8,7 @@ import type { IdentityProvider } from "../auth/identity.ts";
 import { parseInput } from "../http/validation.ts";
 import { ApiError } from "../http/errors.ts";
 import {
+  appointmentsQuery,
   onboardingInput,
   ownCancelInput,
   profilePatchInput,
@@ -18,6 +19,7 @@ import {
   completeOwnOnboarding,
   getOwnBookingRequest,
   getOwnProfile,
+  listOwnAppointments,
   listOwnBookingRequests,
   publicProfile,
   updateOwnProfile,
@@ -122,6 +124,16 @@ export function meRoutes(identity: IdentityProvider | null): FastifyPluginAsync 
     app.get("/booking-requests", async (request) => {
       const rows = await listOwnBookingRequests(app.db, identity, request.principal);
       return { data: rows.map(ownRequest) };
+    });
+
+    /**
+     * Account popup: the full history in pages, upcoming (soonest first) or past (most recent
+     * first). Only the signed-in customer's own requests; the query never names a customer.
+     */
+    app.get("/appointments", async (request) => {
+      const query = parseInput(appointmentsQuery, request.query);
+      const { rows, page } = await listOwnAppointments(app.db, identity, request.principal, query);
+      return { data: rows.map(ownRequest), page };
     });
 
     app.get("/booking-requests/:reference", async (request) => {

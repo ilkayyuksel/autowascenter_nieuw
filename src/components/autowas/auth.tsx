@@ -6,13 +6,12 @@ import {
   SignIn,
   SignOutButton,
   SignUp,
-  UserButton,
   useAuth,
   useUser,
 } from "@clerk/tanstack-react-start";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { LogIn, ShieldCheck } from "lucide-react";
+import { LogIn, ShieldCheck, UserRound } from "lucide-react";
 
 import {
   AdminAccessProvider,
@@ -22,6 +21,11 @@ import {
   useSiteAuth,
 } from "@/components/autowas/admin-access";
 import { AuthModalButton } from "@/components/autowas/auth-modal";
+import {
+  AccountButton,
+  AccountModalProvider,
+  useAccountModal,
+} from "@/components/autowas/account-modal";
 import { PageIntro } from "@/components/autowas/page-intro";
 import { roleLabel, signInDestination, signInHref } from "@/lib/admin-access";
 import { clerkLocalization } from "@/lib/clerk-localization";
@@ -77,7 +81,9 @@ export function AuthProvider({
       localization={clerkLocalization}
     >
       <ClerkSiteAuth apiOrigin={apiOrigin}>
-        <AdminAccessProvider apiOrigin={apiOrigin}>{children}</AdminAccessProvider>
+        <AdminAccessProvider apiOrigin={apiOrigin}>
+          <AccountModalProvider>{children}</AccountModalProvider>
+        </AdminAccessProvider>
       </ClerkSiteAuth>
     </ClerkProvider>
   );
@@ -113,7 +119,7 @@ function ClerkSiteAuth({ apiOrigin, children }: { apiOrigin: string; children: R
 
 /**
  * Header: "Inloggen" opens Clerk's sign-in modal over the current page (sign-up in the same modal);
- * when signed in, Clerk's user menu (profile, sign out).
+ * when signed in, the account button opens the account popup (account-modal.tsx) over the page.
  */
 export function AccountMenu() {
   if (!useAuthEnabled()) return null;
@@ -126,7 +132,7 @@ export function AccountMenu() {
       </Show>
       <Show when="signed-in">
         <AdminLink compact />
-        <UserButton />
+        <AccountButton />
       </Show>
     </div>
   );
@@ -151,8 +157,9 @@ function AdminLink({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** Mobile menu: the same state as text, with an explicit sign-out button. */
-export function MobileAccountMenu() {
+/** Mobile menu: the same state as text, the account popup and an explicit sign-out button. */
+export function MobileAccountMenu({ onOpenAccount }: { onOpenAccount?: () => void } = {}) {
+  const accountModal = useAccountModal();
   if (!useAuthEnabled()) return null;
   return (
     <div className="aw-account aw-account--mobile">
@@ -170,6 +177,20 @@ export function MobileAccountMenu() {
       </Show>
       <Show when="signed-in">
         <SignedInStatus />
+        {accountModal && (
+          <button
+            type="button"
+            className="aw-btn aw-btn--primary"
+            aria-haspopup="dialog"
+            data-testid="mobile-account-button"
+            onClick={() => {
+              onOpenAccount?.();
+              accountModal.open("overzicht");
+            }}
+          >
+            <UserRound size={17} aria-hidden="true" /> Mijn account
+          </button>
+        )}
         <AdminLink />
         <SignOutButton>
           <button type="button" className="aw-btn aw-btn--outline">

@@ -56,6 +56,7 @@ import {
 import { useFormSubmission } from "./form-submit";
 import { useSiteAuth } from "./admin-access";
 import { AuthModalButton } from "./auth-modal";
+import { AccountLink } from "./account-modal";
 import { ACCOUNT_DATA, accountErrorMessage, useBookingProfile } from "./account-data";
 import { accountTypeLabel, formatAddress, formatVat, missingLabel } from "@/lib/account-api";
 import { detailSectionsFor } from "./detail-prices";
@@ -1261,9 +1262,14 @@ function ProfileIncomplete({ message }: { message?: string }) {
           "Je bent aangemeld, maar je registratie is nog niet voltooid. Vul je gegevens één keer aan in Mijn account."}{" "}
         Je gekozen behandelingen en voorkeuren blijven bewaard.
       </p>
-      <Link to="/account" search={{ terug: "boeken" }} className="aw-btn aw-btn--outline">
+      <AccountLink
+        section="overzicht"
+        fallback={{ terug: "boeken" }}
+        className="aw-btn aw-btn--outline"
+        testId="profile-complete-link"
+      >
         Profiel vervolledigen <ArrowRight size={16} aria-hidden="true" />
-      </Link>
+      </AccountLink>
     </div>
   );
 }
@@ -1382,18 +1388,14 @@ function AccountDetails({
       {business && missing.length > 0 && (
         <p data-testid="booking-company-missing">
           Nog niet in je profiel: {missing.map((field) => missingLabel[field] ?? field).join(", ")}.{" "}
-          <Link to="/account" search={{ tab: "profiel", terug: "boeken" }}>
+          <AccountLink fallback={{ tab: "profiel", terug: "boeken" }}>
             Aanvullen in Mijn account
-          </Link>
+          </AccountLink>
         </p>
       )}
       <p className="aw-bk-account__scope">
         Deze wijzigingen gelden alleen voor deze aanvraag. Je vaste profiel wordt niet aangepast. Je
-        profiel wijzig je in{" "}
-        <Link to="/account" search={{ tab: "profiel" }}>
-          Mijn account
-        </Link>
-        .
+        profiel wijzig je in <AccountLink fallback={{ tab: "profiel" }}>Mijn account</AccountLink>.
       </p>
     </div>
   );

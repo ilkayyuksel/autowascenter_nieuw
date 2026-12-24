@@ -27,6 +27,18 @@ export const ownCancelInput = z
   })
   .strict();
 
+/**
+ * GET /me/appointments: one page of the customer's own appointments. Strict: a customer id, e-mail
+ * address or anything else in the query is rejected, never used.
+ */
+export const appointmentsQuery = z
+  .object({
+    group: z.enum(["upcoming", "past"]),
+    page: z.coerce.number().int().min(1).max(10_000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(50).default(10),
+  })
+  .strict();
+
 export const referenceParams = z
   .object({ reference: z.string().regex(/^AW-\d{4}-\d{5,}$/, "Ongeldige referentie.") })
   .strict();

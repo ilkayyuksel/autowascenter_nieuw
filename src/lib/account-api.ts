@@ -11,7 +11,7 @@ export type OwnStatus =
 
 /** Customer-facing names of the statuses (the filter labels of "Mijn afspraken"). */
 export const ownStatusLabel: Record<OwnStatus, string> = {
-  requested: "Ontvangen",
+  requested: "Aanvraag ontvangen",
   under_review: "In behandeling",
   accepted: "Aanvaard",
   confirmed: "Bevestigd",
@@ -131,6 +131,8 @@ export interface OwnBooking {
   cancelledAt: string | null;
   scheduledStartAt: string | null;
   scheduledEndAt: string | null;
+  /** Treatment duration snapshot at submission (minutes); null = not configured. */
+  totalDurationMinutes?: number | null;
   version: number;
   createdAt: string;
   /** List only: names of the treatments and extra treatments. */

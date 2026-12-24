@@ -22,7 +22,9 @@ import {
   findCustomerById,
   getCustomerBookingRequest,
   linkOrCreateCustomer,
+  listCustomerAppointments,
   listCustomerBookingRequests,
+  type AppointmentGroup,
   type Customer,
   type LinkResult,
 } from "../repositories/customers.ts";
@@ -270,6 +272,20 @@ export async function listOwnBookingRequests(
 ) {
   const { customer } = await resolveCustomerAccount(db, identity, principal);
   return listCustomerBookingRequests(db, customer.id);
+}
+
+/**
+ * Account popup: one page of the signed-in customer's own appointments (upcoming or past), filtered,
+ * sorted and counted in PostgreSQL, so no request is ever missing from the history.
+ */
+export async function listOwnAppointments(
+  db: Database,
+  identity: IdentityProvider | null,
+  principal: Principal,
+  query: { group: AppointmentGroup; page: number; pageSize: number },
+) {
+  const { customer } = await resolveCustomerAccount(db, identity, principal);
+  return listCustomerAppointments(db, customer.id, query);
 }
 
 /** Someone else's request and an unknown reference look the same: NOT_FOUND. */

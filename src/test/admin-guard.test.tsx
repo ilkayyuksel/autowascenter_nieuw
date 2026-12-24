@@ -330,7 +330,9 @@ describe("signed-in customer", () => {
     await waitFor(() => expect(probeCalls().length).toBeGreaterThan(0));
     expect(adminCalls()).toHaveLength(0);
     expect(screen.queryByTestId("admin-link")).toBeNull();
-    expect(screen.getByTestId("user-button")).toBeInTheDocument();
+    // The account popup's button replaced Clerk's generated avatar menu.
+    expect(screen.getByTestId("account-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("user-button")).toBeNull();
     expect(screen.getByRole("button", { name: "Afmelden" })).toBeInTheDocument();
   });
 });

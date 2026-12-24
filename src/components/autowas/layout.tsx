@@ -132,7 +132,7 @@ export function Header() {
               <a href={links.tel} className="aw-btn aw-btn--outline">
                 <Phone size={17} aria-hidden="true" /> {business.phone.display}
               </a>
-              <MobileAccountMenu />
+              <MobileAccountMenu onOpenAccount={() => setOpen(false)} />
               <OpeningHours compact />
             </div>
           </nav>

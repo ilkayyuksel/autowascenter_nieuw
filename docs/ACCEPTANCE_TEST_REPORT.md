@@ -411,3 +411,49 @@ Scenario 8 werd via de API afgemaakt.
 - de oudere F4.16-aanvragen.
 
 De stack is gestopt met `compose stop`; de volumes zijn behouden.
+
+## 13. Accountvenster en afsprakenhistoriek (25 december 2026, acceptatiestack)
+
+**Omgeving.**
+- Stack: `autowascenter-acceptance`. Web- en API-images opnieuw gebouwd uit de werkkopie; er was
+  geen nieuwe migratie (12 migraties).
+- Browser: Chrome headless via Playwright. Desktop 1400 px, daarna mobiel 390 × 844 in dezelfde
+  sessie.
+- Aanmelden: Clerk-testsessie (Development) voor `aw-acc-particulier` ("Piet").
+- Er is geen e-mail verstuurd: de e-mailworker draaide niet en er zijn 0 outbox-rijen met een
+  andere status dan `pending`.
+
+**Voorbereiding van de testdata.**
+- AW-2026-00011 (Piet) is door het testaccount `aw-acc-staff` aanvaard, geprijsd en akkoord
+  bevonden via de admin-API.
+- Inplannen in het verleden weigert de API (`start_in_past`). Daarom is de afspraak ingepland op
+  25/12 08:00 (`scheduleAppointment`) en afgerond met `completeAppointment`. Dat is dezelfde
+  lifecycle met statusgebeurtenis en audit, alleen met de klok voor het afronden op 08:01.
+- AW-2026-00015 is een nieuwe Detailcenter-aanvraag van Piet voor 5/1/2027 08:00, ingediend via
+  de publieke API met zijn eigen sessie, formuliertoken en idempotency-sleutel.
+
+| # | Scenario | Resultaat | Waarneming |
+|---|---|---|---|
+| 1 | Login als klant | **PASS** | De header toont de knop "Account" met het `user-round`-icoon in navy en blauw, en geen Clerk-avatar |
+| 2 | Accountvenster openen | **PASS** | Het venster is 1040 × 760 boven de pagina. De URL blijft `/` en `#main` is inert of verborgen voor hulptechnologie |
+| 3 | Overzicht | **PASS** | Toont welkom, naam, e-mail, telefoon, "Particulier" en de eerstvolgende afspraak met status |
+| 4 | Afsprakenhistoriek | **PASS** | Komend en lopend: 00015, 00001 (oplopend). Verleden: 00006, 00005, 00002, 00012, 00011, 00007 (aflopend) |
+| 5 | Toekomstige afspraak openen | **PASS** | AW-2026-00001: "Bevestigd", definitieve afspraak di 12/1/2027 09:00–13:20, 4 u 20 min |
+| 6 | Afgeronde afspraak openen | **PASS** | AW-2026-00011: "Afgewerkt", vr 25/12 08:00–11:00, behandelingsduur 3 u |
+| 7 | Geannuleerde afspraak openen | **PASS** | AW-2026-00002: "Geannuleerd", zonder annuleerknop |
+| 8 | Profielgegevens bekijken | **PASS** | Facturatieadres en standaard serviceadres staan apart; geen bedrijfsvelden bij een particulier |
+| 9 | Profielgegevens aanpassen | **PASS** | Gsm-nummer gewijzigd, `PATCH /me` 200. Het e-mailadres is read-only. "Je gegevens zijn opgeslagen." blijft staan na het opnieuw laden van de gegevens |
+| 10 | Toegestane annulering | **PASS** | AW-2026-00015: eerst "Annuleren" in de bevestiging (niets gebeurt, het venster blijft), daarna bevestigd. Status "Geannuleerd", verplaatst naar Verleden, en 5/1 08:00 wordt weer aangeboden |
+| 11 | Verboden annulering | **PASS** | AW-2026-00001: geen annuleerknop, wel de melding. Rechtstreeks via de API met de juiste versie: `409 CONFIRMED_NOT_CANCELLABLE` |
+| 12 | Verversen | **PASS** | Na het herladen komen de annulering en het nieuwe gsm-nummer uit PostgreSQL |
+| 13 | Mobiel (390 px) | **PASS** | Compact accounticoon (44 px). Het venster is schermvullend (390 × 844) met tabs, zonder horizontale overloop; het detail opent in het venster |
+| 14 | Geen accountpagina | **PASS** | 0 navigaties tijdens de hele flow; nooit `/account` |
+
+Escape sluit het venster en zet de focus terug op de accountknop.
+
+**Testdata die blijft staan** (fictief):
+- AW-2026-00011: afgerond.
+- AW-2026-00012 en AW-2026-00015: door de klant geannuleerd.
+- Het gsm-nummer van Piet is nu 0470 00 00 22.
+
+De stack is gestopt met `compose stop`; de volumes zijn behouden.

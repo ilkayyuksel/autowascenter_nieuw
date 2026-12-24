@@ -213,20 +213,17 @@ const ownRequestColumns = {
   vatNumber: bookingRequests.vatNumber,
   scheduledStartAt: bookingRequests.scheduledStartAt,
   scheduledEndAt: bookingRequests.scheduledEndAt,
+  // Account popup: the treatment duration snapshot taken at submission (NULL = not configured).
+  totalDurationMinutes: bookingRequests.totalDurationMinutes,
   version: bookingRequests.version,
   createdAt: bookingRequests.createdAt,
 };
 
-/** A customer's own booking requests, newest first; the filter is on the verified customer id. */
-export async function listCustomerBookingRequests(db: Executor, customerId: string) {
-  const rows = await db
-    .select(ownRequestColumns)
-    .from(bookingRequests)
-    .where(eq(bookingRequests.customerId, customerId))
-    .orderBy(desc(bookingRequests.createdAt))
-    .limit(100);
+type OwnRow = { id: string } & Record<string, unknown>;
+
+/** The treatment names per request (F4.9), from the snapshot taken at submission. */
+async function withServiceNames<T extends OwnRow>(db: Executor, rows: T[]) {
   if (rows.length === 0) return [];
-  // The treatment names per request (F4.9), from the snapshot taken at submission.
   const items = await db
     .select({
       bookingRequestId: bookingRequestItems.bookingRequestId,
@@ -249,6 +246,68 @@ export async function listCustomerBookingRequests(db: Executor, customerId: stri
       extras: own.filter((i) => i.role === "extra").map((i) => i.name),
     };
   });
+}
+
+/** A customer's own booking requests, newest first; the filter is on the verified customer id. */
+export async function listCustomerBookingRequests(db: Executor, customerId: string) {
+  const rows = await db
+    .select(ownRequestColumns)
+    .from(bookingRequests)
+    .where(eq(bookingRequests.customerId, customerId))
+    .orderBy(desc(bookingRequests.createdAt))
+    .limit(100);
+  return withServiceNames(db, rows);
+}
+
+/**
+ * Account popup: "upcoming" = every request that is not finished (requested, under review,
+ * accepted, confirmed), "past" = completed or cancelled. Statuses are the lifecycle's own; nothing
+ * is derived from the clock, so a confirmed appointment stays here until staff complete it.
+ */
+export const appointmentGroups = {
+  upcoming: ["requested", "under_review", "accepted", "confirmed"],
+  past: ["completed", "cancelled"],
+} as const;
+export type AppointmentGroup = keyof typeof appointmentGroups;
+
+/**
+ * One page of the customer's own appointments, filtered and sorted in PostgreSQL. The moment is the
+ * scheduled start when there is one, else the start of the preferred day in Europe/Brussels:
+ * upcoming ascending (soonest first), past descending (most recent first); ties by submission and
+ * id, so pages never overlap or skip a row. The filter is the verified customer id only.
+ */
+export async function listCustomerAppointments(
+  db: Executor,
+  customerId: string,
+  query: { group: AppointmentGroup; page: number; pageSize: number },
+) {
+  const where = and(
+    eq(bookingRequests.customerId, customerId),
+    inArray(bookingRequests.status, [...appointmentGroups[query.group]]),
+  );
+  const moment = sql`coalesce(${bookingRequests.scheduledStartAt}, (${bookingRequests.preferredDate}::timestamp at time zone 'Europe/Brussels'))`;
+  const direction = query.group === "upcoming" ? asc : desc;
+  const [rows, [counted]] = await Promise.all([
+    db
+      .select(ownRequestColumns)
+      .from(bookingRequests)
+      .where(where)
+      .orderBy(
+        direction(moment),
+        direction(bookingRequests.createdAt),
+        direction(bookingRequests.id),
+      )
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(bookingRequests)
+      .where(where),
+  ]);
+  return {
+    rows: await withServiceNames(db, rows),
+    page: { page: query.page, pageSize: query.pageSize, total: counted?.total ?? 0 },
+  };
 }
 
 /** One own request with its services; null for an unknown reference or someone else's request. */

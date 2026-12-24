@@ -19,6 +19,7 @@ import {
 } from "@/lib/admin-api";
 import { ACCOUNT_API_PREFIX, confirmedCancelMessage, type OwnProfile } from "@/lib/account-api";
 import { clearAdminAccess, useSiteAuth } from "./admin-access";
+import { AVAILABILITY_DATA } from "./slot-picker";
 import type { Flash } from "./admin/ui";
 
 export const ACCOUNT_DATA = "account-data";
@@ -83,7 +84,12 @@ export function useAccountAction() {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const [flash, setFlash] = useState<Flash>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: [ACCOUNT_DATA] });
+  // A cancellation releases a reserved start time: the booking wizard asks for free times again.
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: [ACCOUNT_DATA] }),
+      queryClient.invalidateQueries({ queryKey: [AVAILABILITY_DATA] }),
+    ]);
   async function run<T>(action: () => Promise<T>, success: string | ((value: T) => string)) {
     if (pending) return { ok: false as const, error: new AdminApiError(0, "BUSY", "Even geduld…") };
     setPending(true);
