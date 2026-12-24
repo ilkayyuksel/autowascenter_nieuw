@@ -208,6 +208,12 @@ describe("booking wizard with a signed-in customer", { timeout: 20_000 }, () => 
     expect(await screen.findByTestId("booking-sent")).toHaveTextContent("AF-2027-00042");
     const [, init] = bookingCalls()[0]!;
     expect(header(init, "authorization")).toBe("Bearer token");
+    // F4.17: the availability question carries the session too (own appointments, same address).
+    const asked = fetchMock.mock.calls.find(([url]) => isAvailabilityUrl(url)) as
+      | [string, RequestInit]
+      | undefined;
+    expect(asked?.[1].method).toBe("POST");
+    expect(header(asked![1], "authorization")).toMatch(/^Bearer /);
     const body = JSON.parse(String(init.body));
     expect(body.customer).toEqual({
       firstName: "Lien",

@@ -6,9 +6,19 @@ import {
   dayAvailability,
   isAvailableStart,
   isValidSlotInterval,
+  isValidTravelBuffer,
+  neighbours,
+  requiredGapMinutes,
+  sameLocation,
+  serviceAddressKey,
+  slotProblem,
+  travelBufferConflicts,
+  travelProblem,
   zonedParts,
   zonedTimeToUtc,
   type BusyPeriod,
+  type PhysicalLocation,
+  type ScheduledVisit,
   type WorkHoursDay,
 } from "../../packages/domain/src/index.ts";
 
@@ -194,5 +204,309 @@ describe("availability: Europe/Brussels and clock changes", () => {
     const busyYesterday = busy("2027-03-02", "16:00", "23:59");
     const r = dayAvailability({ ...base, date: DAY, busy: [busyYesterday] });
     assert.equal(r.slots.length, 13, "a busy period of another day does not leak");
+  });
+});
+
+// ---- F4.17: fixed travel buffer between appointments at different physical places ------------
+
+const CENTER: PhysicalLocation = { kind: "detailcenter" };
+const addr = (street: string, postcode = "9000", city = "Gent"): PhysicalLocation => ({
+  kind: "on_site",
+  addressKey: serviceAddressKey({ street, postcode, city }),
+});
+const A = addr("Kerkstraat 1");
+const B = addr("Molenweg 22");
+const visit = (
+  date: string,
+  from: string,
+  to: string,
+  location: PhysicalLocation,
+): ScheduledVisit => ({
+  ...busy(date, from, to),
+  location,
+});
+/** Start times of a day with the travel check: visits are also busy. */
+const withTravel = (
+  visits: ScheduledVisit[],
+  location: PhysicalLocation,
+  bufferMinutes: number | null,
+  extra: Partial<typeof base> = {},
+) =>
+  times(
+    dayAvailability({
+      ...base,
+      durationMinutes: 60,
+      intervalMinutes: 30,
+      ...extra,
+      date: DAY,
+      busy: [...visits, ...(extra.busy ?? [])],
+      travel: { location, visits, bufferMinutes },
+    }),
+  );
+
+describe("travel buffer (F4.17): which moves need it", () => {
+  test("Detailcenter → Detailcenter needs no buffer", () => {
+    assert.equal(requiredGapMinutes(CENTER, CENTER, 30), 0);
+    const v = [visit(DAY, "09:00", "10:00", CENTER)];
+    assert.ok(withTravel(v, CENTER, 30).includes("10:00"));
+  });
+
+  test("Detailcenter → on site needs the buffer", () => {
+    assert.equal(requiredGapMinutes(CENTER, A, 30), 30);
+    const v = [visit(DAY, "09:00", "10:00", CENTER)];
+    const r = withTravel(v, A, 30);
+    assert.ok(!r.includes("10:00"));
+    assert.ok(r.includes("10:30"), "the brief's example: 10:30 is the first start");
+  });
+
+  test("on site → Detailcenter needs the buffer (both directions)", () => {
+    assert.equal(requiredGapMinutes(A, CENTER, 30), 30);
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    const r = withTravel(v, CENTER, 30);
+    assert.ok(!r.includes("10:00"));
+    assert.ok(r.includes("10:30"));
+    // And before an appointment: a Detailcenter treatment must end 30 minutes before on site.
+    const later = [visit(DAY, "12:00", "13:00", A)];
+    const r2 = withTravel(later, CENTER, 30);
+    assert.ok(!r2.includes("11:00"), "11:00–12:00 leaves no travel time");
+    assert.ok(r2.includes("10:30"), "10:30–11:30 leaves exactly 30 minutes");
+  });
+
+  test("on-site address A → address B needs the buffer", () => {
+    assert.equal(sameLocation(A, B), false);
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    assert.deepEqual(withTravel(v, B, 30).slice(0, 1), ["10:30"]);
+  });
+
+  test("the same normalised on-site address needs no buffer", () => {
+    assert.equal(sameLocation(A, addr("Kerkstraat 1")), true);
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    assert.ok(withTravel(v, addr("Kerkstraat 1"), 30).includes("10:00"));
+  });
+
+  test("case, extra spaces and separators in the same structured address do not matter", () => {
+    const key = serviceAddressKey({
+      street: "Kerkstraat 1, bus 2",
+      postcode: "9000",
+      city: "Gent",
+    });
+    assert.equal(
+      serviceAddressKey({ street: "  KERKSTRAAT   1 bus 2 ", postcode: " 9000", city: "GENT  " }),
+      key,
+    );
+    assert.equal(
+      serviceAddressKey({ street: "Kerkstraat 1. Bus 2", postcode: "9000", city: "gent" }),
+      key,
+    );
+    assert.notEqual(
+      serviceAddressKey({ street: "Kerkstraat 3 bus 2", postcode: "9000", city: "Gent" }),
+      key,
+      "another house number is another place",
+    );
+    assert.notEqual(
+      serviceAddressKey({ street: "Kerkstraat 1 bus 2", postcode: "9050", city: "Gent" }),
+      key,
+    );
+  });
+
+  test("an incomplete address is conservatively another place, even compared with itself", () => {
+    assert.equal(serviceAddressKey({ street: "Kerkstraat", postcode: "9000", city: "Gent" }), null);
+    assert.equal(serviceAddressKey({ street: "Kerkstraat 1", postcode: "9000", city: "" }), null);
+    assert.equal(serviceAddressKey({ street: "Kerkstraat 1", postcode: null, city: "Gent" }), null);
+    assert.equal(serviceAddressKey({ street: null, postcode: "9000", city: "Gent" }), null);
+    const unknown: PhysicalLocation = { kind: "on_site", addressKey: null };
+    assert.equal(sameLocation(unknown, unknown), false);
+    assert.equal(sameLocation(unknown, A), false);
+    const v = [visit(DAY, "09:00", "10:00", unknown)];
+    assert.ok(!withTravel(v, unknown, 30).includes("10:00"));
+  });
+});
+
+describe("travel buffer (F4.17): the arithmetic rule", () => {
+  test("previous end + buffer exactly equal to the next start is valid", () => {
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    const candidate = visit(DAY, "10:30", "11:30", CENTER);
+    assert.equal(travelProblem(candidate, v, 30), null);
+  });
+
+  test("one minute too little is invalid, on either side", () => {
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    const early = visit(DAY, "10:29", "11:29", CENTER);
+    assert.deepEqual(travelProblem(early, v, 30), {
+      side: "before",
+      gapMinutes: 29,
+      requiredMinutes: 30,
+    });
+    const next = [visit(DAY, "12:00", "13:00", A)];
+    const late = visit(DAY, "10:31", "11:31", CENTER);
+    assert.deepEqual(travelProblem(late, next, 30), {
+      side: "after",
+      gapMinutes: 29,
+      requiredMinutes: 30,
+    });
+  });
+
+  test("a buffer of 0 lets different places follow each other directly", () => {
+    assert.equal(isValidTravelBuffer(0), true);
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    assert.ok(withTravel(v, B, 0).includes("10:00"));
+    assert.ok(withTravel(v, CENTER, 0).includes("10:00"));
+  });
+
+  test("not configured (null): a move between places is never offered, and null is not 0", () => {
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    const r = withTravel(v, CENTER, null);
+    assert.equal(requiredGapMinutes(A, CENTER, null), null);
+    assert.ok(!r.includes("10:00"), "not offered right after");
+    assert.ok(!r.includes("13:30"), "nor 210 minutes later: a buffer of 240 could still be chosen");
+    assert.ok(r.includes("14:00"), "240 minutes later fits every buffer the owner can choose");
+    assert.ok(!r.includes("09:00"), "overlap");
+    // Overnight: yesterday's on-site appointment never blocks today's first Detailcenter start.
+    assert.equal(withTravel([visit("2027-03-02", "16:00", "17:00", A)], CENTER, null)[0], "09:00");
+    // Without a neighbour no move is needed, so the Detailcenter keeps working.
+    assert.equal(withTravel([], CENTER, null).length, 15);
+    // Same place needs no buffer even when none is configured.
+    assert.ok(withTravel([visit(DAY, "09:00", "10:00", CENTER)], CENTER, null).includes("10:00"));
+  });
+
+  test("no invented default: only whole multiples of 5 from 0 to 240 are a buffer", () => {
+    for (const ok of [0, 5, 30, 240]) assert.equal(isValidTravelBuffer(ok), true, String(ok));
+    for (const bad of [-5, 1, 7.5, 241, 245, Number.NaN])
+      assert.equal(isValidTravelBuffer(bad), false, String(bad));
+    // Omitting the travel input changes nothing (F4.16 behaviour); there is no hidden buffer.
+    const plain = dayAvailability({
+      ...base,
+      durationMinutes: 60,
+      intervalMinutes: 30,
+      date: DAY,
+      busy: [busy(DAY, "09:00", "10:00")],
+    });
+    assert.ok(times(plain).includes("10:00"));
+  });
+});
+
+describe("travel buffer (F4.17): only directly consecutive appointments", () => {
+  test("the brief's example: A 09–10, A 10–11, Detailcenter 11:30 — only 2 → 3 is a move", () => {
+    const one = visit(DAY, "09:00", "10:00", A);
+    const two = visit(DAY, "10:00", "11:00", addr("kerkstraat  1"));
+    const three = visit(DAY, "11:30", "12:30", CENTER);
+    assert.deepEqual(travelBufferConflicts([one, two, three], 30), []);
+    assert.equal(travelBufferConflicts([one, two, three], 45).length, 1);
+    const [c] = travelBufferConflicts([three, one, two], 45);
+    assert.equal(c!.earlier, two, "sorted in time order; the earlier one is appointment 2");
+    assert.equal(c!.missingMinutes, 15);
+  });
+
+  test("an appointment at the same place in between causes no extra buffer", () => {
+    // A 09–10, (candidate A 10–11), Detailcenter 11:30: the candidate is checked against A and
+    // the Detailcenter only; the first A appointment does not count against the Detailcenter.
+    const v = [visit(DAY, "09:00", "10:00", A), visit(DAY, "11:30", "12:30", CENTER)];
+    assert.equal(travelProblem(visit(DAY, "10:00", "11:00", A), v, 30), null);
+    const { previous, next } = neighbours(busy(DAY, "10:00", "11:00"), v);
+    assert.equal(previous, v[0]);
+    assert.equal(next, v[1]);
+  });
+
+  test("a candidate placed between two appointments checks both new moves", () => {
+    const v = [visit(DAY, "09:00", "10:00", A), visit(DAY, "13:00", "14:00", B)];
+    // Detailcenter 10:30–12:30 leaves 30 before and 30 after.
+    assert.equal(travelProblem(visit(DAY, "10:30", "12:30", CENTER), v, 30), null);
+    assert.equal(travelProblem(visit(DAY, "10:30", "12:31", CENTER), v, 30)?.side, "after");
+    assert.equal(travelProblem(visit(DAY, "10:29", "12:29", CENTER), v, 30)?.side, "before");
+    // At address B itself, only the move from A counts.
+    assert.equal(travelProblem(visit(DAY, "10:30", "13:00", B), v, 30), null);
+    const offered = withTravel(v, CENTER, 30, { durationMinutes: 120 } as Partial<typeof base>);
+    assert.ok(offered.includes("10:30"));
+    assert.ok(!offered.includes("11:00"), "11:00–13:00 leaves no time to reach B");
+  });
+
+  test("candidates at the start and end of a work day need no travel from or to elsewhere", () => {
+    // Nothing before the first or after the last appointment: no buffer at the day's edges.
+    const r = withTravel([], A, 30, { workHours: allWeek("09:00", "17:00") });
+    assert.equal(r[0], "09:00");
+    assert.equal(r.at(-1), "16:00");
+    // Yesterday's last on-site appointment is far away: no effect on today's first start.
+    const yesterday = visit("2027-03-02", "16:00", "17:00", B);
+    assert.equal(withTravel([yesterday], CENTER, 240)[0], "09:00");
+  });
+
+  test("a blocked period is no place: no travel time around it", () => {
+    const block = busy(DAY, "10:00", "11:00");
+    const r = withTravel([visit(DAY, "09:00", "10:00", CENTER)], CENTER, 60, { busy: [block] });
+    assert.ok(r.includes("11:00"), "Detailcenter after a block in the Detailcenter");
+    const r2 = withTravel([], A, 60, { busy: [block] });
+    assert.ok(r2.includes("11:00"), "on site right after a block: the block is not a place");
+  });
+
+  test("slotProblem tells a taken slot from a travel shortfall", () => {
+    const visits = [visit(DAY, "09:00", "10:00", A)];
+    const input = {
+      ...base,
+      durationMinutes: 60,
+      intervalMinutes: 30,
+      busy: visits,
+      travel: { location: CENTER, visits, bufferMinutes: 30 },
+    };
+    assert.equal(slotProblem(new Date(at(DAY, "09:30")), input), "unavailable");
+    assert.equal(slotProblem(new Date(at(DAY, "10:00")), input), "travel_buffer");
+    assert.equal(slotProblem(new Date(at(DAY, "10:30")), input), null);
+    assert.equal(isAvailableStart(new Date(at(DAY, "10:00")), input), false);
+  });
+});
+
+describe("travel buffer (F4.17): Europe/Brussels and clock changes", () => {
+  test("the buffer is real time in the business time zone", () => {
+    // 10:00 local in winter is 09:00 UTC; the next start is 10:30 local, 09:30 UTC.
+    const v = [visit(DAY, "09:00", "10:00", A)];
+    const day = dayAvailability({
+      ...base,
+      date: DAY,
+      durationMinutes: 60,
+      intervalMinutes: 30,
+      busy: v,
+      travel: { location: CENTER, visits: v, bufferMinutes: 30 },
+    });
+    const first = day.slots.find((s) => s.time >= "10:00")!;
+    assert.equal(first.time, "10:30");
+    assert.equal(first.startAt, "2027-03-03T09:30:00.000Z");
+  });
+
+  test("summer time starts: a night across the skipped hour counts real minutes", () => {
+    // 29 March 2026: local 02:00–03:00 does not exist. An appointment ending 01:45 local (00:45
+    // UTC) plus a 30-minute buffer ends at 01:15 UTC = 03:15 local; local 03:00 (01:00 UTC) is
+    // only 15 real minutes later, although the wall clock shows 75.
+    const day = "2026-03-29";
+    const v = [visit(day, "01:00", "01:45", A)];
+    const r = dayAvailability({
+      ...base,
+      date: day,
+      workHours: allWeek("01:00", "06:00"),
+      durationMinutes: 30,
+      intervalMinutes: 15,
+      busy: v,
+      travel: { location: CENTER, visits: v, bufferMinutes: 30 },
+    });
+    assert.ok(!times(r).includes("03:00"), "03:00 local is only 15 real minutes after 01:45");
+    assert.equal(
+      times(r).find((x) => x > "01:45"),
+      "03:15",
+    );
+  });
+
+  test("summer time ends: the repeated hour makes a local gap longer in real time", () => {
+    // 25 October 2026: an appointment ending 02:30 (first occurrence, 00:30 UTC). Local 03:00 is
+    // 02:00 UTC, 90 real minutes later: a 60-minute buffer is met.
+    const day = "2026-10-25";
+    const v = [visit(day, "01:30", "02:30", A)];
+    const r = dayAvailability({
+      ...base,
+      date: day,
+      workHours: allWeek("01:00", "06:00"),
+      durationMinutes: 30,
+      intervalMinutes: 30,
+      busy: v,
+      travel: { location: CENTER, visits: v, bufferMinutes: 60 },
+    });
+    assert.ok(times(r).includes("03:00"));
   });
 });

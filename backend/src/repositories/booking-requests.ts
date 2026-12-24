@@ -46,7 +46,7 @@ import {
 import { loadCatalog, loadDurationEntries } from "./catalog.ts";
 import { bookingProfileSnapshot } from "./customer-profile.ts";
 import { DomainError, EXCLUSION_VIOLATION, sqlState } from "./errors.ts";
-import { blockedRange, verifySlot } from "./availability.ts";
+import { assertTravelBuffer, blockedRange, verifySlot } from "./availability.ts";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD");
 
@@ -283,7 +283,21 @@ export async function createBookingRequest(
       let slot: Awaited<ReturnType<typeof verifySlot>> | null = null;
       if (slotStart) {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('app.booking_schedule'))`);
-        slot = await verifySlot(tx, { startAt: slotStart, duration, now });
+        // F4.17: also the travel buffer to the previous and next appointment, compared with the
+        // service address of this request's own snapshot (addresses of other customers count as
+        // different places, exactly as in the public availability answer).
+        slot = await verifySlot(tx, {
+          startAt: slotStart,
+          duration,
+          now,
+          location: input.location,
+          address: {
+            street: snapshot.street,
+            postcode: onSite ? (input.postcode ?? null) : null,
+            city: snapshot.city,
+          },
+          viewer: { kind: "public", customerId: input.customerId },
+        });
       }
 
       const reference = await nextReference(tx, now, settings.timezone);
@@ -1058,6 +1072,16 @@ export async function scheduleAndConfirm(
           { reference: overlapping.rows[0]?.reference },
         );
       }
+
+      // F4.17: the move from the previous and to the next appointment at another place must
+      // leave the owner's travel buffer (the stored service-address snapshot decides the place).
+      await assertTravelBuffer(tx, {
+        excludeId: row.id,
+        startAt: input.startAt,
+        endAt,
+        location: row.location,
+        address: { street: row.street, postcode: row.postcode, city: row.city },
+      });
 
       for (const item of items) {
         const resolved = resolveDuration(entries, item.serviceSlug, current.vehicle, row.location);

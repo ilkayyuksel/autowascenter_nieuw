@@ -78,6 +78,13 @@
       "when": 1798071471611,
       "tag": "0010_f416_availability",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798149546561,
+      "tag": "0011_f417_travel_buffer",
+      "breakpoints": true
     }
   ]
 }

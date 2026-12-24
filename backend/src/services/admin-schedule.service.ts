@@ -15,7 +15,11 @@
  */
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
-import { scheduleWindowProblem, type WorkHoursDay } from "../../../packages/domain/src/index.ts";
+import {
+  scheduleWindowProblem,
+  travelBufferConflicts,
+  type WorkHoursDay,
+} from "../../../packages/domain/src/index.ts";
 import { authorize } from "../auth/permissions.ts";
 import type { Database, Executor } from "../db/client.ts";
 import {
@@ -25,6 +29,7 @@ import {
   openingHours,
 } from "../db/schema/index.ts";
 import type { Principal } from "../plugins/request-context.ts";
+import { physicalLocation } from "../repositories/availability.ts";
 import { blockedRange, localDate, localMoment } from "../repositories/booking-requests.ts";
 import { DomainError } from "../repositories/errors.ts";
 import { settings } from "./catalog.service.ts";
@@ -62,7 +67,7 @@ export async function scheduleView(
   period: { from: string; to: string },
 ) {
   authorize(principal, "schedule:read");
-  const { timezone } = await settings(db);
+  const { timezone, travelBufferMinutes } = await settings(db);
   const start = sql`(${period.from}::date)::timestamp AT TIME ZONE ${timezone}`;
   const end = sql`(${nextDay(period.to)}::date)::timestamp AT TIME ZONE ${timezone}`;
   const r = bookingRequests;
@@ -79,6 +84,10 @@ export async function scheduleView(
       scheduledStartAt: r.scheduledStartAt,
       scheduledEndAt: r.scheduledEndAt,
       totalDurationMinutes: r.totalDurationMinutes,
+      // Only to compare places (F4.17); never part of the answer.
+      street: r.street,
+      postcode: r.postcode,
+      city: r.city,
       services: sql<string[]>`ARRAY(
         SELECT i.service_name FROM app.booking_request_items i
         WHERE i.booking_request_id = "booking_requests"."id" ORDER BY i.sort_order)`,
@@ -122,12 +131,34 @@ export async function scheduleView(
     .from(blockedPeriods)
     .where(and(lte(blockedPeriods.startsOn, period.to), gte(blockedPeriods.endsOn, period.from)))
     .orderBy(asc(blockedPeriods.startsOn));
+  // F4.17: consecutive active appointments at different places that lie closer together than
+  // the owner's travel buffer (for example planned before the buffer existed). Detected only;
+  // nothing is moved. The buffer is extra space between appointments, never treatment time.
+  const active = appointments
+    .filter((a) => a.status !== "cancelled")
+    .map((a) => ({
+      reference: a.reference,
+      start: a.scheduledStartAt!.getTime(),
+      end: a.scheduledEndAt!.getTime(),
+      location: physicalLocation(a.location, a),
+    }));
+  const travelConflicts =
+    travelBufferMinutes === null
+      ? []
+      : travelBufferConflicts(active, travelBufferMinutes).map((c) => ({
+          earlierReference: c.earlier.reference,
+          laterReference: c.later.reference,
+          gapMinutes: c.gapMinutes,
+          missingMinutes: c.missingMinutes,
+        }));
   return {
     timezone,
     from: period.from,
     to: period.to,
     detailingWorkHours: (await hours(db, "detailing")).days,
-    appointments: appointments.map((a) => ({
+    travelBufferMinutes,
+    travelConflicts,
+    appointments: appointments.map(({ street: _s, postcode: _p, city: _c, ...a }) => ({
       ...a,
       kind:
         a.status === "cancelled"

@@ -588,6 +588,18 @@ export interface ScheduleView {
   from: string;
   to: string;
   detailingWorkHours: HoursDay[];
+  /** F4.17: the owner's travel buffer (null = not configured, 0 = none). */
+  travelBufferMinutes?: number | null;
+  /**
+   * F4.17: consecutive active appointments at different places in this period that lie closer
+   * together than the buffer (planned before it was set). Detected only, never moved.
+   */
+  travelConflicts?: {
+    earlierReference: string;
+    laterReference: string;
+    gapMinutes: number;
+    missingMinutes: number;
+  }[];
   appointments: {
     id: string;
     reference: string;
@@ -754,6 +766,11 @@ export interface BusinessSettings {
   maxPreferenceDaysAhead: number;
   /** F4.16: minutes between bookable start times; null = not configured (no online slots). */
   slotIntervalMinutes: number | null;
+  /**
+   * F4.17: travel buffer between consecutive appointments at different places; null = not
+   * configured (no on-site start times online), 0 = explicitly none.
+   */
+  travelBufferMinutes: number | null;
   phone: string;
   whatsapp: string;
   email: string;

@@ -25,6 +25,12 @@ export const businessSettings = app.table(
      * time of the detailing work day. NULL = not configured yet: no slots are offered (no default).
      */
     slotIntervalMinutes: integer("slot_interval_minutes"),
+    /**
+     * F4.17: minutes the one team needs between consecutive appointments at different physical
+     * places (Detailcenter, or another on-site address). NULL = not configured: no on-site start
+     * times are offered online. 0 = the owner chose no buffer. No default value.
+     */
+    travelBufferMinutes: integer("travel_buffer_minutes"),
     timezone: text("timezone").notNull().default("Europe/Brussels"),
     phone: text("phone").notNull(),
     whatsapp: text("whatsapp").notNull(),
@@ -44,6 +50,10 @@ export const businessSettings = app.table(
     check(
       "business_settings_slot_interval",
       sql`${t.slotIntervalMinutes} IS NULL OR (${t.slotIntervalMinutes} BETWEEN 5 AND 240 AND ${t.slotIntervalMinutes} % 5 = 0)`,
+    ),
+    check(
+      "business_settings_travel_buffer",
+      sql`${t.travelBufferMinutes} IS NULL OR (${t.travelBufferMinutes} BETWEEN 0 AND 240 AND ${t.travelBufferMinutes} % 5 = 0)`,
     ),
   ],
 );

@@ -352,6 +352,18 @@ export const settingsPatch = z
       .multipleOf(5, "Gebruik een veelvoud van 5 minuten.")
       .nullable()
       .optional(),
+    /**
+     * F4.17: travel buffer between consecutive appointments at different places; 0 = explicitly
+     * none, null = not configured (no on-site start times online). No default.
+     */
+    travelBufferMinutes: z
+      .number()
+      .int("Gebruik een geheel aantal minuten.")
+      .min(0, "Minstens 0 minuten.")
+      .max(240, "Hoogstens 240 minuten.")
+      .multipleOf(5, "Gebruik een veelvoud van 5 minuten.")
+      .nullable()
+      .optional(),
     phone: name(30).optional(),
     whatsapp: name(30).optional(),
     email: z.email("Ongeldig e-mailadres.").max(254).optional(),

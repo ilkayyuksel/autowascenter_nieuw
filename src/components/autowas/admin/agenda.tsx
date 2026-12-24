@@ -128,100 +128,103 @@ export function Agenda() {
       </p>
       <Loaded query={schedule}>
         {(data) => (
-          <div className={`adm-agenda adm-agenda--${view}`}>
-            {days.map((day) => {
-              const weekday = isoWeekday(day);
-              const hours = data.detailingWorkHours.find((h) => h.weekday === weekday);
-              const appointments = data.appointments.filter(
-                (a) => zonedParts(a.scheduledStartAt, BUSINESS_TZ).date === day,
-              );
-              const requests = data.requests.filter(
-                (r) => r.preferredDate === day || r.alternativeDate === day,
-              );
-              const blocks = data.blockedPeriods.filter(
-                (b) => b.startsOn <= day && b.endsOn >= day,
-              );
-              const empty = !appointments.length && !requests.length && !blocks.length;
-              if (view === "list" && empty) return null;
-              return (
-                <section key={day} className="adm-day" aria-label={formatDay(day)}>
-                  <header>
-                    <strong>{formatDay(day)}</strong>
-                    <small>
-                      Werkuren detailing:{" "}
-                      {!hours || hours.status === "not_configured"
-                        ? "niet ingesteld"
-                        : hours.status === "closed"
-                          ? "gesloten"
-                          : `${hours.opensAt}–${hours.closesAt}`}
-                    </small>
-                  </header>
-                  {blocks.map((b) => (
-                    <div key={b.id} className="adm-slot adm-slot--block">
-                      <Badge tone="cancelled">Geblokkeerd</Badge>{" "}
-                      {b.wholeDays ? "Hele dag" : `${b.startTime}–${b.endTime}`} · {b.reason}
-                    </div>
-                  ))}
-                  {appointments.map((a) => (
-                    <div
-                      key={a.id}
-                      className={`adm-slot ${a.blocksCapacity ? "adm-slot--confirmed" : "adm-slot--muted"}`}
-                    >
-                      <strong>
-                        {zonedParts(a.scheduledStartAt, BUSINESS_TZ).time}–
-                        {zonedParts(a.scheduledEndAt, BUSINESS_TZ).time}
-                      </strong>{" "}
-                      <StatusBadge status={a.status} />
-                      {a.kind === "reservation" && (
-                        <Badge tone="request">Gereserveerd · nog niet bevestigd</Badge>
-                      )}
-                      <span>
-                        <Link
-                          to="/admin"
-                          search={{ tab: "reservaties", id: a.id }}
-                          className="text-link"
-                        >
-                          {a.reference}
-                        </Link>{" "}
-                        · {a.contactFirstName} {a.contactLastName} · {a.vehicleCategoryName}
-                      </span>
+          <>
+            <TravelBufferNote data={data} />
+            <div className={`adm-agenda adm-agenda--${view}`}>
+              {days.map((day) => {
+                const weekday = isoWeekday(day);
+                const hours = data.detailingWorkHours.find((h) => h.weekday === weekday);
+                const appointments = data.appointments.filter(
+                  (a) => zonedParts(a.scheduledStartAt, BUSINESS_TZ).date === day,
+                );
+                const requests = data.requests.filter(
+                  (r) => r.preferredDate === day || r.alternativeDate === day,
+                );
+                const blocks = data.blockedPeriods.filter(
+                  (b) => b.startsOn <= day && b.endsOn >= day,
+                );
+                const empty = !appointments.length && !requests.length && !blocks.length;
+                if (view === "list" && empty) return null;
+                return (
+                  <section key={day} className="adm-day" aria-label={formatDay(day)}>
+                    <header>
+                      <strong>{formatDay(day)}</strong>
                       <small>
-                        {locationLabel[a.location]}
-                        {a.travelZoneName ? ` (${a.travelZoneName})` : ""} · duur{" "}
-                        {formatMinutes(a.totalDurationMinutes)}
-                        {a.services?.length ? ` · ${a.services.join(", ")}` : ""}
+                        Werkuren detailing:{" "}
+                        {!hours || hours.status === "not_configured"
+                          ? "niet ingesteld"
+                          : hours.status === "closed"
+                            ? "gesloten"
+                            : `${hours.opensAt}–${hours.closesAt}`}
                       </small>
-                    </div>
-                  ))}
-                  {requests.map((r) => (
-                    <div key={`${r.id}-${day}`} className="adm-slot adm-slot--request">
-                      <Badge tone="request">
-                        {r.preferredDate === day ? "Voorkeur" : "Alternatief"} ·{" "}
-                        {periodLabel[r.preferredPeriod]}
-                      </Badge>
-                      <span>
-                        <Link
-                          to="/admin"
-                          search={{ tab: "reservaties", id: r.id }}
-                          className="text-link"
-                        >
-                          {r.reference}
-                        </Link>{" "}
-                        · {r.contactFirstName} {r.contactLastName} ·{" "}
-                        <StatusBadge status={r.status} />
-                      </span>
-                      <small>{locationLabel[r.location]} · nog niet ingepland</small>
-                    </div>
-                  ))}
-                  {empty && <p className="adm-muted">Niets gepland.</p>}
-                </section>
-              );
-            })}
-            {view === "list" &&
-              !data.appointments.length &&
-              !data.requests.length &&
-              !data.blockedPeriods.length && <Empty>Niets gepland in deze 14 dagen.</Empty>}
-          </div>
+                    </header>
+                    {blocks.map((b) => (
+                      <div key={b.id} className="adm-slot adm-slot--block">
+                        <Badge tone="cancelled">Geblokkeerd</Badge>{" "}
+                        {b.wholeDays ? "Hele dag" : `${b.startTime}–${b.endTime}`} · {b.reason}
+                      </div>
+                    ))}
+                    {appointments.map((a) => (
+                      <div
+                        key={a.id}
+                        className={`adm-slot ${a.blocksCapacity ? "adm-slot--confirmed" : "adm-slot--muted"}`}
+                      >
+                        <strong>
+                          {zonedParts(a.scheduledStartAt, BUSINESS_TZ).time}–
+                          {zonedParts(a.scheduledEndAt, BUSINESS_TZ).time}
+                        </strong>{" "}
+                        <StatusBadge status={a.status} />
+                        {a.kind === "reservation" && (
+                          <Badge tone="request">Gereserveerd · nog niet bevestigd</Badge>
+                        )}
+                        <span>
+                          <Link
+                            to="/admin"
+                            search={{ tab: "reservaties", id: a.id }}
+                            className="text-link"
+                          >
+                            {a.reference}
+                          </Link>{" "}
+                          · {a.contactFirstName} {a.contactLastName} · {a.vehicleCategoryName}
+                        </span>
+                        <small>
+                          {locationLabel[a.location]}
+                          {a.travelZoneName ? ` (${a.travelZoneName})` : ""} · duur{" "}
+                          {formatMinutes(a.totalDurationMinutes)}
+                          {a.services?.length ? ` · ${a.services.join(", ")}` : ""}
+                        </small>
+                      </div>
+                    ))}
+                    {requests.map((r) => (
+                      <div key={`${r.id}-${day}`} className="adm-slot adm-slot--request">
+                        <Badge tone="request">
+                          {r.preferredDate === day ? "Voorkeur" : "Alternatief"} ·{" "}
+                          {periodLabel[r.preferredPeriod]}
+                        </Badge>
+                        <span>
+                          <Link
+                            to="/admin"
+                            search={{ tab: "reservaties", id: r.id }}
+                            className="text-link"
+                          >
+                            {r.reference}
+                          </Link>{" "}
+                          · {r.contactFirstName} {r.contactLastName} ·{" "}
+                          <StatusBadge status={r.status} />
+                        </span>
+                        <small>{locationLabel[r.location]} · nog niet ingepland</small>
+                      </div>
+                    ))}
+                    {empty && <p className="adm-muted">Niets gepland.</p>}
+                  </section>
+                );
+              })}
+              {view === "list" &&
+                !data.appointments.length &&
+                !data.requests.length &&
+                !data.blockedPeriods.length && <Empty>Niets gepland in deze 14 dagen.</Empty>}
+            </div>
+          </>
         )}
       </Loaded>
     </Panel>
@@ -236,6 +239,43 @@ type BlockForm = {
   endTime: string;
   reason: string;
 };
+
+/**
+ * F4.17: the owner's travel buffer and any consecutive appointments at different places in this
+ * period that lie closer together than it (detected only; nothing is moved). The buffer is extra
+ * space between appointments, never part of an appointment's duration.
+ */
+function TravelBufferNote({ data }: { data: ScheduleView }) {
+  const buffer = data.travelBufferMinutes;
+  const conflicts = data.travelConflicts ?? [];
+  return (
+    <>
+      <p className="adm-note" data-testid="agenda-travel-buffer">
+        {buffer === null || buffer === undefined
+          ? "Reistijdbuffer tussen verschillende locaties: nog niet ingesteld (Bedrijfsgegevens). Online zijn er dan geen starturen op locatie."
+          : buffer === 0
+            ? "Reistijdbuffer tussen verschillende locaties: 0 minuten (bewust geen buffer)."
+            : `Reistijdbuffer tussen verschillende locaties: ${buffer} minuten. Die tijd zit tussen de afspraken, niet in de duur ervan.`}
+      </p>
+      {conflicts.length > 0 && (
+        <div className="adm-warning" role="note" data-testid="agenda-travel-conflicts">
+          <strong>Te weinig reistijd tussen deze opeenvolgende afspraken:</strong>
+          <ul>
+            {conflicts.map((c) => (
+              <li key={`${c.earlierReference}-${c.laterReference}`}>
+                {c.earlierReference} → {c.laterReference}: {c.gapMinutes} min ertussen,{" "}
+                {c.missingMinutes} min tekort
+              </li>
+            ))}
+          </ul>
+          <small>
+            Plan een van beide om of annuleer ze; er wordt niets automatisch verplaatst.
+          </small>
+        </div>
+      )}
+    </>
+  );
+}
 
 function ConflictList({ error }: { error: AdminApiError | null }) {
   const list = error?.details["appointments"];

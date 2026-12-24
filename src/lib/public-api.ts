@@ -142,7 +142,12 @@ export async function submitPublicForm(
   if (response.status === 409 && code === "PRICE_CHANGED" && error["quote"]) {
     return { kind: "price-changed", message, quote: error["quote"] as ServerQuote };
   }
-  if (response.status === 409 && code === "SLOT_UNAVAILABLE") {
+  // F4.17: too little travel time to a neighbouring appointment is, for the customer, simply a
+  // start time that is no longer available: same notice, fresh start times, data kept.
+  if (
+    response.status === 409 &&
+    (code === "SLOT_UNAVAILABLE" || code === "TRAVEL_BUFFER_CONFLICT")
+  ) {
     return {
       kind: "slot-unavailable",
       message:

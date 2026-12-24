@@ -793,7 +793,29 @@ Databank: `DATABASE_DESIGN.md` §16.
   uur intussen nam: dan volgt `409`.
 - De API geeft alleen data, starturen, duur, tijdzone en status terug. Bezette periodes worden
   intern als begin en einde geladen en verlaten de server nooit.
-- Niet ingevuld (zie `BOOKING_DOMAIN_RULES.md` §16.2): reistijd, buffers, minimale
-  voorbereidingstijd en meerdere teams.
+- Niet ingevuld (zie `BOOKING_DOMAIN_RULES.md` §16.2): berekende reistijd, andere buffers,
+  minimale voorbereidingstijd en meerdere teams. De vaste reistijdbuffer kwam er in F4.17 (§23).
 
 API: `API_SPECIFICATION.md` §14. Databank: `DATABASE_DESIGN.md` §18.
+
+## 23. Reistijdbuffer tussen afspraken (F4.17)
+
+| Laag | Bestand |
+|---|---|
+| Rekenregels (puur) | `packages/domain/src/availability.ts`: `serviceAddressKey`, `sameLocation`, `requiredGapMinutes`, `neighbours`, `travelProblem`, `travelBufferConflicts`, `slotProblem`; `dayAvailability` met optionele `travel` |
+| Gegevens | `backend/src/repositories/availability.ts`: `loadPlanningConfig` (met `travelBufferMinutes`), `physicalLocation`, `loadCalendar` (bezette periodes plus afspraken met hun plaats; `PlanningViewer` bepaalt welke adressen vergeleken worden), `verifySlot`, `assertTravelBuffer`, `travelBufferSettingConflicts` |
+| Publiek | `GET` en nieuw `POST /api/v1/availability` (`availabilitySearch`, adres in de body), `planningViewer` in `availability.service.ts` (alleen lezen: de klantrij van de aangemelde bezoeker) |
+| Reservatie | `createBookingRequest`: `verifySlot` met locatie, adressnapshot en viewer |
+| Admin | `scheduleAndConfirm` (en dus `/reschedule`): `assertTravelBuffer`; `updateSettings`: conflictcontrole onder de planningslock; `scheduleView`: `travelBufferMinutes` en `travelConflicts` (zonder adressen) |
+| Fouten | `http/errors.ts`: `TRAVEL_BUFFER_CONFLICT` (409), `TRAVEL_BUFFER_SETTING_CONFLICT` (409), `PLANNING_UNAVAILABLE` met `travel_buffer_not_configured` |
+| Website | `src/lib/availability.ts` (`availabilityRequest`, POST met optioneel sessietoken, 401 → opnieuw als gast), `slot-picker.tsx` (cachesleutel met gebruiker en body), `booking.tsx` (adres in de selectie), `public-api.ts` (`TRAVEL_BUFFER_CONFLICT` gedraagt zich als `SLOT_UNAVAILABLE`), `admin/settings.tsx` (veld, conflictlijst, melding blijft na opslaan), `admin/agenda.tsx` (buffer en te krappe paren) |
+
+- Eén berekening. Het startuur dat de klant ziet en de controle bij het indienen gebruiken dezelfde
+  functies, met dezelfde instelling en dezelfde viewer.
+- `loadCalendar` laadt één dag rond de gevraagde periode. Een buffer is hoogstens 240 minuten,
+  dus elke buur die ertoe doet, zit erin.
+- Adressen verlaten de server nooit via de publieke API. De agenda gebruikt ze alleen intern om
+  plaatsen te vergelijken.
+
+Regels: `BOOKING_DOMAIN_RULES.md` §17. API: `API_SPECIFICATION.md` §15. Databank:
+`DATABASE_DESIGN.md` §19.

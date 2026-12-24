@@ -1074,4 +1074,27 @@ verwijder de kolom. Dit staat ook als commentaar in de migratie.
 Tests:
 - `backend/test/availability.test.ts` (echte PostgreSQL): parallelle POST's, de constraint alleen
   met twee rauwe transacties, vrijgave door annulering;
-- `backend/test/database.test.ts`: 11 migraties.
+- `backend/test/database.test.ts`: 11 migraties (sinds F4.17: 12).
+
+## 19. Implementatie F4.17: reistijdbuffer (migratie `0011`)
+
+`backend/drizzle/0011_f417_travel_buffer.sql` is gegenereerd door drizzle-kit, met een
+commentaarkop met de rollback. Migratie `0010` is niet aangepast.
+
+| Wijziging | Waarom |
+|---|---|
+| `business_settings.travel_buffer_minutes integer NULL` met de check `business_settings_travel_buffer` (NULL, of een veelvoud van 5 van 0 tot 240) | De vaste reistijdbuffer tussen opeenvolgende afspraken op verschillende plaatsen. NULL = niet ingesteld; 0 = bewust geen buffer. Er is geen standaardwaarde en geen seed |
+
+De migratie wijzigt geen rij, verplaatst geen reservatie en raakt geen snapshot. Het adres om
+plaatsen te vergelijken is de bestaande snapshot `booking_requests.street`, `postcode` en `city`.
+Er komt geen nieuwe kolom per boeking.
+
+De buffer zit niet in een constraint, want hij hangt af van de plaats van de buren. Hij wordt
+bewaakt onder de advisory lock `app.booking_schedule`, die elk pad neemt dat een tijdstip plaatst,
+verplaatst of de buffer wijzigt. De exclusieconstraint tegen overlap blijft ongewijzigd.
+
+**Rollback.** `ALTER TABLE app.business_settings DROP CONSTRAINT business_settings_travel_buffer;
+ALTER TABLE app.business_settings DROP COLUMN travel_buffer_minutes;`
+
+Tests: `backend/test/travel-buffer.test.ts` (echte PostgreSQL) en `backend/test/database.test.ts`
+(12 migraties).

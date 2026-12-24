@@ -4,12 +4,13 @@
  * lookup below is the same calculation the public API and the booking flow use. A zone or fee
  * change never alters a stored request: it keeps its zone name and travel fee snapshot.
  */
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { matchingZoneRule } from "../../../packages/domain/src/index.ts";
 import { authorize } from "../auth/permissions.ts";
 import type { Database, Executor } from "../db/client.ts";
 import { businessSettings, postcodeZoneRules, travelZones } from "../db/schema/index.ts";
 import type { Principal } from "../plugins/request-context.ts";
+import { travelBufferSettingConflicts } from "../repositories/availability.ts";
 import { loadCatalog } from "../repositories/catalog.ts";
 import { DomainError } from "../repositories/errors.ts";
 import { createRow, deleteRow, updateRow } from "./admin-support.ts";
@@ -178,6 +179,14 @@ export async function getSettingsAdmin(db: Executor, principal: Principal) {
 /**
  * Business details and the on-site minimum. The time zone is not editable here: stored times and
  * the agenda depend on it. Credentials and secrets are never settings.
+ *
+ * F4.17: a new travel buffer is checked against the active planning under the scheduling lock, so
+ * no reservation or confirmation can slip in between the check and the update. When consecutive
+ * appointments at different places would lie closer together than the new buffer, nothing is
+ * saved (409 TRAVEL_BUFFER_SETTING_CONFLICT with the pairs and the missing minutes); appointments
+ * are never moved or cancelled automatically. Lock order: the settings row (updateRow), then the
+ * scheduling lock. Scheduling paths take only the scheduling lock and read the settings without a
+ * row lock, so the two orders cannot deadlock.
  */
 export async function updateSettings(
   db: Database,
@@ -198,6 +207,21 @@ export async function updateSettings(
     expectedVersion: input.expectedVersion,
     patch: input.patch,
     requestId: input.requestId,
+    check: async (tx, _row, next) => {
+      if (!("travelBufferMinutes" in input.patch) || next.travelBufferMinutes === null) return;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('app.booking_schedule'))`);
+      const conflicts = await travelBufferSettingConflicts(
+        tx,
+        next.travelBufferMinutes,
+        new Date(),
+        next.timezone,
+      );
+      if (conflicts.length > 0) {
+        throw new DomainError("TRAVEL_BUFFER_SETTING_CONFLICT", "Buffer conflicts with planning", {
+          conflicts,
+        });
+      }
+    },
   });
   return { ...updated, id: undefined };
 }

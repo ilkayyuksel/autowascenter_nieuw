@@ -14,14 +14,24 @@ export interface PlanningFixture {
   intervalMinutes?: number;
   opens?: string;
   closes?: string;
+  /**
+   * F4.17 travel buffer; default 0 (explicitly no buffer), which keeps the F4.16 behaviour of
+   * these fixtures. `null` leaves it not configured.
+   */
+  travelBufferMinutes?: number | null;
 }
 
 /** Work hours every day, one interval and one duration per service, in a test database. */
 export async function configurePlanning(pool: pg.Pool, fixture: PlanningFixture = {}) {
   const minutes = fixture.minutesPerService ?? 30;
-  await pool.query(`UPDATE app.business_settings SET slot_interval_minutes = $1 WHERE id = 1`, [
-    fixture.intervalMinutes ?? 15,
-  ]);
+  await pool.query(
+    `UPDATE app.business_settings SET slot_interval_minutes = $1, travel_buffer_minutes = $2
+     WHERE id = 1`,
+    [
+      fixture.intervalMinutes ?? 15,
+      fixture.travelBufferMinutes === undefined ? 0 : fixture.travelBufferMinutes,
+    ],
+  );
   for (let weekday = 1; weekday <= 7; weekday++) {
     await pool.query(
       `INSERT INTO app.detailing_work_hours (weekday, opens_at, closes_at, closed)
@@ -40,7 +50,10 @@ export async function configurePlanning(pool: pg.Pool, fixture: PlanningFixture 
 
 /** Removes the fixture again (back to "nothing configured"). */
 export async function clearPlanning(pool: pg.Pool) {
-  await pool.query(`UPDATE app.business_settings SET slot_interval_minutes = NULL WHERE id = 1`);
+  await pool.query(
+    `UPDATE app.business_settings
+     SET slot_interval_minutes = NULL, travel_buffer_minutes = NULL WHERE id = 1`,
+  );
   await pool.query(`DELETE FROM app.detailing_work_hours`);
   await pool.query(`DELETE FROM app.service_durations`);
 }

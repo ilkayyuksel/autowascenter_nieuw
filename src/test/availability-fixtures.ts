@@ -1,5 +1,5 @@
 /**
- * F4.16 test stand-in for GET /api/v1/availability: answers exactly like the real endpoint, so
+ * F4.16 test stand-in for the availability API: answers exactly like the real endpoint, so
  * the wizard tests can choose a date and start time. These start times are fixtures of the
  * tests, never shown on the real website (which only shows what the API calculated).
  */
@@ -48,7 +48,21 @@ export function availabilityData(overrides: Partial<Availability> = {}): Availab
   };
 }
 
-export const isAvailabilityUrl = (url: unknown) => String(url).includes("/api/v1/availability?");
+/** F4.17: the wizard asks POST /api/v1/availability (the address travels in the body). */
+export const isAvailabilityUrl = (url: unknown) =>
+  /\/api\/v1\/availability(\?|$)/.test(String(url));
+
+/** The JSON body of each availability request a fetch mock received, in order. */
+export const availabilityBodies = (calls: unknown[][]) =>
+  calls
+    .filter(([url]) => isAvailabilityUrl(url))
+    .map(
+      ([, init]) =>
+        JSON.parse(String((init as RequestInit | undefined)?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >,
+    );
 
 export const availabilityResponse = (data: Availability = availabilityData()) =>
   new Response(JSON.stringify({ data }), { status: 200 });

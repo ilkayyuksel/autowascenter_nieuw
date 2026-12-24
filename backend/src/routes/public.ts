@@ -6,6 +6,7 @@ import type { AbuseConfig } from "../config/env.ts";
 import { checkFormToken, clientSubject, issueFormToken, type FormName } from "../http/abuse.ts";
 import {
   availabilityQuery,
+  availabilitySearch,
   bookingRequestInput,
   formTokenInput,
   postcodeQuery,
@@ -28,7 +29,7 @@ import {
   publicOpeningHours,
 } from "../services/catalog.service.ts";
 import { calculateQuote } from "../services/quote.service.ts";
-import { publicAvailability } from "../services/availability.service.ts";
+import { planningViewer, publicAvailability } from "../services/availability.service.ts";
 import { submitBookingRequest } from "../services/booking-requests.service.ts";
 import { submitEnquiry, type EnquiryKind } from "../services/enquiries.service.ts";
 import { publicGallery, publicMediaFile } from "../services/media.service.ts";
@@ -183,7 +184,20 @@ export const publicRoutes =
       async (request, reply) => {
         const query = postcodeAware(() => parseInput(availabilityQuery, request.query));
         reply.header("cache-control", "no-store");
-        return { data: await publicAvailability(app.db, query) };
+        const viewer = await planningViewer(app.db, request.principal);
+        return { data: await publicAvailability(app.db, query, new Date(), viewer) };
+      },
+    );
+    // F4.17: the same answer for a JSON body, which may carry the on-site service address (never
+    // in a URL). A signed-in customer's own appointments at that address need no travel buffer.
+    app.post(
+      "/availability",
+      { config: { rateLimit: limits.availability } },
+      async (request, reply) => {
+        const query = postcodeAware(() => parseInput(availabilitySearch, request.body));
+        reply.header("cache-control", "no-store");
+        const viewer = await planningViewer(app.db, request.principal);
+        return { data: await publicAvailability(app.db, query, new Date(), viewer) };
       },
     );
 

@@ -1,6 +1,9 @@
 /**
- * F4.16: real start times from GET /api/v1/availability. The website never calculates or invents
+ * F4.16: real start times from the availability API. The website never calculates or invents
  * availability: it shows exactly what the API answered, and nothing when the API is unreachable.
+ * F4.17: asked with POST /api/v1/availability so that the on-site service address travels in the
+ * body (never in a URL); a signed-in visitor sends their session token, so that their own
+ * appointments at the same address need no travel buffer. The buffer itself is the server's.
  */
 import { toLocationType, type BookingLocation } from "./booking";
 
@@ -8,7 +11,8 @@ export type PlanningStatus =
   | "available"
   | "duration_not_configured"
   | "slot_interval_not_configured"
-  | "work_hours_not_configured";
+  | "work_hours_not_configured"
+  | "travel_buffer_not_configured";
 
 export interface AvailableSlot {
   /** ISO 8601 UTC start moment, sent back unchanged when booking. */
@@ -35,6 +39,9 @@ export interface AvailabilitySelection {
   vehicle: string;
   location: BookingLocation;
   postcode: string;
+  /** F4.17: on-site street with house number and city, as typed in step 1 (may be empty). */
+  street?: string;
+  city?: string;
   garage: boolean | null;
 }
 
@@ -49,21 +56,29 @@ export const availabilityUnavailableMessage =
 /** Days the wizard asks for at once (the API allows at most 62). */
 export const AVAILABILITY_WINDOW_DAYS = 28;
 
-/** Query string for one selection and range; also the cache key of that answer. */
-export function availabilityQuery(selection: AvailabilitySelection, from: string, to: string) {
-  const params = new URLSearchParams({
-    services: [...selection.services].sort().join(","),
+/** JSON body of POST /api/v1/availability for one selection and range. */
+export function availabilityRequest(selection: AvailabilitySelection, from: string, to: string) {
+  const onSite = selection.location === "Op locatie";
+  const street = selection.street?.trim() ?? "";
+  const city = selection.city?.trim() ?? "";
+  return {
+    services: [...selection.services].sort(),
     vehicle: selection.vehicle,
     location: toLocationType(selection.location),
+    ...(onSite
+      ? {
+          postcode: selection.postcode,
+          ...(street || city
+            ? { address: { ...(street ? { street } : {}), ...(city ? { city } : {}) } }
+            : {}),
+        }
+      : {}),
+    coveredGarage: onSite ? selection.garage : null,
     from,
     to,
-  });
-  if (selection.location === "Op locatie") {
-    params.set("postcode", selection.postcode);
-    if (selection.garage !== null) params.set("coveredGarage", String(selection.garage));
-  }
-  return params.toString();
+  };
 }
+export type AvailabilityRequest = ReturnType<typeof availabilityRequest>;
 
 const isAvailability = (value: unknown): value is Availability =>
   !!value &&
@@ -71,19 +86,32 @@ const isAvailability = (value: unknown): value is Availability =>
   typeof (value as Availability).status === "string" &&
   Array.isArray((value as Availability).dates);
 
-/** Never throws; anything but a valid 200 answer means "no start times can be shown". */
+/**
+ * Never throws; anything but a valid 200 answer means "no start times can be shown". A rejected
+ * session (401) is asked again as a guest: the answer is then only more careful, never wrong.
+ */
 export async function fetchAvailability(
   apiOrigin: string,
-  query: string,
-  fetchImpl: typeof fetch = fetch,
+  body: AvailabilityRequest,
+  options: { sessionToken?: string | null; fetchImpl?: typeof fetch } = {},
 ): Promise<AvailabilityResult> {
-  let response: Response;
-  try {
-    response = await fetchImpl(`${apiOrigin}/api/v1/availability?${query}`, {
-      headers: { accept: "application/json" },
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const send = (token: string | null) =>
+    fetchImpl(`${apiOrigin}/api/v1/availability`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
       credentials: "omit",
       cache: "no-store",
     });
+  let response: Response;
+  try {
+    response = await send(options.sessionToken ?? null);
+    if (response.status === 401 && options.sessionToken) response = await send(null);
   } catch {
     return { kind: "unavailable", message: availabilityUnavailableMessage };
   }

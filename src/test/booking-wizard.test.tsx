@@ -12,6 +12,7 @@ import { WithSite } from "./site-fixtures";
 import type { BookingCustomer } from "@/lib/demo-validation";
 import {
   availabilityResponse,
+  availabilityBodies,
   isAvailabilityUrl,
   pickSlot,
   SLOT_0900,
@@ -158,6 +159,11 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
     click(/Bij jou op locatie/);
     fireEvent.change(screen.getByLabelText("Postcode"), { target: { value: "2000" } });
     expect(screen.getByText(/valt in zone/)).toHaveTextContent("+ € 30 verplaatsing");
+    // F4.17: the service address helps the server compare places (fictitious test address).
+    fireEvent.change(screen.getByLabelText(/Straat en huisnummer/), {
+      target: { value: "Teststraat 1" },
+    });
+    fireEvent.change(screen.getByLabelText(/Gemeente/), { target: { value: "Antwerpen" } });
     next();
     click(/Stadswagen \/ compact/);
     next();
@@ -179,11 +185,19 @@ describe("booking wizard UI", { timeout: 20_000 }, () => {
     ).toBeInTheDocument();
     // On location the postcode and garage answer go to the availability API as well.
     await screen.findByTestId("slot-picker");
-    const asked = fetchMock.mock.calls.map(([url]) => String(url)).find(isAvailabilityUrl)!;
-    expect(asked).toContain("location=on_site");
-    expect(asked).toContain("postcode=2000");
-    expect(asked).toContain("coveredGarage=true");
-    expect(asked).toContain(`vehicle=compact`);
+    const asked = availabilityBodies(fetchMock.mock.calls as unknown[][])[0]!;
+    expect(asked).toMatchObject({
+      location: "on_site",
+      postcode: "2000",
+      coveredGarage: true,
+      vehicle: "compact",
+    });
+    expect(asked["address"]).toEqual({ street: "Teststraat 1", city: "Antwerpen" });
+    // F4.17: POST, and nothing about the address in a URL.
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter(isAvailabilityUrl);
+    expect(urls.every((url) => url.endsWith("/api/v1/availability"))).toBe(true);
+    expect(urls.some((url) => url.includes("Teststraat"))).toBe(false);
+    expect(fetchMock.mock.calls.find(([url]) => isAvailabilityUrl(url))![1]?.method).toBe("POST");
   });
 
   it("prefills contact details from a signed-in profile", async () => {

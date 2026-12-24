@@ -637,9 +637,10 @@ verdwijnt uit de publieke wizard. Er is één beschikbaarheidsmotor, aan de serv
 
 Deze punten zijn bewust niet ingevuld. Ze zijn open configuratiepunten voor de eigenaar:
 
-- **Reistijd** naar een adres op locatie. Er wordt geen reistijd en geen buffer opgeteld; een afspraak
-  op locatie neemt alleen de behandelingsduur in.
-- **Pauze tussen afspraken.** Er is geen buffer.
+- **Reistijd** naar een adres op locatie. Er wordt geen reistijd berekend; een afspraak op locatie
+  neemt alleen de behandelingsduur in. Sinds F4.17 bestaat wel een vaste, door de eigenaar
+  ingestelde reistijdbuffer tussen afspraken op verschillende locaties (§17).
+- **Pauze tussen afspraken.** Er is geen andere buffer.
 - **Minimale voorbereidingstijd** (bijvoorbeeld "niet vandaag" of "minstens 24 uur vooraf"). Elk
   startuur na het huidige moment kan gekozen worden.
 - **Meerdere teams of parallelle capaciteit.** De capaciteit is altijd één.
@@ -695,3 +696,123 @@ hardgecodeerde waarde.
 - **Storing.** Is de API onbereikbaar, dan toont de wizard een foutmelding met "Opnieuw proberen".
   Er worden geen uren verzonnen en de ingevulde gegevens blijven staan.
 - **Profiel.** De profielvulling (F4.12) blijft ongewijzigd.
+
+## 17. F4.17: vaste reistijdbuffer tussen afspraken
+
+Er is één detailingteam, in het Detailcenter en op locatie. Sinds F4.17 houdt de
+beschikbaarheidsmotor rekening met de verplaatsing tussen twee opeenvolgende afspraken op
+verschillende fysieke locaties. Het is een vaste tijd, ingesteld door de eigenaar: er is geen
+route- of afstandsberekening, geen geocodering en geen buffer per postcode.
+
+### 17.1 Instelling
+
+`business_settings.travel_buffer_minutes`, in Admin → Bedrijfsgegevens ("Reistijdbuffer tussen
+verschillende locaties (minuten)"):
+
+| Waarde | Betekenis |
+|---|---|
+| `NULL` (veld leeg) | Niet ingesteld. On-site: geen online starturen (`travel_buffer_not_configured`). Detailcenter: alleen starturen die geen verplaatsing van of naar een afspraak op locatie vragen (zie §17.4) |
+| `0` | De eigenaar koos bewust voor geen buffer: verschillende locaties mogen onmiddellijk aansluiten |
+| 5–240, veelvoud van 5 | De vaste buffer tussen verschillende locaties |
+
+Er is geen standaardwaarde, ook niet in de seed. `0` en `NULL` zijn nooit hetzelfde.
+
+### 17.2 Fysieke locatie
+
+- **Detailcenter.** Eén vaste plaats.
+- **Op locatie.** Het serviceadres uit de snapshot van de boeking zelf (`street`, `postcode`,
+  `city` op `booking_requests`). Nooit het facturatieadres en nooit het huidige klantprofiel: een
+  latere profielwijziging verplaatst geen bestaande afspraak.
+- **Vergelijken.** Het adres wordt server-side genormaliseerd: NFKC, kleine letters, punten,
+  komma's en puntkomma's als spatie, meerdere spaties tot één. Twee adressen zijn dezelfde plaats
+  als straat met huisnummer, postcode en gemeente na normalisering gelijk zijn.
+- **Onvolledig adres.** Geen huisnummer, geen postcode van vier cijfers of geen gemeente: dan is
+  de plaats onbekend en geldt ze conservatief als verschillend van elke andere plaats, ook van
+  zichzelf.
+
+| Vorige | Volgende | Buffer |
+|---|---|---|
+| Detailcenter | Detailcenter | nee |
+| Detailcenter | op locatie | ja |
+| op locatie | Detailcenter | ja |
+| adres A | adres B | ja |
+| adres A | adres A | nee |
+
+### 17.3 Alleen directe buren
+
+- Voor een kandidaat-startuur wordt de volledige duur berekend (zoals in §16). De buffer verandert
+  die duur niet: `scheduled_start_at` en `scheduled_end_at` blijven de behandeltijd.
+- De actieve afspraken (elke niet-geannuleerde rij met een tijdstip, ook reservaties) worden in
+  tijdsvolgorde gezet. De directe vorige afspraak is die met het laatste einde vóór de kandidaat;
+  de directe volgende die met het vroegste begin na de kandidaat.
+- Beide nieuwe overgangen moeten kloppen: `volgendeStart >= vorigeEinde + buffer` wanneer de
+  plaatsen verschillen. Precies op het einde van de buffer beginnen mag; één minuut minder niet.
+- Verdere afspraken tellen niet: ze liggen achter een directe buur, wiens eigen overgang al
+  gecontroleerd werd. Een tussenliggende afspraak op dezelfde plaats veroorzaakt dus geen extra
+  buffer.
+- Blokkades zijn geen plaats. Ze tellen alleen voor overlap, nooit als vertrek- of aankomstpunt.
+- Vóór de eerste en na de laatste afspraak van een dag is er geen verplaatsing.
+- Alles in echte tijd (UTC), dus zomer- en wintertijd zijn correct.
+
+### 17.4 Niet ingesteld (`NULL`)
+
+- Een kandidaat op locatie krijgt status `travel_buffer_not_configured`, zonder starturen. Bij het
+  indienen volgt `422 PLANNING_UNAVAILABLE` met `status: travel_buffer_not_configured`.
+- Een kandidaat in het Detailcenter blijft boekbaar, behalve als zijn directe buur op een andere
+  plaats ligt en de tussentijd korter is dan 240 minuten. 240 is de grootste buffer die de eigenaar
+  kan kiezen. Zo'n starturen blijven dus geldig, welke waarde de eigenaar later ook instelt; er wordt
+  geen waarde aangenomen. Daardoor blokkeert ook een afspraak op locatie van de vorige avond het
+  eerste startuur van vandaag niet.
+
+### 17.5 Privacy in de publieke flow
+
+De wizard stuurt het serviceadres mee met `POST /api/v1/availability`, in de body. Dat gebeurt
+nooit in een URL, zodat het niet in toegangslogs belandt.
+- Twee adressen worden in de publieke flow alleen vergeleken met afspraken van dezelfde
+  aangemelde klant (eigen sessietoken).
+- Een afspraak van iemand anders geldt altijd als een andere plaats. Anders zou een gast door een
+  adres te typen kunnen afleiden of daar iemand een afspraak heeft.
+- Indienen gebruikt dezelfde regel, dus wat de klant ziet, aanvaardt de server.
+- Medewerkers (bevestigen, verplaatsen, conflictcontrole) vergelijken alle adressen.
+
+### 17.6 Schrijfpaden
+
+Elk pad dat een tijdstip plaatst of verplaatst, controleert de buffer onder de advisory lock
+`app.booking_schedule`:
+
+| Pad | Controle | Fout |
+|---|---|---|
+| `POST /booking-requests` | `verifySlot`: beschikbaarheid plus buffer met de huidige instelling | `409 TRAVEL_BUFFER_CONFLICT` (zonder details over de andere boeking), `422 PLANNING_UNAVAILABLE` |
+| `POST /admin/booking-requests/:id/schedule` en `/reschedule` | `assertTravelBuffer` (alle adressen, de eigen rij telt niet mee) | `409 TRAVEL_BUFFER_CONFLICT` met referentie, tussentijd en vereiste minuten |
+| `PATCH /admin/settings` met `travelBufferMinutes` | Alle opeenvolgende actieve paren vanaf nu | `409 TRAVEL_BUFFER_SETTING_CONFLICT` met de paren en de ontbrekende minuten; niets opgeslagen |
+
+Andere paden hebben geen controle nodig:
+- **Annuleren en weigeren.** Die verwijderen een afspraak. Plaatsgelijkheid is transitief, dus de
+  nieuwe buren A en C liggen minstens `tussentijd(A,B) + duur(B) + tussentijd(B,C)` uit elkaar. Als
+  A en C verschillen, verschilt B van minstens één van beide en was die tussentijd al minstens de
+  buffer.
+- **Verplaatsen naar `accepted`.** Wist het tijdstip; dat is hetzelfde als verwijderen.
+- **Werkuren en blokkades.** Die veranderen geen plaats en geen tijdstip.
+- **Adres van een bestaande boeking.** Er is geen pad dat het wijzigt.
+
+Zonder ingestelde buffer controleren medewerkers zelf de verplaatsing. Wie later een buffer
+instelt, krijgt de conflicten te zien.
+
+### 17.7 Wijzigen van de buffer
+
+- **Controle.** Het opslaan neemt eerst de rij van `business_settings` (versiecontrole), daarna de
+  planningslock. Dan worden alle opeenvolgende actieve paren gecontroleerd die nog niet voorbij
+  zijn.
+- **Conflict.** Liggen twee afspraken op verschillende plaatsen te dicht bij elkaar, dan wordt
+  niets opgeslagen en niets verplaatst of geannuleerd. De eigenaar ziet welke afspraken het zijn
+  en hoeveel minuten ontbreken. Na een correctie via de gewone flow (verplaatsen of annuleren) kan
+  hij opnieuw opslaan.
+- **Verlagen of leegmaken.** Een lagere buffer of `NULL` kan geen conflict maken.
+- **Lockvolgorde.** Planningspaden nemen alleen de planningslock en lezen de instellingen zonder
+  rijlock. Er is dus geen deadlock.
+
+### 17.8 Bewust niet in F4.17
+
+Er is geen route- of afstandsberekening, geen betaalde route-API, geen buffer per postcode, geen
+extra teams, geen aparte voorbereidingstijd, geen automatische pauze, geen minimale
+boekingstermijn en geen behandeling over meerdere dagen.

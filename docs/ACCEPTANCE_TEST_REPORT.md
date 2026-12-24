@@ -363,3 +363,51 @@ opgeslagen.
 `+clerk_test@example.com`-adressen:
 - `AW-2026-00007`, geannuleerd;
 - `AW-2026-00008`, `00009` en `00010`, open reservaties van een gast of "Andere Acceptatietest".
+
+## 12. F4.17 — Reistijdbuffer tussen afspraken (24 december 2026, acceptatiestack)
+
+**Omgeving.**
+- Stack: `autowascenter-acceptance`. De images voor web en API zijn opnieuw gebouwd uit de
+  F4.17-werkkopie.
+- `migrate` paste `0011` toe; de databank telt nu 12 migraties.
+- Browser: Chrome headless via Playwright, desktop 1400 px en mobiel 390 px.
+- Aanmelden: Clerk-testsessies (Development-instance) voor de eigenaar en voor
+  `aw-acc-particulier` ("Piet").
+- Alle adressen zijn fictief: Proefstraat 1, Proefstraat 7 en Testlaan 3, alle drie in 9000 Gent.
+- Er is geen e-mail verstuurd: de outbox bevat alleen `pending` rijen en de e-mailworker draait
+  niet.
+
+**Beginsituatie.**
+- Interval 30 minuten; werkuren ma–vr 08:00–17:00.
+- `interior` SUV: 200 min in het Detailcenter, 180 min op locatie.
+- Reistijdbuffer: niet ingesteld (NULL na de migratie).
+
+| # | Scenario | Resultaat | Waarneming |
+|---|---|---|---|
+| — | Buffer niet ingesteld | **PASS** | Op locatie toont stap 3 "…de planning is nog niet volledig ingesteld. Kies het Detailcenter…" en geen uren. Het Detailcenter blijft 18 datums aanbieden |
+| 1–2 | Eigenaar stelt in, herladen | **PASS** | Het veld is leeg met "Momenteel: nog niet ingesteld". 7 geeft "Een veelvoud van 5, van 0 tot 240 minuten, of leeg." en Opslaan is uitgeschakeld. 30 geeft een dialoog met uitleg, `PATCH` 200 en één auditrij. De succesmelding blijft zichtbaar nadat het formulier opnieuw geladen is (het F4.16-punt is opgelost). Na herladen staat er 30 |
+| 3 | Detailcenter zonder buffer | **PASS** | 25/12, met AW-2026-00008 (Detailcenter, 11:30): het Detailcenter biedt 08:00–11:20 aan, 10 minuten ervoor |
+| 4 | On-site krijgt de buffer | **PASS** | 25/12 op locatie: alleen 08:00 (08:00–11:00, precies 30 minuten vóór 11:30). 08:30 valt af |
+| 5–6 | Twee adressen en hetzelfde adres | **PASS** | Piet reserveert op locatie Proefstraat 1 op 29/12 om 08:00 (`201`, AW-2026-00011). Hetzelfde adres, anders getypt ("  PROEFSTRAAT   1 ", "gent"), biedt 11:00 direct aan. Proefstraat 7 begint pas om 11:30. Piet reserveert daarna Proefstraat 1 om 11:00 (`201`, AW-2026-00012) |
+| 7 | Te kleine tussentijd niet aangeboden | **PASS** | Een gast (mobiel) die Piets adres typt, krijgt op 29/12 niets: 14:00 telt voor hem als andere plaats, en 14:30 + 180 min past niet. Een adres van een andere klant wordt dus niet vergeleken (privacy) |
+| 8 | Conflict bij indienen | **PASS** | Een gast kiest op locatie Testlaan 3 30/12 om 11:30 en staat op het overzicht. Intussen neemt een andere aanvraag via de echte API het Detailcenter 08:00–11:20 (`201`, AW-2026-00013). Versturen geeft `409`, de melding "Dit tijdstip is net niet meer beschikbaar…" en opnieuw opgehaalde uren (11:30 weg, vanaf 12:00). Naam en e-mail blijven staan. Rechtstreeks via de API geeft dezelfde vraag `409 TRAVEL_BUFFER_CONFLICT`, zonder referentie of andere details. 12:00 geeft `201` (AW-2026-00014) |
+| 9 | Admin beoordeelt de planning | **PASS** | De agenda van 29/12 en 30/12 toont "Reistijdbuffer tussen verschillende locaties: 30 minuten. Die tijd zit tussen de afspraken, niet in de duur ervan." De duur blijft 3 u (op locatie) en 3 u 20 min (Detailcenter). Er zijn geen conflicten |
+| 10 | Ongeldige configuratie | **PASS** | De eigenaar kiest 60: `409 TRAVEL_BUFFER_SETTING_CONFLICT`. De dialoog en daarna het paneel tonen "2026-12-30: AW-2026-00013 eindigt om 11:20, AW-2026-00014 begint om 12:00 (40 min ertussen, 20 min tekort)". Er is geen auditrij; na herladen staat er nog steeds 30 |
+
+**Nevenbevinding.** De rate limit (5 boekingen per 10 minuten per IP) gaf `429` bij de laatste
+browserinzending van scenario 8. Daarna is alleen de acceptatie-API herstart, net als in F4.16.
+Scenario 8 werd via de API afgemaakt.
+
+**Niet in de browser, wel gedekt door PostgreSQL-tests** (`backend/test/travel-buffer.test.ts`):
+- bevestigen en verplaatsen door medewerkers met de buffer;
+- weigeren en annuleren die de reistijd vrijgeven;
+- gelijktijdige aanvragen.
+
+**Testdata die blijft staan** (fictief):
+- AW-2026-00011 en 00012 (Piet, op locatie);
+- AW-2026-00013 (Detailcenter, gast via de API);
+- AW-2026-00014 (gast, op locatie);
+- de reistijdbuffer 30;
+- de oudere F4.16-aanvragen.
+
+De stack is gestopt met `compose stop`; de volumes zijn behouden.

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, RotateCcw } from "lucide-react";
 import {
   AVAILABILITY_WINDOW_DAYS,
-  availabilityQuery,
+  availabilityRequest,
   fetchAvailability,
   type AvailabilityResult,
   type AvailabilitySelection,
@@ -27,13 +27,20 @@ export function useAvailability(
   selection: AvailabilitySelection | null,
   from: string,
   enabled: boolean,
+  /** F4.17: the signed-in visitor (part of the cache key) and their session token. */
+  viewer: { userId: string | null; sessionToken?: (fresh: boolean) => Promise<string | null> } = {
+    userId: null,
+  },
 ) {
   const to = from ? plusDays(from, AVAILABILITY_WINDOW_DAYS - 1) : "";
-  const query = selection && from ? availabilityQuery(selection, from, to) : "";
+  const body = selection && from ? availabilityRequest(selection, from, to) : null;
   return useQuery<AvailabilityResult>({
-    queryKey: [AVAILABILITY_DATA, apiOrigin, query],
-    queryFn: () => fetchAvailability(apiOrigin, query),
-    enabled: enabled && query !== "",
+    queryKey: [AVAILABILITY_DATA, apiOrigin, viewer.userId, body],
+    queryFn: async () => {
+      const token = viewer.userId && viewer.sessionToken ? await viewer.sessionToken(false) : null;
+      return fetchAvailability(apiOrigin, body!, { sessionToken: token });
+    },
+    enabled: enabled && body !== null,
     staleTime: 0,
     gcTime: 60_000,
     refetchOnWindowFocus: true,

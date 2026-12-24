@@ -393,6 +393,8 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
           vehicle: draft.vehicle,
           location: draft.location,
           postcode: draft.postcode,
+          street: draft.street,
+          city: draft.city,
           garage: draft.garage,
         }
       : null;
@@ -402,6 +404,7 @@ function BookingWizard({ model, customer }: BookingProps & { model: BookingModel
     selection,
     availabilityFrom,
     restored && (step === 3 || step === LAST_STEP),
+    { userId: owner, ...(auth.sessionToken ? { sessionToken: auth.sessionToken } : {}) },
   );
   const available = availability.data?.kind === "ok" ? availability.data.data : null;
   /** The loaded answer covers the chosen date, so it can say whether the slot is still free. */

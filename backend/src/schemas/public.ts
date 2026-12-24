@@ -104,6 +104,35 @@ export const availabilityQuery = z
   });
 export type AvailabilityQuery = z.infer<typeof availabilityQuery>;
 
+/**
+ * F4.17: the same question as GET /availability, as a JSON body so that an on-site service
+ * address (street with number, city) never appears in a URL or an access log. The address only
+ * lets a signed-in customer's own appointments at the same address count as the same place.
+ */
+export const availabilitySearch = z
+  .object({
+    services: z.array(slug).min(1, "Kies minstens één behandeling.").max(20),
+    vehicle: slug,
+    location,
+    postcode: postcode.optional(),
+    address: z
+      .object({
+        street: z.string().trim().max(120, "Gebruik maximaal 120 tekens.").optional(),
+        city: z.string().trim().max(80, "Gebruik maximaal 80 tekens.").optional(),
+      })
+      .strict()
+      .optional(),
+    coveredGarage: z.boolean().nullable().default(null),
+    from: isoDate,
+    to: isoDate,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.location === "on_site" && !value.postcode)
+      ctx.addIssue({ code: "custom", path: ["postcode"], message: "Vul je postcode in." });
+  });
+export type AvailabilitySearch = z.infer<typeof availabilitySearch>;
+
 export const pricesQuery = z
   .object({ vehicle: slug.optional(), location: location.optional() })
   .strict();

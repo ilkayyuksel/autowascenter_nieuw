@@ -1068,3 +1068,76 @@ Antwoord `200`:
   `requests` bevat alleen nog aanvragen zonder tijdstip.
 - `PATCH /admin/settings` accepteert `slotIntervalMinutes`: een veelvoud van 5, van 5 tot 240, of
   `null` voor niet ingesteld.
+
+## 15. Reistijdbuffer (F4.17)
+
+De rekenregels staan in `docs/BOOKING_DOMAIN_RULES.md` §17.
+
+### 15.1 `POST /api/v1/availability`
+
+Dit is dezelfde vraag als `GET /api/v1/availability` (§14.1), als JSON-body. Het adres op locatie
+staat daardoor nooit in een URL. De website gebruikt alleen deze vorm; `GET` blijft bestaan, maar
+zonder adres.
+
+```json
+{
+  "services": ["interior", "exterior"],
+  "vehicle": "suv",
+  "location": "on_site",
+  "postcode": "9000",
+  "address": { "street": "Voorbeeldstraat 1", "city": "Gent" },
+  "coveredGarage": null,
+  "from": "2027-03-15",
+  "to": "2027-04-11"
+}
+```
+
+- **Validatie.** De body is strict: onbekende velden, zoals `customerId`, geven `400`. Dezelfde
+  rate limit als `GET` geldt.
+- **Sessie.** Met een geldig sessietoken vergelijkt de server het adres met de eigen afspraken van
+  die klant. Afspraken van anderen gelden altijd als een andere plaats. Er wordt nooit een
+  klantrecord aangemaakt of gekoppeld.
+- **Statussen.** Er komt `travel_buffer_not_configured` bij, voor een aanvraag op locatie wanneer
+  de eigenaar nog geen buffer instelde. `dates` is dan leeg en `message` legt het uit.
+
+### 15.2 Fouten
+
+| HTTP | code | Wanneer |
+|---|---|---|
+| 409 | `TRAVEL_BUFFER_CONFLICT` | `POST /booking-requests`: de verplaatsing van de vorige of naar de volgende afspraak laat te weinig tijd. Zonder details over de andere boeking |
+| 409 | `TRAVEL_BUFFER_CONFLICT` | `POST /admin/booking-requests/:id/schedule` of `/reschedule`: dezelfde regel, met `reference`, `gapMinutes` en `requiredMinutes` van de buur |
+| 422 | `PLANNING_UNAVAILABLE` | ook met `status: "travel_buffer_not_configured"` (op locatie, buffer niet ingesteld) |
+| 409 | `TRAVEL_BUFFER_SETTING_CONFLICT` | `PATCH /admin/settings`: de nieuwe buffer zou bestaande afspraken onuitvoerbaar maken. Er wordt niets opgeslagen |
+
+Voorbeeld `TRAVEL_BUFFER_SETTING_CONFLICT`:
+
+```json
+{
+  "error": {
+    "code": "TRAVEL_BUFFER_SETTING_CONFLICT",
+    "message": "Deze reistijdbuffer past niet bij de bestaande planning: …",
+    "conflicts": [
+      {
+        "earlier": { "reference": "AW-2027-00011", "endAt": "2027-03-15T08:30:00.000Z", "location": "detailcenter" },
+        "later": { "reference": "AW-2027-00012", "startAt": "2027-03-15T08:30:00.000Z", "location": "on_site" },
+        "date": "2027-03-15",
+        "gapMinutes": 0,
+        "requiredMinutes": 30,
+        "missingMinutes": 30
+      }
+    ]
+  }
+}
+```
+
+### 15.3 Admin
+
+- `GET/PATCH /admin/settings`: het veld `travelBufferMinutes` is een geheel getal van 0 tot 240 in
+  stappen van 5, of `null` voor niet ingesteld. Alleen de bestaande permissie `settings:manage`
+  (eigenaar) mag het wijzigen.
+- `GET /admin/schedule` geeft ook:
+  - `travelBufferMinutes`;
+  - `travelConflicts[]` met `earlierReference`, `laterReference`, `gapMinutes` en
+    `missingMinutes`. Dat zijn opeenvolgende actieve afspraken in de periode die te dicht bij
+    elkaar liggen.
+  Adressen worden niet teruggegeven.

@@ -13,6 +13,7 @@ import { WithSite } from "./site-fixtures";
 import {
   availabilityData,
   availabilityResponse,
+  availabilityBodies,
   isAvailabilityUrl,
   pickSlot,
   SLOT_0900,
@@ -95,6 +96,32 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+/** Detailcenter, SUV, interior: up to the "Moment" step. */
+async function toMoment() {
+  const rootRoute = createRootRoute({
+    component: () => (
+      <WithSite>
+        <Booking />
+      </WithSite>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await act(async () => {
+    render(<RouterProvider router={router} />);
+  });
+  await screen.findByRole("heading", { name: "Waar mogen we je wagen verzorgen?" });
+  click(/In ons detailcenter/);
+  next();
+  click(/SUV \/ crossover/);
+  next();
+  click(/Diep clean interieur/);
+  next();
+  await screen.findByRole("heading", { name: "Kies een datum en startuur." });
+}
 
 // Full six-step flows through the real router; under a parallel suite run they can pass 5 s.
 describe("booking wizard → API", { timeout: 20_000 }, () => {
@@ -196,40 +223,18 @@ describe("booking wizard → API", { timeout: 20_000 }, () => {
 
 // F4.16: real start times only, from the API.
 describe("booking wizard: date and start time", { timeout: 20_000 }, () => {
-  async function toMoment() {
-    const rootRoute = createRootRoute({
-      component: () => (
-        <WithSite>
-          <Booking />
-        </WithSite>
-      ),
-    });
-    const router = createRouter({
-      routeTree: rootRoute,
-      history: createMemoryHistory({ initialEntries: ["/"] }),
-    });
-    await act(async () => {
-      render(<RouterProvider router={router} />);
-    });
-    await screen.findByRole("heading", { name: "Waar mogen we je wagen verzorgen?" });
-    click(/In ons detailcenter/);
-    next();
-    click(/SUV \/ crossover/);
-    next();
-    click(/Diep clean interieur/);
-    next();
-    await screen.findByRole("heading", { name: "Kies een datum en startuur." });
-  }
-  const availabilityCalls = () =>
-    fetchMock.mock.calls.map(([url]) => String(url)).filter(isAvailabilityUrl);
+  const availabilityCalls = () => availabilityBodies(fetchMock.mock.calls as unknown[][]);
 
   it("loads the dates and shows the start times of the chosen date", async () => {
     await toMoment();
     const picker = await screen.findByTestId("slot-picker");
     expect(picker).toHaveTextContent("Behandelingsduur: 120 minuten");
-    expect(availabilityCalls()[0]).toContain("services=interior");
-    expect(availabilityCalls()[0]).toContain("vehicle=suv");
-    expect(availabilityCalls()[0]).toContain("location=detailcenter");
+    expect(availabilityCalls()[0]).toMatchObject({
+      services: ["interior"],
+      vehicle: "suv",
+      location: "detailcenter",
+    });
+    expect(availabilityCalls()[0]).not.toHaveProperty("address");
     expect(screen.queryByTestId("slot-times")).toBeNull();
     expect(picker.querySelector(".aw-bk-date")).toHaveTextContent("2 starturen");
     await pickSlot("13:30");
@@ -298,7 +303,7 @@ describe("booking wizard: date and start time", { timeout: 20_000 }, () => {
     next();
     await screen.findByTestId("slot-picker");
     expect(screen.queryByTestId("slot-times")).toBeNull();
-    expect(availabilityCalls().at(-1)).toContain("services=exterior%2Cinterior");
+    expect(availabilityCalls().at(-1)).toMatchObject({ services: ["exterior", "interior"] });
     next();
     expect(
       await screen.findByText("Kies een datum en een beschikbaar startuur."),
@@ -352,5 +357,88 @@ describe("booking wizard: date and start time", { timeout: 20_000 }, () => {
     expect(await screen.findByTestId("booking-sent")).toBeInTheDocument();
     expect(bookingCalls()).toHaveLength(2);
     expect(sentBody(1).slot).toEqual({ startAt: SLOT_1330 });
+  });
+});
+
+describe("booking wizard: travel buffer (F4.17)", { timeout: 20_000 }, () => {
+  const availabilityCalls = () => availabilityBodies(fetchMock.mock.calls as unknown[][]);
+
+  it("409 TRAVEL_BUFFER_CONFLICT: like a taken slot — notice, fresh start times, data kept", async () => {
+    answers.push(async () =>
+      json(409, {
+        error: {
+          code: "TRAVEL_BUFFER_CONFLICT",
+          message:
+            "Dit tijdstip is net niet meer beschikbaar. Kies een ander startuur; je gegevens blijven bewaard.",
+        },
+      }),
+    );
+    await completeRequest();
+    // Meanwhile the owner set a travel buffer: the API no longer offers 09:00.
+    currentAvailability = availabilityData({
+      dates: [{ date: SLOT_DAY, slots: [{ startAt: SLOT_1330, time: "13:30" }] }],
+    });
+    const before = availabilityCalls().length;
+    await act(async () => click(/Aanvraag versturen/));
+    expect(
+      await screen.findByRole("heading", { name: "Kies een datum en startuur." }),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("slot-notice")).toHaveTextContent("niet meer beschikbaar");
+    expect(screen.queryByTestId("booking-sent")).toBeNull();
+    expect(availabilityCalls().length).toBeGreaterThan(before);
+    const times = await screen.findByTestId("slot-times").catch(() => null);
+    if (times) expect(within(times).queryByRole("button", { name: /^09:00/ })).toBeNull();
+    await pickSlot("13:30");
+    next();
+    expect(screen.getByLabelText("Voornaam")).toHaveValue("Alex");
+    next();
+    await act(async () => click(/Aanvraag versturen/));
+    expect(await screen.findByTestId("booking-sent")).toBeInTheDocument();
+    expect(sentBody(1).slot).toEqual({ startAt: SLOT_1330 });
+  });
+
+  it("after a buffer change the next answer counts: an old start time is never kept", async () => {
+    await toMoment();
+    await pickSlot("09:00");
+    next();
+    currentAvailability = availabilityData({
+      dates: [{ date: SLOT_DAY, slots: [{ startAt: SLOT_1330, time: "13:30" }] }],
+    });
+    const before = availabilityCalls().length;
+    click(/^Terug/);
+    expect(await screen.findByTestId("slot-notice")).toHaveTextContent("niet meer beschikbaar");
+    expect(availabilityCalls().length).toBeGreaterThan(before);
+    const times = await screen.findByTestId("slot-times");
+    expect(within(times).queryByRole("button", { name: /^09:00/ })).toBeNull();
+    expect(within(times).getByRole("button", { name: /^13:30/ })).toBeInTheDocument();
+  });
+
+  it("travel buffer not configured: the API's notice, no start times, nothing invented", async () => {
+    currentAvailability = availabilityData({
+      status: "travel_buffer_not_configured",
+      message:
+        "Online een tijdstip op locatie kiezen is nog niet mogelijk: de planning is nog niet volledig ingesteld. Kies het Detailcenter of neem contact met ons op.",
+      dates: [],
+    });
+    await toMoment();
+    const notice = await screen.findByTestId("planning-unavailable");
+    expect(notice).toHaveTextContent("de planning is nog niet volledig ingesteld");
+    expect(screen.queryByTestId("slot-picker")).toBeNull();
+    expect(document.querySelector(".aw-bk-date")).toBeNull();
+    expect(screen.queryByTestId("slot-times")).toBeNull();
+    // Without a start time the customer cannot continue to the contact step.
+    next();
+    expect(
+      screen.getByRole("heading", { name: "Kies een datum en startuur." }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Hoe bereiken we je?" })).toBeNull();
+  });
+
+  it("the Detailcenter keeps its start times when the API offers them (no buffer needed)", async () => {
+    await toMoment();
+    expect(availabilityCalls().at(-1)).toMatchObject({ location: "detailcenter" });
+    expect(availabilityCalls().at(-1)).not.toHaveProperty("postcode");
+    await pickSlot("09:00");
+    expect(screen.getByTestId("slot-times")).toBeInTheDocument();
   });
 });

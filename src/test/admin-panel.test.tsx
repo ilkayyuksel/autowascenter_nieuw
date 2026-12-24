@@ -645,6 +645,223 @@ describe("agenda (F4.16)", () => {
   });
 });
 
+describe("travel buffer (F4.17)", () => {
+  const settingsRow = (version: number, travelBufferMinutes: number | null) => ({
+    onSiteMinimumCents: 15_000,
+    maxPreferenceDaysAhead: 180,
+    slotIntervalMinutes: 30,
+    travelBufferMinutes,
+    phone: "+32 9 000 00 00",
+    whatsapp: "+32 470 00 00 00",
+    email: "info@example.test",
+    street: "Straat 1",
+    postcode: "9000",
+    city: "Gent",
+    vatNumber: "",
+    timezone: "Europe/Brussels",
+    version,
+  });
+
+  /** A fake PATCH /settings that stores the value, so a reload shows what was saved. */
+  function settingsServer(initial: number | null, refuse?: (value: unknown) => Response | null) {
+    let state = settingsRow(1, initial);
+    const patches: Record<string, unknown>[] = [];
+    handler = ({ method, path, body }) => {
+      if (path !== "/settings") return undefined;
+      if (method === "GET") return json(200, { data: state });
+      if (method === "PATCH") {
+        const patch = body as Record<string, unknown>;
+        patches.push(patch);
+        const refusal = refuse?.(patch["travelBufferMinutes"]);
+        if (refusal) return refusal;
+        state = { ...state, ...patch, version: state.version + 1 } as typeof state;
+        return json(200, { data: state });
+      }
+      return undefined;
+    };
+    return { patches, current: () => state };
+  }
+
+  async function save() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    });
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Opslaan" }));
+    });
+    return dialog;
+  }
+  const input = () => screen.getByLabelText(/Reistijdbuffer tussen verschillende locaties/);
+
+  it("empty means not configured, with the help text; the field takes 0–240 in steps of 5", async () => {
+    settingsServer(null);
+    await renderAdmin("/admin?tab=instellingen");
+    const field = await screen.findByTestId("travel-buffer-input");
+    expect(field).toHaveValue(null);
+    expect(field).toHaveAttribute("min", "0");
+    expect(field).toHaveAttribute("max", "240");
+    expect(field).toHaveAttribute("step", "5");
+    expect(screen.getByText(/geldt niet tussen afspraken op dezelfde locatie/)).toBeInTheDocument();
+    expect(screen.getByText(/Momenteel: nog niet ingesteld/)).toBeInTheDocument();
+  });
+
+  it("refuses an invalid value before sending anything", async () => {
+    const server = settingsServer(null);
+    await renderAdmin("/admin?tab=instellingen");
+    await screen.findByTestId("travel-buffer-input");
+    for (const bad of ["7", "245", "-5"]) {
+      fireEvent.change(input(), { target: { value: bad } });
+      expect(
+        screen.getByText("Een veelvoud van 5, van 0 tot 240 minuten, of leeg."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Opslaan" })).toBeDisabled();
+    }
+    expect(server.patches).toEqual([]);
+  });
+
+  it("saves 30, keeps the success message after the form reloads, and shows the saved value", async () => {
+    const server = settingsServer(null);
+    await renderAdmin("/admin?tab=instellingen");
+    await screen.findByTestId("travel-buffer-input");
+    fireEvent.change(input(), { target: { value: "30" } });
+    await save();
+    expect(server.patches).toEqual([{ expectedVersion: 1, travelBufferMinutes: 30 }]);
+    expect(await screen.findByText("De bedrijfsgegevens zijn opgeslagen.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("travel-buffer-input")).toHaveValue(30));
+    expect(screen.queryByText(/Momenteel: nog niet ingesteld/)).toBeNull();
+    // Still visible after the refetch remounted the form; exactly one request was sent.
+    expect(screen.getByText("De bedrijfsgegevens zijn opgeslagen.")).toBeInTheDocument();
+    expect(server.patches).toHaveLength(1);
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("0 is an explicit choice, sent as 0 and never as empty", async () => {
+    const server = settingsServer(null);
+    await renderAdmin("/admin?tab=instellingen");
+    await screen.findByTestId("travel-buffer-input");
+    fireEvent.change(input(), { target: { value: "0" } });
+    await save();
+    expect(server.patches[0]).toEqual({ expectedVersion: 1, travelBufferMinutes: 0 });
+    await waitFor(() => expect(screen.getByTestId("travel-buffer-input")).toHaveValue(0));
+    expect(screen.queryByText(/Momenteel: nog niet ingesteld/)).toBeNull();
+  });
+
+  it("emptying the field sends null (not configured)", async () => {
+    const server = settingsServer(30);
+    await renderAdmin("/admin?tab=instellingen");
+    await waitFor(() => expect(screen.getByTestId("travel-buffer-input")).toHaveValue(30));
+    fireEvent.change(input(), { target: { value: "" } });
+    const dialog = await save();
+    expect(server.patches[0]).toEqual({ expectedVersion: 1, travelBufferMinutes: null });
+    expect(dialog).toBeTruthy();
+  });
+
+  it("a buffer that conflicts with the planning is refused: the pairs and missing minutes stay visible", async () => {
+    const server = settingsServer(0, (value) =>
+      value === 60
+        ? json(409, {
+            error: {
+              code: "TRAVEL_BUFFER_SETTING_CONFLICT",
+              message:
+                "Deze reistijdbuffer past niet bij de bestaande planning: sommige opeenvolgende afspraken op verschillende locaties liggen te dicht bij elkaar. Er werd niets gewijzigd.",
+              conflicts: [
+                {
+                  earlier: {
+                    reference: "AW-2027-0011",
+                    endAt: "2027-03-15T09:30:00.000Z",
+                    location: "detailcenter",
+                  },
+                  later: {
+                    reference: "AW-2027-0012",
+                    startAt: "2027-03-15T10:00:00.000Z",
+                    location: "on_site",
+                  },
+                  date: "2027-03-15",
+                  gapMinutes: 30,
+                  requiredMinutes: 60,
+                  missingMinutes: 30,
+                },
+              ],
+            },
+          })
+        : null,
+    );
+    await renderAdmin("/admin?tab=instellingen");
+    await waitFor(() => expect(screen.getByTestId("travel-buffer-input")).toHaveValue(0));
+    fireEvent.change(input(), { target: { value: "60" } });
+    const dialog = await save();
+    expect(
+      await within(dialog).findByText(/past niet bij de bestaande planning/),
+    ).toBeInTheDocument();
+    const list = within(dialog).getByTestId("travel-buffer-conflicts");
+    expect(list).toHaveTextContent("AW-2027-0011 eindigt om 10:30");
+    expect(list).toHaveTextContent("AW-2027-0012 begint om 11:00");
+    expect(list).toHaveTextContent("30 min ertussen, 30 min tekort");
+    expect(server.current().travelBufferMinutes).toBe(0);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Annuleren" }));
+    });
+    // The error stays on the panel with the typed value, so the owner can correct the planning.
+    expect(screen.getByTestId("travel-buffer-conflicts")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/past niet bij de bestaande planning/);
+    expect(screen.getByTestId("travel-buffer-input")).toHaveValue(60);
+    expect(server.patches).toHaveLength(1);
+  });
+
+  it("the agenda shows the buffer and pairs that lie too close, never as treatment time", async () => {
+    handler = ({ method, path }) => {
+      if (method === "GET" && path === "/schedule")
+        return json(200, {
+          data: {
+            detailingWorkHours: [],
+            travelBufferMinutes: 30,
+            travelConflicts: [
+              {
+                earlierReference: "AW-2027-0011",
+                laterReference: "AW-2027-0012",
+                gapMinutes: 0,
+                missingMinutes: 30,
+              },
+            ],
+            appointments: [],
+            requests: [],
+            blockedPeriods: [],
+          },
+        });
+      return undefined;
+    };
+    await renderAdmin("/admin?tab=agenda&view=day&date=2027-03-15");
+    expect(await screen.findByTestId("agenda-travel-buffer")).toHaveTextContent(
+      "Reistijdbuffer tussen verschillende locaties: 30 minuten. Die tijd zit tussen de afspraken, niet in de duur ervan.",
+    );
+    expect(screen.getByTestId("agenda-travel-conflicts")).toHaveTextContent(
+      "AW-2027-0011 → AW-2027-0012: 0 min ertussen, 30 min tekort",
+    );
+  });
+
+  it("the agenda says when the buffer is not configured", async () => {
+    handler = ({ method, path }) =>
+      method === "GET" && path === "/schedule"
+        ? json(200, {
+            data: {
+              detailingWorkHours: [],
+              travelBufferMinutes: null,
+              travelConflicts: [],
+              appointments: [],
+              requests: [],
+              blockedPeriods: [],
+            },
+          })
+        : undefined;
+    await renderAdmin("/admin?tab=agenda&view=day&date=2027-03-15");
+    expect(await screen.findByTestId("agenda-travel-buffer")).toHaveTextContent(
+      /nog niet ingesteld/,
+    );
+    expect(screen.queryByTestId("agenda-travel-conflicts")).toBeNull();
+  });
+});
+
 describe("hours, promotions and staff", () => {
   it("lists the appointments a work-hours change would break and changes nothing", async () => {
     const week = {

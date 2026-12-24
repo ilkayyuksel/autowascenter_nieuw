@@ -204,8 +204,36 @@ export function fromDomainError(error: DomainError): ApiError {
       return new ApiError(
         422,
         "PLANNING_UNAVAILABLE",
-        "Voor deze keuze kan je online nog geen tijdstip kiezen. Neem contact met ons op.",
+        details["status"] === "travel_buffer_not_configured"
+          ? "Online een tijdstip op locatie kiezen is nog niet mogelijk: de planning is nog niet volledig ingesteld. Neem contact met ons op."
+          : "Voor deze keuze kan je online nog geen tijdstip kiezen. Neem contact met ons op.",
         { extra: { status: details["status"] } },
+      );
+    // F4.17: the move between two places does not fit. Staff (admin routes) also get the
+    // reference of the neighbouring appointment; the public booking route never sets one.
+    case "TRAVEL_BUFFER_CONFLICT":
+      return new ApiError(
+        409,
+        "TRAVEL_BUFFER_CONFLICT",
+        details["reference"]
+          ? "Er blijft te weinig reistijd over tussen deze afspraak en een afspraak op een andere locatie."
+          : "Dit tijdstip is net niet meer beschikbaar. Kies een ander startuur; je gegevens blijven bewaard.",
+        {
+          extra: details["reference"]
+            ? {
+                reference: details["reference"],
+                gapMinutes: details["gapMinutes"],
+                requiredMinutes: details["requiredMinutes"],
+              }
+            : {},
+        },
+      );
+    case "TRAVEL_BUFFER_SETTING_CONFLICT":
+      return new ApiError(
+        409,
+        "TRAVEL_BUFFER_SETTING_CONFLICT",
+        "Deze reistijdbuffer past niet bij de bestaande planning: sommige opeenvolgende afspraken op verschillende locaties liggen te dicht bij elkaar. Er werd niets gewijzigd.",
+        { extra: { conflicts: details["conflicts"] } },
       );
     case "AVAILABILITY_RANGE":
       return new ApiError(400, "VALIDATION_ERROR", "Controleer de ingevulde gegevens.", {
