@@ -236,7 +236,10 @@ function AccountDialog({
         </header>
         <AccountGate>
           {(profile) => (
-            <div className="aw-acc__layout">
+            <div
+              className={`aw-acc__layout${profile.onboardingCompleted ? "" : " aw-acc__layout--single"}`}
+              data-testid="account-layout"
+            >
               {profile.onboardingCompleted && (
                 <nav className="aw-acc__nav" aria-label="Onderdelen van mijn account">
                   {sections.map(([id, label, Icon]) => (

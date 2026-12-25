@@ -443,6 +443,8 @@ describe("account popup", () => {
     const modal = await openAccount();
     expect(await within(modal).findByTestId("account-onboarding")).toBeInTheDocument();
     expect(within(modal).queryByTestId("account-nav-afspraken")).toBeNull();
+    // No empty menu column: the form takes the full width of the popup.
+    expect(within(modal).getByTestId("account-layout")).toHaveClass("aw-acc__layout--single");
     expect(appointmentCalls()).toHaveLength(0);
   });
 
