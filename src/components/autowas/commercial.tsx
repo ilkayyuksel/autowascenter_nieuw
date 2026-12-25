@@ -459,7 +459,7 @@ export function Gift() {
               aria-label={`Voorbeeld van een cadeaubon van ${shown}`}
             >
               <div className="aw-giftcard__top">
-                <Brand />
+                <Brand tone="light" />
                 <GiftIcon size={26} aria-hidden="true" />
               </div>
               <span className="aw-giftcard__label">Cadeaubon</span>

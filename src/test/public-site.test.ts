@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { carwashPrices, carwashTerms, media, pageHead } from "@/lib/autowas";
+import { brand, carwashPrices, carwashTerms, media, pageHead } from "@/lib/autowas";
 import { demoBooking } from "@/lib/demo-catalog";
 import { carwashNearby, regionFee, regionHead, regionsFor } from "@/lib/regions";
 import { SITE_URL, business, openingHours } from "@/lib/site";
@@ -32,6 +32,7 @@ describe("business information", () => {
     expect(data.address.streetAddress).toBe("Raapstraat 34");
     expect(data.openingHoursSpecification.flatMap((h) => h.dayOfWeek)).toHaveLength(7);
     expect(data.image).toBe(`${SITE_URL}${media.hero}`);
+    expect(data.logo).toBe(`${SITE_URL}${brand.logoPng}`);
   });
 });
 

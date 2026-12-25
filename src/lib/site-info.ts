@@ -19,6 +19,7 @@ import {
   type PublicBusiness,
   type PublicOpeningHours,
 } from "./public-site.ts";
+import { brand } from "./autowas.ts";
 
 export type PhoneNumber = { display: string; e164: string };
 export type BusinessInfo = {
@@ -206,6 +207,7 @@ export function localBusinessJsonLd(info: SiteInfo, imagePath: string) {
     telephone: business.phone.e164,
     email: business.email,
     image: absoluteUrl(imagePath),
+    logo: absoluteUrl(brand.logoPng),
     vatID: business.vat,
     address: {
       "@type": "PostalAddress",

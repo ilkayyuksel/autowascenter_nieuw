@@ -258,7 +258,7 @@ export function Admin() {
     <div className="admin-app">
       <aside className={`admin-sidebar ${menu ? "open" : ""}`}>
         <Link to="/admin" search={{ tab: "dashboard" }} onClick={() => setMenu(false)}>
-          <Brand />
+          <Brand tone="light" />
         </Link>
         <span className="admin-workspace-label">Beheer · {role}</span>
         <nav aria-label="Beheernavigatie">

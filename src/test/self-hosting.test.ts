@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { media } from "@/lib/autowas";
+import { brand, logoSize, media } from "@/lib/autowas";
 
 const root = resolve(__dirname, "../..");
 
@@ -31,6 +31,30 @@ describe("self-hosted assets", () => {
         .digest("hex");
       expect(digest.startsWith(hash ?? "-"), url).toBe(true);
     }
+  });
+
+  it("serves the logo and icons from public/media, named after the SHA-256 of their content", () => {
+    for (const url of Object.values(brand)) {
+      expect(url).toMatch(/^\/media\/autowascenter-[a-z0-9-]+\.[0-9a-f]{8}\.(webp|png)$/);
+      const hash = url.match(/\.([0-9a-f]{8})\.(webp|png)$/)?.[1];
+      const digest = createHash("sha256")
+        .update(readFileSync(join(root, "public", url)))
+        .digest("hex");
+      expect(digest.startsWith(hash ?? "-"), url).toBe(true);
+    }
+    expect(logoSize.width / logoSize.height).toBeCloseTo(640 / 322, 2);
+  });
+
+  it("links the favicon, apple-touch icon and manifest to files that exist", () => {
+    expect(existsSync(join(root, "public", "favicon.ico"))).toBe(true);
+    expect(existsSync(join(root, "public", "favicon.svg"))).toBe(false);
+    const manifest = JSON.parse(readFileSync(join(root, "public", "site.webmanifest"), "utf8")) as {
+      icons: { src: string; sizes: string }[];
+    };
+    expect(manifest.icons.map((i) => i.src)).toEqual([brand.icon192, brand.icon512]);
+    const rootRoute = readFileSync(join(root, "src", "routes", "__root.tsx"), "utf8");
+    for (const href of ['"/favicon.ico"', "brand.icon32", "brand.icon180", '"/site.webmanifest"'])
+      expect(rootRoute).toContain(href);
   });
 
   it("has a local copy for every Lovable upload in src/assets", () => {

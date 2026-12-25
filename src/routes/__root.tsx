@@ -16,6 +16,7 @@ import { Header, Footer } from "@/components/autowas/layout";
 import { PublicSiteProvider } from "@/components/autowas/site-data";
 import { getClerkPublicConfig } from "@/lib/clerk-config";
 import { getPublicSiteData } from "@/lib/site-data";
+import { brand } from "@/lib/autowas";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
@@ -106,7 +107,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      // Icons from the logo (src/assets/logo.png, `brand` in src/lib/autowas.ts).
+      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
+      { rel: "icon", href: brand.icon32, type: "image/png", sizes: "32x32" },
+      { rel: "apple-touch-icon", href: brand.icon180, sizes: "180x180" },
+      { rel: "manifest", href: "/site.webmanifest" },
     ],
   }),
   // Clerk's publishable key and the API origin, read on the server at runtime

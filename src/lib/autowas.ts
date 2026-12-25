@@ -10,6 +10,26 @@ export const media = {
   interior: '/media/autowas-interior.c58bb57f.webp',
   coating: '/media/autowas-coating.768b8208.webp',
 };
+
+// The logo and icons, derived from src/assets/logo.png (trimmed; the light variant has white
+// lettering; small icons show only the polisher, which stays legible at 16-48 px). Hashed like
+// `media`; /favicon.ico at the site root is the same 16/32/48 px icon for browsers that ask for it.
+export const brand = {
+  /** Logo from src/assets/logo.png, trimmed, 640×322: dark lettering for light backgrounds. */
+  logo: '/media/autowascenter-logo.dc0fac01.webp',
+  /** Same logo with white lettering, for dark backgrounds (footer, admin sidebar, gift card). */
+  logoLight: '/media/autowascenter-logo-light.31ed6af9.webp',
+  /** Raster PNG of the logo for structured data (schema.org `logo`). */
+  logoPng: '/media/autowascenter-logo.cde3072a.png',
+  /** Square icons: 32 px favicon (the polisher from the logo), 180 apple-touch, 192/512 manifest. */
+  icon32: '/media/autowascenter-icon-32.3be4babd.png',
+  icon180: '/media/autowascenter-icon-180.4e45eb5b.png',
+  icon192: '/media/autowascenter-icon-192.61d8b8da.png',
+  icon512: '/media/autowascenter-icon-512.a0655255.png',
+};
+/** Intrinsic size of `brand.logo` and `brand.logoLight` (for width/height, no layout shift). */
+export const logoSize = { width: 640, height: 322 } as const;
+
 export const formulas = [
  {name:'Exterieur',subtitle:'Een verzorgde buitenkant.',items:['Voorwas met inwerktijd','Handwas met shampoo','Velgen met aparte spons','Deurstijlen gereinigd','Wax en met de hand gedroogd','Banden geblonken']},
  {name:'Compleet',subtitle:'Binnen en buiten verzorgd.',items:['Alles van Exterieur','Stofzuigen, ook de koffer','Zetels, panelen en dashboard','Ruiten binnenzijde en B-stijlen','Matten uitgeblazen en gewassen']},

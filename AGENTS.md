@@ -58,6 +58,7 @@ use the editor.
 - Treatment durations live in `serviceDurations` in `booking.ts` (minutes per service, vehicle and optional location), with `durationMinutes` on each service as the owner's default; all stay empty or `null` until the owner supplies them; missing duration must block any confirmed-appointment claim. The booking draft is kept in sessionStorage only so it survives a future Clerk redirect.
 
 - Serve site images from `public/media/` with a content hash in the file name and reference them from `media` in `src/lib/autowas.ts`; Lovable `/__l5e/` asset paths do not exist on the self-hosted server.
+- The logo source is `src/assets/logo.png`; its hashed derivatives (logo, white-lettering `logoLight` for dark backgrounds, PNG for schema.org `logo`, icons 32/180/192/512) are listed in `brand` in `src/lib/autowas.ts` and rendered only through `Brand` (`components/autowas/layout.tsx`). `/favicon.ico` and `/site.webmanifest` stay at the site root; a new logo means new hashed files, never overwriting old ones.
 - Build the self-hosted image with `NITRO_PRESET=node-server` (`deploy/web.Dockerfile`) and leave the target in `vite.config.ts` to the Lovable config; Lovable builds and the VPS build then share one configuration.
 - Keep `nitro.config.ts` limited to response headers; it applies to every build target.
 - Keep the self-hosted stack under Compose project `autowascenter-new` in `deploy/`, without host ports in `compose.yaml`; it must never collide with the existing `autowascenter` production stack or start a second Caddy.

@@ -1,0 +1,17 @@
+{
+  "name": "Autowascenter — Premium carwash & detailing",
+  "short_name": "Autowascenter",
+  "lang": "nl-BE",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#ffffff",
+  "theme_color": "#0b1a33",
+  "icons": [
+    {
+      "src": "/media/autowascenter-icon-192.61d8b8da.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    { "src": "/media/autowascenter-icon-512.a0655255.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

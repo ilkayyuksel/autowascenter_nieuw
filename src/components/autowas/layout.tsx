@@ -12,25 +12,25 @@ import {
   X,
 } from "lucide-react";
 import { navigation } from "@/lib/site";
+import { brand, logoSize } from "@/lib/autowas";
 import { hoursText, shortHours } from "@/lib/site-info";
 import { useSiteInfo } from "./site-data";
 import { AccountMenu, MobileAccountMenu } from "@/components/autowas/auth";
 
-export function Brand() {
+/**
+ * The Autowascenter logo (src/assets/logo.png, served as brand.logo / brand.logoLight). `light` is the
+ * variant with white lettering for dark backgrounds (footer, admin sidebar, gift card).
+ */
+export function Brand({ tone = "dark" }: { tone?: "dark" | "light" }) {
   return (
     <span className="brand">
-      <svg viewBox="0 0 58 29" aria-hidden="true">
-        <path
-          d="M3 21 12 8h29l13 13M9 21h40M17 8l6-5h13l7 5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.3"
-        />
-        <path d="M3 26h52" stroke="currentColor" strokeWidth="2.3" />
-      </svg>
-      <span>
-        AUTOWASCENTER<small>PREMIUM CARWASH & DETAILING</small>
-      </span>
+      <img
+        src={tone === "light" ? brand.logoLight : brand.logo}
+        alt="Autowascenter"
+        width={logoSize.width}
+        height={logoSize.height}
+        decoding="async"
+      />
     </span>
   );
 }
@@ -315,7 +315,7 @@ export function Footer() {
       <div className="aw-container aw-footer__grid">
         <div className="aw-footer__brand">
           <Link to="/" aria-label="Autowascenter, naar de homepagina">
-            <Brand />
+            <Brand tone="light" />
           </Link>
           <p>
             Premium carwash zonder afspraak en exclusieve detailing op afspraak, in Sint-Niklaas en
